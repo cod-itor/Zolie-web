@@ -1,0 +1,414 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "shadcn/tailwind.css";
+
+@custom-variant dark (&:is(.dark *));
+
+/*
+ * Zolie design tokens.
+ * Every --zo-* value below comes straight from the "Zolie Web" Figma file
+ * (Color / Spacing / Radius / Type collections, Light + Dark modes).
+ * The shadcn variables further down point at these, so shadcn components
+ * and Zolie components always share one palette.
+ */
+:root {
+  --zo-bg-canvas: #f4f0fc;
+  --zo-bg-surface: #ffffff;
+  --zo-bg-surface-raised: #ffffff;
+  --zo-bg-subtle: #f3effa;
+  --zo-bg-hover: #fbfafe;
+  --zo-bg-pressed: #ede8f7;
+  --zo-bg-selected: #efe7ff;
+  --zo-bg-inverse: #170b2e;
+  --zo-bg-scrim: #170b2e;
+
+  --zo-brand-primary: #7b2ff2;
+  --zo-brand-primary-hover: #6620d1;
+  --zo-brand-primary-pressed: #521aa6;
+  --zo-brand-soft: #efe7ff;
+  --zo-brand-soft-hover: #decdff;
+  --zo-brand-on-soft: #521aa6;
+  --zo-brand-on-primary: #ffffff;
+
+  --zo-text-primary: #170b2e;
+  --zo-text-secondary: #5a4f73;
+  --zo-text-tertiary: #6e6388;
+  --zo-text-disabled: #9e93b8;
+  --zo-text-brand: #7b2ff2;
+  --zo-text-inverse: #ffffff;
+  --zo-text-danger: #dc2626;
+  --zo-text-success: #15803d;
+  --zo-text-warning: #b45309;
+
+  --zo-border-subtle: #e3dcf0;
+  --zo-border-default: #cfc6e0;
+  --zo-border-strong: #6e6388;
+  --zo-border-focus: #7b2ff2;
+  --zo-border-danger: #dc2626;
+
+  --zo-status-online: #26de69;
+  --zo-status-badge: #dc2626;
+  --zo-status-danger: #dc2626;
+  --zo-status-success: #15803d;
+  --zo-status-verified: #3b82f6;
+  --zo-status-danger-soft: #fee2e2;
+  --zo-status-success-soft: #dcfce7;
+  --zo-status-warning-soft: #fff4d6;
+
+  --zo-accent-pink: #f43f6e;
+  --zo-accent-pink-soft: #fff1f4;
+  --zo-accent-sun: #f5a524;
+  --zo-accent-sun-soft: #fff4d6;
+  --zo-accent-mekong: #0ea5a4;
+  --zo-accent-mekong-soft: #d5f5f1;
+
+  --zo-bubble-sent: #7b2ff2;
+  --zo-bubble-on-sent: #ffffff;
+  --zo-bubble-received: #ffffff;
+  --zo-bubble-on-received: #170b2e;
+
+  /* shadcn semantic variables -> Zolie tokens */
+  --background: var(--zo-bg-canvas);
+  --foreground: var(--zo-text-primary);
+  --card: var(--zo-bg-surface);
+  --card-foreground: var(--zo-text-primary);
+  --popover: var(--zo-bg-surface-raised);
+  --popover-foreground: var(--zo-text-primary);
+  --primary: var(--zo-brand-primary);
+  --primary-foreground: var(--zo-brand-on-primary);
+  --secondary: var(--zo-brand-soft);
+  --secondary-foreground: var(--zo-brand-on-soft);
+  --muted: var(--zo-bg-subtle);
+  --muted-foreground: var(--zo-text-secondary);
+  --accent: var(--zo-bg-subtle);
+  --accent-foreground: var(--zo-text-primary);
+  --destructive: var(--zo-status-danger);
+  --border: var(--zo-border-subtle);
+  --input: var(--zo-border-default);
+  --ring: var(--zo-border-focus);
+  --radius: 14px;
+  --chart-1: var(--zo-brand-primary);
+  --chart-2: var(--zo-accent-pink);
+  --chart-3: var(--zo-accent-sun);
+  --chart-4: var(--zo-accent-mekong);
+  --chart-5: var(--zo-status-verified);
+  --sidebar: var(--zo-bg-surface);
+  --sidebar-foreground: var(--zo-text-primary);
+  --sidebar-primary: var(--zo-brand-primary);
+  --sidebar-primary-foreground: var(--zo-brand-on-primary);
+  --sidebar-accent: var(--zo-brand-soft);
+  --sidebar-accent-foreground: var(--zo-brand-on-soft);
+  --sidebar-border: var(--zo-border-subtle);
+  --sidebar-ring: var(--zo-border-focus);
+}
+
+.dark {
+  --zo-bg-canvas: #0d0620;
+  --zo-bg-surface: #170b2e;
+  --zo-bg-surface-raised: #20153a;
+  --zo-bg-subtle: #291d45;
+  --zo-bg-hover: #20153a;
+  --zo-bg-pressed: #291d45;
+  --zo-bg-selected: #24094f;
+  --zo-bg-inverse: #ffffff;
+  --zo-bg-scrim: #000000;
+
+  --zo-brand-primary: #8d4bf8;
+  --zo-brand-primary-hover: #7b2ff2;
+  --zo-brand-primary-pressed: #6620d1;
+  --zo-brand-soft: #24094f;
+  --zo-brand-soft-hover: #3b137a;
+  --zo-brand-on-soft: #decdff;
+
+  --zo-text-primary: #f5f1ff;
+  --zo-text-secondary: #c9bfe0;
+  --zo-text-tertiary: #9e93b8;
+  --zo-text-disabled: #5a4f73;
+  --zo-text-brand: #c4a8ff;
+  --zo-text-inverse: #170b2e;
+  --zo-text-danger: #f87171;
+  --zo-text-success: #4ade80;
+  --zo-text-warning: #fbbf24;
+
+  --zo-border-subtle: #2e2349;
+  --zo-border-default: #3a2e57;
+  --zo-border-strong: #9e93b8;
+  --zo-border-focus: #c4a8ff;
+  --zo-border-danger: #f87171;
+
+  --zo-status-badge: #ef4444;
+  --zo-status-danger: #f87171;
+  --zo-status-success: #4ade80;
+  --zo-status-verified: #60a5fa;
+  --zo-status-danger-soft: #450a0a;
+  --zo-status-success-soft: #052e16;
+  --zo-status-warning-soft: #451a03;
+
+  --zo-accent-pink: #ff6b8f;
+  --zo-accent-pink-soft: #4c0519;
+  --zo-accent-sun-soft: #451a03;
+  --zo-accent-mekong: #2dd4bf;
+  --zo-accent-mekong-soft: #042f2e;
+
+  --zo-bubble-sent: #8d4bf8;
+  --zo-bubble-received: #291d45;
+  --zo-bubble-on-received: #f5f1ff;
+}
+
+@theme inline {
+  /* Fonts (loaded with next/font/local in app/layout.tsx) */
+  --font-sans: var(--font-jakarta), var(--font-kantumruy), ui-sans-serif, system-ui, sans-serif;
+  --font-heading: var(--font-jakarta), var(--font-kantumruy), ui-sans-serif, system-ui, sans-serif;
+  --font-khmer: var(--font-kantumruy), var(--font-jakarta), ui-sans-serif, sans-serif;
+  --font-display-km: var(--font-koulen), var(--font-kantumruy), sans-serif;
+
+  /* shadcn colors */
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-4: var(--chart-4);
+  --color-chart-5: var(--chart-5);
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-ring: var(--sidebar-ring);
+
+  /* Zolie colors (bg-surface, text-faint, bg-brand-soft, …) */
+  --color-canvas: var(--zo-bg-canvas);
+  --color-surface: var(--zo-bg-surface);
+  --color-surface-raised: var(--zo-bg-surface-raised);
+  --color-subtle: var(--zo-bg-subtle);
+  --color-hover: var(--zo-bg-hover);
+  --color-pressed: var(--zo-bg-pressed);
+  --color-selected: var(--zo-bg-selected);
+  --color-inverse: var(--zo-bg-inverse);
+  --color-inverse-foreground: var(--zo-text-inverse);
+  --color-scrim: var(--zo-bg-scrim);
+  --color-brand: var(--zo-brand-primary);
+  --color-brand-hover: var(--zo-brand-primary-hover);
+  --color-brand-pressed: var(--zo-brand-primary-pressed);
+  --color-brand-soft: var(--zo-brand-soft);
+  --color-brand-soft-hover: var(--zo-brand-soft-hover);
+  --color-on-soft: var(--zo-brand-on-soft);
+  --color-brand-text: var(--zo-text-brand);
+  --color-faint: var(--zo-text-tertiary);
+  --color-disabled: var(--zo-text-disabled);
+  --color-danger: var(--zo-text-danger);
+  --color-success: var(--zo-text-success);
+  --color-warning: var(--zo-text-warning);
+  --color-line: var(--zo-border-subtle);
+  --color-line-default: var(--zo-border-default);
+  --color-line-strong: var(--zo-border-strong);
+  --color-online: var(--zo-status-online);
+  --color-badge: var(--zo-status-badge);
+  --color-verified: var(--zo-status-verified);
+  --color-danger-soft: var(--zo-status-danger-soft);
+  --color-success-soft: var(--zo-status-success-soft);
+  --color-warning-soft: var(--zo-status-warning-soft);
+  --color-pink: var(--zo-accent-pink);
+  --color-pink-soft: var(--zo-accent-pink-soft);
+  --color-sun: var(--zo-accent-sun);
+  --color-sun-soft: var(--zo-accent-sun-soft);
+  --color-mekong: var(--zo-accent-mekong);
+  --color-mekong-soft: var(--zo-accent-mekong-soft);
+  --color-bubble-sent: var(--zo-bubble-sent);
+  --color-bubble-on-sent: var(--zo-bubble-on-sent);
+  --color-bubble-received: var(--zo-bubble-received);
+  --color-bubble-on-received: var(--zo-bubble-on-received);
+  /* Landing page constants (same in light and dark) */
+  --color-ink: #0d0620;
+  --color-ink-raised: #170b2e;
+  --color-gold: #f5a524;
+  --color-gold-light: #ffdb8c;
+  --color-cream: #fff8ec;
+
+  /* Radius (Figma Radius collection) */
+  --radius-xs: 6px;
+  --radius-sm: 10px;
+  --radius-md: 14px;
+  --radius-lg: 20px;
+  --radius-xl: 28px;
+  --radius-2xl: 36px;
+  --radius-3xl: 40px;
+  --radius-4xl: 48px;
+
+  /* Shadows (Figma effect styles) */
+  --shadow-xs: 0 1px 2px 0 rgb(23 11 46 / 0.06);
+  --shadow-sm: 0 1px 3px 0 rgb(23 11 46 / 0.08), 0 4px 12px 0 rgb(23 11 46 / 0.05);
+  --shadow-md: 0 4px 12px 0 rgb(23 11 46 / 0.08), 0 12px 32px 0 rgb(23 11 46 / 0.08);
+  --shadow-lg: 0 12px 24px 0 rgb(23 11 46 / 0.1), 0 32px 64px 0 rgb(23 11 46 / 0.16);
+  --shadow-brand: 0 8px 24px -4px rgb(123 47 242 / 0.32);
+  --shadow-focus: 0 0 0 4px rgb(123 47 242 / 0.35);
+
+  /* Type scale (Figma text styles) -> text-display-xl, text-h1, text-body-m, … */
+  --text-display-xl: 64px;
+  --text-display-xl--line-height: 72px;
+  --text-display-xl--letter-spacing: -0.02em;
+  --text-display-xl--font-weight: 800;
+  --text-display-l: 48px;
+  --text-display-l--line-height: 56px;
+  --text-display-l--letter-spacing: -0.02em;
+  --text-display-l--font-weight: 800;
+  --text-h1: 36px;
+  --text-h1--line-height: 44px;
+  --text-h1--letter-spacing: -0.015em;
+  --text-h1--font-weight: 700;
+  --text-h2: 28px;
+  --text-h2--line-height: 36px;
+  --text-h2--letter-spacing: -0.01em;
+  --text-h2--font-weight: 700;
+  --text-h3: 22px;
+  --text-h3--line-height: 30px;
+  --text-h3--letter-spacing: -0.005em;
+  --text-h3--font-weight: 700;
+  --text-title-l: 18px;
+  --text-title-l--line-height: 26px;
+  --text-title-l--letter-spacing: -0.003em;
+  --text-title-l--font-weight: 700;
+  --text-title-m: 16px;
+  --text-title-m--line-height: 24px;
+  --text-title-m--font-weight: 600;
+  --text-title-s: 14px;
+  --text-title-s--line-height: 20px;
+  --text-title-s--font-weight: 600;
+  --text-body-l: 16px;
+  --text-body-l--line-height: 26px;
+  --text-body-m: 14px;
+  --text-body-m--line-height: 22px;
+  --text-body-s: 13px;
+  --text-body-s--line-height: 20px;
+  --text-label-l: 15px;
+  --text-label-l--line-height: 20px;
+  --text-label-l--font-weight: 600;
+  --text-label-m: 13px;
+  --text-label-m--line-height: 18px;
+  --text-label-m--font-weight: 600;
+  --text-label-s: 12px;
+  --text-label-s--line-height: 16px;
+  --text-label-s--letter-spacing: 0.002em;
+  --text-label-s--font-weight: 600;
+  --text-caption: 12px;
+  --text-caption--line-height: 16px;
+  --text-caption--font-weight: 500;
+  --text-overline: 11px;
+  --text-overline--line-height: 14px;
+  --text-overline--letter-spacing: 0.08em;
+  --text-overline--font-weight: 700;
+  --text-stat: 28px;
+  --text-stat--line-height: 36px;
+  --text-stat--letter-spacing: -0.01em;
+  --text-stat--font-weight: 800;
+  /* Khmer styles need taller lines so vowels and subscripts are never clipped */
+  --text-km-display: 32px;
+  --text-km-display--line-height: 52px;
+  --text-km-display--font-weight: 700;
+  --text-km-title: 18px;
+  --text-km-title--line-height: 30px;
+  --text-km-title--font-weight: 600;
+  --text-km-body: 15px;
+  --text-km-body--line-height: 26px;
+  --text-km-small: 13px;
+  --text-km-small--line-height: 22px;
+  --text-km-label: 13px;
+  --text-km-label--line-height: 22px;
+  --text-km-label--font-weight: 500;
+
+  --animate-progress: progress linear forwards;
+  @keyframes marquee {
+    from {
+      transform: translateX(0);
+    }
+    to {
+      transform: translateX(-50%);
+    }
+  }
+  @keyframes progress {
+    from {
+      transform: scaleX(0);
+    }
+    to {
+      transform: scaleX(1);
+    }
+  }
+}
+
+@utility font-khmer {
+  font-family: var(--font-khmer);
+}
+
+/* Brand gradients used across the app (Figma "Sunrise" + landing gold) */
+@utility bg-sunrise {
+  background-image: linear-gradient(135deg, #f5a524 0%, #f43f6e 52%, #7b2ff2 100%);
+}
+@utility bg-gold {
+  background-image: linear-gradient(90deg, #ffdb8c 0%, #f5a524 50%, #f43f6e 100%);
+}
+@utility text-gold {
+  background-image: linear-gradient(90deg, #ffdb8c 0%, #f5a524 50%, #f43f6e 100%);
+  background-clip: text;
+  color: transparent;
+}
+@utility text-gold-deep {
+  background-image: linear-gradient(90deg, #b5540a 0%, #e11d48 100%);
+  background-clip: text;
+  color: transparent;
+}
+@utility scrollbar-none {
+  scrollbar-width: none;
+  &::-webkit-scrollbar {
+    display: none;
+  }
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  html {
+    @apply font-sans antialiased;
+    -webkit-tap-highlight-color: transparent;
+  }
+  body {
+    @apply bg-background text-foreground;
+  }
+  /* Any Khmer-language block gets the Khmer font and safe line height */
+  :lang(km) {
+    font-family: var(--font-khmer);
+    line-height: 1.75;
+  }
+  ::selection {
+    background: color-mix(in oklch, var(--zo-brand-primary) 25%, transparent);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
+  }
+}
