@@ -14,7 +14,7 @@ import { unstable_serialize } from "swr/infinite"
 import { toast } from "sonner"
 
 import { api } from "@/lib/api"
-import { ApiError, errorMessage, type Locale } from "@/lib/api/errors"
+import { ApiError, errorMessage, hasCode, type Locale } from "@/lib/api/errors"
 import { keys } from "@/lib/api/keys"
 import { useMaybeMe } from "@/lib/auth/session"
 import { useLocale } from "@/lib/i18n/locale"
@@ -31,7 +31,7 @@ import {
   upsertMessage,
   withMessage,
 } from "./chat-utils"
-import { openThreads, pending, setReceipt, setTyping, type PendingMessage } from "./chat-store"
+import { isGone, markGone, openThreads, pending, setReceipt, setTyping, type PendingMessage } from "./chat-store"
 
 export const FOLDERS: ConversationFolder[] = ["inbox", "unread", "requests", "dating"]
 
@@ -132,17 +132,32 @@ export async function applyMessage(ctx: Ctx, m: MessageResponse) {
   }
   // Unknown conversation (new chat, request, group we were just added to): fetch the row once
   const fresh = await fetchConversationOnce(m.conversationId)
-  if (fresh) distributeConversation(ctx, open ? { ...fresh, unreadCount: 0 } : fresh)
+  if (!fresh) return
+  distributeConversation(ctx, open ? { ...fresh, unreadCount: 0 } : fresh)
+}
+
+/** 403 / 404 on a conversation = it's gone (match ended, removed, blocked) — never an error to show. */
+export const isGoneError = (e: unknown) => hasCode(e, "FORBIDDEN", "NOT_FOUND")
+
+/** Drop a conversation from every cache quietly and never fetch it again (no request is sent). */
+export function forgetConversation({ mutate, cache }: Pick<Ctx, "mutate" | "cache">, id: string) {
+  markGone(id)
+  dropConversation({ mutate, cache }, id)
+  void mutate(keys.conversation(id), undefined, { revalidate: false })
 }
 
 /** One GET /conversations/{id} in flight per conversation, however many events ask for it. */
 const inFlight = new Map<string, Promise<ConversationResponse | null>>()
 function fetchConversationOnce(id: string) {
+  if (isGone(id)) return Promise.resolve(null)
   let p = inFlight.get(id)
   if (!p) {
     p = api.conversations
       .get(id)
-      .catch(() => null)
+      .catch((e) => {
+        if (isGoneError(e)) markGone(id)
+        return null
+      })
       .finally(() => inFlight.delete(id))
     inFlight.set(id, p)
   }
@@ -158,7 +173,8 @@ function refreshConversation(ctx: Ctx, id: string) {
     setTimeout(async () => {
       refreshTimers.delete(id)
       const fresh = await fetchConversationOnce(id)
-      if (!fresh) return dropConversation(ctx, id)
+      // Gone → drop quietly; a network error just leaves the cached row as it is
+      if (!fresh) return isGone(id) ? forgetConversation(ctx, id) : undefined
       distributeConversation(ctx, fresh)
       void ctx.mutate(keys.conversation(id), fresh, { revalidate: false })
     }, 1_000),
@@ -269,8 +285,8 @@ export function ChatLive() {
   useRealtime("conversations", (e) => {
     if (!active()) return
     if (e.event === "removed") {
-      dropConversation(ctx, e.conversationId)
-      void mutate(keys.conversation(e.conversationId))
+      // No fetch: the server would only answer 403/404
+      forgetConversation(ctx, e.conversationId)
       return
     }
     void refreshConversation(ctx, e.conversationId)

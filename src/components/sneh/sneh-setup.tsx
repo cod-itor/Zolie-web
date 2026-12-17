@@ -640,15 +640,16 @@ function PreferencesStep({ onSaved, onBack, editing }: { onSaved: () => void; on
   const [age, setAge] = useState<number[] | null>(null)
   const [distance, setDistance] = useState<number[] | null>(null)
 
-  // Fill the form once the saved preferences arrive
+  // Fill the form once the saved preferences arrive. A new profile starts with no one selected
+  // (the server's default list would make the first tap turn a choice OFF).
   const d = prefs.data
   useEffect(() => {
     if (!d) return
     // eslint-disable-next-line react-hooks/set-state-in-effect -- one-time init from fetched data
-    setGenders((g) => g ?? d.genders)
+    setGenders((g) => g ?? (editing ? d.genders : []))
     setAge((a) => a ?? [d.minAge, d.maxAge])
     setDistance((x) => x ?? [d.maxDistanceKm])
-  }, [d])
+  }, [d, editing])
 
   if (prefs.error && !d) return <InlineError className="mt-5" error={prefs.error} onRetry={() => void prefs.mutate()} />
   if (!genders || !age || !distance) return <Skeleton className="mt-5 h-[320px] rounded-[20px]" />
@@ -688,19 +689,25 @@ function PreferencesStep({ onSaved, onBack, editing }: { onSaved: () => void; on
                 }
                 className={cn(
                   "flex h-10 press items-center gap-1.5 rounded-full border px-4 text-label-m transition-colors duration-micro outline-none focus-visible:shadow-focus",
-                  on ? "border-primary/50 bg-brand-soft text-on-soft" : "border-line-default hover:bg-subtle",
+                  on
+                    ? "border-primary bg-primary text-white shadow-brand"
+                    : "border-line-default bg-surface text-foreground hover:bg-subtle",
                 )}
               >
-                {t(g.plural)} {on && <Check className="size-4 animate-pop" />}
+                {on && <Check className="size-4 animate-pop" />} {t(g.plural)}
               </button>
             )
           })}
         </div>
-        {genders.length === 0 && (
-          <p lang={locale} role="alert" className="mt-2 text-caption text-danger">
-            {t({ en: "Pick at least one", km: "ជ្រើសយ៉ាងហោចណាស់មួយ" })}
-          </p>
-        )}
+        <p
+          lang={locale}
+          aria-live="polite"
+          className={cn("mt-2 text-caption", genders.length === 0 ? "text-warning" : "text-faint")}
+        >
+          {genders.length === 0
+            ? t({ en: "Pick at least one to continue", km: "ជ្រើសយ៉ាងហោចណាស់មួយ ដើម្បីបន្ត" })
+            : t({ en: "Tap again to remove a choice", km: "ចុចម្តងទៀតដើម្បីដកចេញ" })}
+        </p>
       </fieldset>
       <div>
         <div lang={locale} className="flex justify-between text-label-m">

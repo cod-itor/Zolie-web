@@ -1,34 +1,24 @@
 "use client"
 
 /**
- * Own "Saved" tab: GET /me/saved?type=post|reel (cursor), with an "Add to collection" menu on each tile
- * (PUT /me/collections/{id}/items) and "New collection" inline.
+ * Own "Saved" tab: GET /me/saved?type=post|reel (cursor), with a "Save to collection" button on each tile
+ * (SaveToCollectionDialog → PUT /me/collections/{id}/items).
  */
 import { useState } from "react"
-import { useSWRConfig } from "swr"
-import { toast } from "sonner"
-import { Bookmark, Check, FolderPlus, Plus } from "lucide-react"
+import { Bookmark, FolderPlus } from "lucide-react"
 
 import { EmptyState } from "@/components/shared/bits"
 import { SegmentedTabs } from "@/components/shared/segmented-tabs"
 import { InlineError, ListFooter, staggerStyle, useFirstLoad } from "@/components/shared/data-states"
 import { Button } from "@/components/ui/button"
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu"
-import { api, errorMessage } from "@/lib/api"
-import { useApi, useCursorList } from "@/lib/api/hooks"
+import { api } from "@/lib/api"
+import { useCursorList } from "@/lib/api/hooks"
 import { useLocale } from "@/lib/i18n/locale"
-import type { CollectionResponse, PostResponse, ReelResponse } from "@/types/api"
+import type { PostResponse, ReelResponse } from "@/types/api"
 
-import { NewCollectionDialog } from "./collections"
+import { SaveToCollectionDialog } from "./collection-picker"
 import { GridSkeleton, PostTile, ReelTile } from "./profile-grid"
-import { accountKeys, bumpCollection } from "./profile-utils"
+import { accountKeys } from "./profile-utils"
 
 export function SavedGrid() {
   const { t, locale } = useLocale()
@@ -108,62 +98,20 @@ export function SavedGrid() {
 }
 
 function AddToCollection({ item }: { item: { postId?: string; reelId?: string } }) {
-  const { t, locale } = useLocale()
-  const { mutate } = useSWRConfig()
-  const [menuOpen, setMenuOpen] = useState(false)
-  const [newOpen, setNewOpen] = useState(false)
-  const [added, setAdded] = useState<string[]>([])
-  const collections = useApi(menuOpen ? accountKeys.collections : null, () => api.collections.list())
-
-  async function add(c: CollectionResponse) {
-    setAdded((a) => [...a, c.id])
-    void mutate<CollectionResponse[]>(accountKeys.collections, (l) => (l ? bumpCollection(l, c.id, 1) : l), {
-      revalidate: false,
-    })
-    try {
-      await api.collections.addItem(c.id, item)
-      void mutate(accountKeys.collectionItems(c.id))
-      toast.success(t({ en: `Added to ${c.name}`, km: `បានបន្ថែមទៅ ${c.name}` }))
-    } catch (e) {
-      setAdded((a) => a.filter((x) => x !== c.id))
-      void mutate(accountKeys.collections)
-      toast.error(t({ en: "Couldn’t add it", km: "មិនអាចបន្ថែមបានទេ" }), { description: errorMessage(e, locale) })
-    }
-  }
-
+  const { t } = useLocale()
+  const [open, setOpen] = useState(false)
   return (
     <>
-      <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
-        <DropdownMenuTrigger asChild>
-          <Button
-            variant="glass"
-            size="icon-sm"
-            className="press bg-black/45 opacity-100 transition-opacity duration-micro focus-visible:opacity-100 aria-expanded:opacity-100 md:opacity-0 md:group-hover:opacity-100"
-            aria-label={t({ en: "Add to collection", km: "បន្ថែមទៅបណ្តុំ" })}
-          >
-            <FolderPlus />
-          </Button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="end" className="min-w-[200px]" lang={locale}>
-          <DropdownMenuLabel>{t({ en: "Add to collection", km: "បន្ថែមទៅបណ្តុំ" })}</DropdownMenuLabel>
-          {collections.isLoading && (
-            <DropdownMenuItem disabled>{t({ en: "Loading…", km: "កំពុងផ្ទុក…" })}</DropdownMenuItem>
-          )}
-          {collections.data?.map((c) => (
-            <DropdownMenuItem key={c.id} disabled={added.includes(c.id)} onSelect={() => void add(c)}>
-              {added.includes(c.id) && <Check />} <span className="truncate">{c.name}</span>
-            </DropdownMenuItem>
-          ))}
-          {collections.data?.length === 0 && (
-            <DropdownMenuItem disabled>{t({ en: "No collections yet", km: "មិនទាន់មានបណ្តុំ" })}</DropdownMenuItem>
-          )}
-          <DropdownMenuSeparator />
-          <DropdownMenuItem onSelect={() => setNewOpen(true)}>
-            <Plus /> {t({ en: "New collection", km: "បណ្តុំថ្មី" })}
-          </DropdownMenuItem>
-        </DropdownMenuContent>
-      </DropdownMenu>
-      <NewCollectionDialog open={newOpen} onOpenChange={setNewOpen} onCreated={(c) => void add(c)} />
+      <Button
+        variant="glass"
+        size="icon-sm"
+        className="press bg-black/45 opacity-100 transition-opacity duration-micro focus-visible:opacity-100 md:opacity-0 md:group-hover:opacity-100"
+        aria-label={t({ en: "Save to collection", km: "រក្សាទុកក្នុងបណ្តុំ" })}
+        onClick={() => setOpen(true)}
+      >
+        <FolderPlus />
+      </Button>
+      <SaveToCollectionDialog target={item} open={open} onOpenChange={setOpen} />
     </>
   )
 }

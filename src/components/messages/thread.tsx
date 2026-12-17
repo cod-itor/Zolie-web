@@ -33,7 +33,7 @@ import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/
 import { Skeleton } from "@/components/ui/skeleton"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { api } from "@/lib/api"
-import { errorMessage, hasCode } from "@/lib/api/errors"
+import { errorMessage } from "@/lib/api/errors"
 import { useMediaQuery } from "@/hooks/use-media-query"
 import { useApi, useCursorList, useLoadMoreRef } from "@/lib/api/hooks"
 import { keys } from "@/lib/api/keys"
@@ -53,9 +53,11 @@ import {
   markConversationRead,
   patchConversation,
   sendPending,
+  forgetConversation,
+  isGoneError,
 } from "./chat-live"
 import { prefersReducedMotion } from "./chat-motion"
-import { openThreads, pending, usePending, useReceipts, useTyping, type PendingMessage } from "./chat-store"
+import { openThreads, pending, useGone, usePending, useReceipts, useTyping, type PendingMessage } from "./chat-store"
 import {
   applyReaction,
   conversationTitle,
@@ -84,8 +86,10 @@ export function Thread({ id }: { id: string }) {
   const me = useMe()
   const { mutate, cache } = useSWRConfig()
   const { publish } = useRealtimeClient()
-  const conv = useApi(keys.conversation(id), () => api.conversations.get(id))
-  const list = useCursorList(keys.messages(id), (cursor) =>
+  // Once a chat is known to be gone (403/404, or removed live) nothing fetches it again
+  const gone = useGone(id)
+  const conv = useApi(gone ? null : keys.conversation(id), () => api.conversations.get(id))
+  const list = useCursorList(gone ? null : keys.messages(id), (cursor) =>
     api.conversations.messages(id, { cursor, limit: MESSAGE_PAGE }),
   )
   const pendings = usePending(id)
@@ -99,6 +103,10 @@ export function Thread({ id }: { id: string }) {
   const c = conv.data
   const isGroup = c?.type === "group"
   const ctx = useMemo(() => ({ mutate, cache, meId: me.id }), [mutate, cache, me.id])
+  // 403 "This match has ended" / 404: drop it from every cache quietly
+  useEffect(() => {
+    if (conv.error && isGoneError(conv.error)) forgetConversation({ mutate, cache }, id)
+  }, [conv.error, mutate, cache, id])
 
   // ── Rows (oldest first) ─────────────────────────────────────────
   const confirmed = list.items
@@ -251,18 +259,21 @@ export function Thread({ id }: { id: string }) {
   }
 
   // ── Render ──────────────────────────────────────────────────────
-  if (conv.error && !c) {
-    const gone = hasCode(conv.error, "NOT_FOUND", "FORBIDDEN")
+  if (gone || (conv.error && !c)) {
+    const unavailable = gone || isGoneError(conv.error)
     return (
       <div className="flex h-dvh min-w-0 flex-1 flex-col">
         <BackBar />
         <div className="flex flex-1 items-center justify-center p-6">
-          {gone ? (
+          {unavailable ? (
             <EmptyState
               className="animate-fade-in"
               icon={<ShieldCheck />}
-              title={t({ en: "This chat isn’t available", km: "ការជជែកនេះមិនមានទេ" })}
-              description={errorMessage(conv.error, locale)}
+              title={t({ en: "This chat isn’t available anymore", km: "ការជជែកនេះលែងមានទៀតហើយ" })}
+              description={t({
+                en: "The match may have ended, or you’re no longer in this conversation.",
+                km: "ការត្រូវគ្នាប្រហែលជាបានបញ្ចប់ ឬអ្នកលែងនៅក្នុងការសន្ទនានេះទៀតហើយ។",
+              })}
               action={
                 <Button asChild variant="outline">
                   <Link href="/messages">{t({ en: "Back to chats", km: "ត្រឡប់ទៅការជជែក" })}</Link>

@@ -15,6 +15,7 @@ import { LogOut, ShieldAlert } from "lucide-react"
 
 import { InlineError } from "@/components/shared/data-states"
 import { GuestGate } from "@/components/guest/guest-gate"
+import { DeletionBanner } from "@/components/layout/deletion-banner"
 import { LogoMark } from "@/components/brand/logo"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -46,7 +47,13 @@ export function AppGate({ children }: { children: React.ReactNode }) {
     }
   }, [status, guestOk, pathname, router])
 
-  if (status === "ready") return <>{children}</>
+  if (status === "ready")
+    return (
+      <>
+        <DeletionBanner />
+        {children}
+      </>
+    )
   if (status === "signed-out" && guestOk) return <GuestGate>{children}</GuestGate>
   if (status === "suspended") return <SuspendedScreen />
   if (status === "error")

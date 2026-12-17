@@ -27,9 +27,9 @@ import { cn } from "@/lib/utils"
 import type { ConversationFolder, ConversationResponse } from "@/types/api"
 
 import { NewChatDialog, NewGroupDialog } from "./chat-dialogs"
-import { infKey } from "./chat-live"
+import { infKey, isGoneError } from "./chat-live"
 import { useFlip } from "./chat-motion"
-import { useTyping } from "./chat-store"
+import { isGone, markGone, useGoneSet, useTyping } from "./chat-store"
 import { conversationAvatar, conversationTitle, previewText } from "./chat-utils"
 import { NotesRow } from "./notes-row"
 
@@ -44,9 +44,15 @@ const FOLDER_TABS: { id: ConversationFolder; label: Copy }[] = [
 
 /** Same key + fetcher as the thread, so hovering a row warms both requests. */
 export function prefetchThread(cache: Cache, id: string) {
+  if (isGone(id)) return
   // Only when nothing is cached yet: SWR's preload refetches on every call once a page consumed it
   if (!cache.get(serialize(keys.conversation(id)))?.data) {
-    prefetch(keys.conversation(id), () => api.conversations.get(id))
+    prefetch(keys.conversation(id), () =>
+      api.conversations.get(id).catch((e) => {
+        if (isGoneError(e)) markGone(id) // never asked for again; the row disappears
+        throw e
+      }),
+    )
   }
   if (!cache.get(infKey(keys.messages(id)))?.data) {
     prefetch([...keys.messages(id), "page", null], () => api.conversations.messages(id, { limit: MESSAGE_PAGE }))
@@ -81,7 +87,10 @@ export function ConversationList({ activeId }: { activeId?: string }) {
   const unread = useCursorList(keys.conversations("unread"), folderFetcher("unread"))
   const requests = useCursorList(keys.conversations("requests"), folderFetcher("requests"))
   const firstLoad = useFirstLoad(!list.isLoading && list.items.length > 0)
-  const register = useFlip(list.items.map((c) => c.id).join())
+  // Chats that turned out to be gone (ended Sneh match, removed from a group) leave the list at once
+  const goneIds = useGoneSet()
+  const items = goneIds.size ? list.items.filter((c) => !goneIds.has(c.id)) : list.items
+  const register = useFlip(items.map((c) => c.id).join())
 
   const counts: Partial<Record<ConversationFolder, number>> = {
     unread: unread.items.length,
@@ -157,11 +166,11 @@ export function ConversationList({ activeId }: { activeId?: string }) {
           <ListSkeleton />
         ) : list.error && list.items.length === 0 ? (
           <InlineError className="mx-2 mt-2" compact error={list.error} onRetry={() => void list.refresh()} />
-        ) : list.items.length === 0 ? (
+        ) : items.length === 0 ? (
           <EmptyFolder folder={folder} searching={!!query} onNew={() => setNewChat(true)} />
         ) : (
           <ul aria-label={t({ en: "Conversations", km: "ការជជែក" })} className="relative">
-            {list.items.map((c, i) => (
+            {items.map((c, i) => (
               <li
                 key={c.id}
                 ref={register(c.id)}

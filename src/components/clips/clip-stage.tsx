@@ -10,6 +10,7 @@ import {
   Bookmark,
   Ellipsis,
   Flag,
+  FolderPlus,
   Heart,
   Link2,
   Loader2,
@@ -52,6 +53,8 @@ export interface ClipActions {
   shared: (reel: ReelResponse) => void
   openComments: (reel: ReelResponse) => void
   report: (reel: ReelResponse) => void
+  /** Open "Save to collection" (signed-in) */
+  collect: (reel: ReelResponse) => void
   remove: (reel: ReelResponse) => void
   /** Presigned URL expired → fetch a fresh copy of this clip */
   refetch: (reel: ReelResponse) => void
@@ -85,6 +88,8 @@ export function ClipStage({
   const lastTime = useRef<number | null>(null)
   const clickTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const [paused, setPaused] = useState(false)
+  /** Real state of the <video> (an off-screen or not-yet-started clip is not playing) */
+  const [playing, setPlaying] = useState(false)
   const [bursts, setBursts] = useState<{ id: number; x: number; y: number }[]>([])
   const ready = reel.status === "ready"
   const playable = near && ready && !!reel.videoUrl
@@ -176,6 +181,9 @@ export function ClipStage({
           playsInline
           disablePictureInPicture
           onTimeUpdate={onTimeUpdate}
+          onPlay={() => setPlaying(true)}
+          onPause={() => setPlaying(false)}
+          onEmptied={() => setPlaying(false)}
           onError={() => actions.refetch(reel)}
           className="absolute inset-0 size-full object-cover"
           aria-label={reel.caption ?? t({ en: "Clip", km: "ក្លីប" })}
@@ -184,11 +192,11 @@ export function ClipStage({
 
       <button
         type="button"
-        aria-label={paused ? t({ en: "Play", km: "ចាក់" }) : t({ en: "Pause", km: "ផ្អាក" })}
+        aria-label={playing && playable ? t({ en: "Pause", km: "ផ្អាក" }) : t({ en: "Play", km: "ចាក់" })}
         onClick={onStageClick}
         className="absolute inset-0 outline-none"
       >
-        {paused && ready && (
+        {active && paused && !playing && ready && (
           <span className="absolute top-1/2 left-1/2 flex size-16 -translate-x-1/2 -translate-y-1/2 animate-scale-in items-center justify-center rounded-full bg-black/40 backdrop-blur-sm">
             <Play className="ml-1 size-7 fill-current" />
           </span>
@@ -381,6 +389,11 @@ function MoreMenu({ reel, actions, signedIn }: { reel: ReelResponse; actions: Cl
         >
           <Link2 /> {t({ en: "Copy link", km: "ចម្លងតំណ" })}
         </DropdownMenuItem>
+        {signedIn && reel.status === "ready" && (
+          <DropdownMenuItem onSelect={() => actions.collect(reel)}>
+            <FolderPlus /> {t({ en: "Save to collection", km: "រក្សាទុកក្នុងបណ្តុំ" })}
+          </DropdownMenuItem>
+        )}
         {signedIn && !reel.isMine && (
           <DropdownMenuItem onSelect={() => actions.report(reel)}>
             <Flag /> {t({ en: "Report clip", km: "រាយការណ៍ក្លីប" })}

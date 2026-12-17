@@ -18,6 +18,7 @@ import {
   Eye,
   EyeOff,
   Flag,
+  FolderPlus,
   Heart,
   Link as LinkIcon,
   Loader2,
@@ -33,6 +34,7 @@ import { toast } from "sonner"
 import { cn } from "@/lib/utils"
 
 import { useAuthGate, useIsGuest } from "@/components/guest/auth-gate"
+import { SaveToCollectionDialog } from "@/components/profile/collection-picker"
 import { ReportDialog } from "@/components/report/report-flow"
 import { RelativeTime } from "@/components/shared/relative-time"
 import { RichText } from "@/components/shared/rich-text"
@@ -60,7 +62,7 @@ import { EditPostDialog } from "./edit-post-dialog"
 import { LikersDialog } from "./likers-dialog"
 import { PollView } from "./poll"
 import { AudioPlayer, Carousel, PostVideo, SinglePhoto, SoundChip, TextPostCard } from "./post-media"
-import { applyReaction, postPath, reconcileLike, VISIBILITY_LABEL } from "./post-utils"
+import { applyReaction, failSlowly, postPath, reconcileLike, VISIBILITY_LABEL } from "./post-utils"
 import { usePostView } from "./post-views"
 import { ReactionPicker } from "./reaction-picker"
 import { ShareDialog } from "./share-dialog"
@@ -159,7 +161,7 @@ export function PostCard({
     await optimistic({
       apply: () => update(applyReaction(before, next)),
       rollback: () => update(before),
-      request: () => (next ? api.posts.like(p.id, next) : api.posts.unlike(p.id)),
+      request: () => failSlowly(() => (next ? api.posts.like(p.id, next) : api.posts.unlike(p.id))),
       onSuccess: (res) => update(reconcileLike(latest.current, res)),
       failMessage: t({ en: "Couldn’t save your reaction", km: "មិនអាចរក្សាទុកប្រតិកម្មរបស់អ្នកបានទេ" }),
       locale,
@@ -173,7 +175,7 @@ export function PostCard({
     await optimistic({
       apply: () => update({ ...before, savedByMe: next }),
       rollback: () => update(before),
-      request: () => (next ? api.posts.save(p.id) : api.posts.unsave(p.id)),
+      request: () => failSlowly(() => (next ? api.posts.save(p.id) : api.posts.unsave(p.id))),
       onSuccess: (res) => {
         update({ ...latest.current, savedByMe: res.saved })
         toast.success(
@@ -190,7 +192,7 @@ export function PostCard({
     await optimistic({
       apply: () => setHidden(true),
       rollback: () => setHidden(false),
-      request: () => api.posts.hide(p.id),
+      request: () => failSlowly(() => api.posts.hide(p.id)),
       failMessage: t({ en: "Couldn’t hide this post", km: "មិនអាចលាក់ការបង្ហោះនេះបានទេ" }),
       locale,
     })
@@ -221,7 +223,7 @@ export function PostCard({
     await optimistic({
       apply: () => update({ ...before, isPinned: !before.isPinned }),
       rollback: () => update(before),
-      request: () => api.posts.update(p.id, { pinned: !before.isPinned }),
+      request: () => failSlowly(() => api.posts.update(p.id, { pinned: !before.isPinned })),
       onSuccess: (res) => {
         update(res)
         toast.success(
@@ -667,6 +669,7 @@ function PostMenu({
   const [reportOpen, setReportOpen] = useState(false)
   const [editOpen, setEditOpen] = useState(false)
   const [deleteOpen, setDeleteOpen] = useState(false)
+  const [collectionOpen, setCollectionOpen] = useState(false)
   const [deleting, setDeleting] = useState(false)
 
   async function copyLink() {
@@ -723,6 +726,11 @@ function PostMenu({
           <DropdownMenuItem onSelect={onSave}>
             <Bookmark /> {post.savedByMe ? t({ en: "Unsave", km: "ឈប់រក្សាទុក" }) : t({ en: "Save", km: "រក្សាទុក" })}
           </DropdownMenuItem>
+          {!guest && (
+            <DropdownMenuItem onSelect={() => setCollectionOpen(true)}>
+              <FolderPlus /> {t({ en: "Save to collection", km: "រក្សាទុកក្នុងបណ្តុំ" })}
+            </DropdownMenuItem>
+          )}
           <DropdownMenuItem onSelect={copyLink}>
             <LinkIcon /> {t({ en: "Copy link", km: "ចម្លងតំណ" })}
           </DropdownMenuItem>
@@ -744,6 +752,9 @@ function PostMenu({
         </DropdownMenuContent>
       </DropdownMenu>
 
+      {!guest && collectionOpen && (
+        <SaveToCollectionDialog target={{ postId: post.id }} open={collectionOpen} onOpenChange={setCollectionOpen} />
+      )}
       {!post.isMine && (
         <ReportDialog
           open={reportOpen}

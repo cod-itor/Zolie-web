@@ -145,3 +145,18 @@ export const useReceipts = (conversationId: string) => useStore(receiptStore, (s
 
 /** Conversations whose thread is on screen right now (visible tab) */
 export const openThreads = new Set<string>()
+
+// ── Gone conversations ─────────────────────────────────────────────
+
+/**
+ * Conversations the API answered 403/404 for (match ended, removed from a group, blocked) or that
+ * a `removed` event dropped. Nothing fetches them again this session; screens show a calm state.
+ */
+const NONE_GONE: ReadonlySet<string> = new Set()
+export const goneStore = new Store<ReadonlySet<string>>(NONE_GONE)
+export function markGone(id: string) {
+  goneStore.set((s) => (s.has(id) ? s : new Set([...s, id])))
+}
+export const isGone = (id: string) => goneStore.get().has(id)
+export const useGone = (id: string) => useStore(goneStore, (s) => s.has(id))
+export const useGoneSet = () => useStore(goneStore, (s) => s)

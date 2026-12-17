@@ -11,7 +11,7 @@ import { fullNumber } from "@/lib/format"
 import { useLocale } from "@/lib/i18n/locale"
 import type { PollResponse, PostResponse } from "@/types/api"
 
-import { applyVote, canVote, pollTimeLeft } from "./post-utils"
+import { applyVote, failSlowly, canVote, pollTimeLeft } from "./post-utils"
 
 /**
  * Poll options with optimistic voting (POST /posts/{id}/poll/votes).
@@ -42,7 +42,7 @@ export function PollView({ post, onChange }: { post: PostResponse; onChange: (po
     setBusy(true)
     onChange(applyVote(poll, optionId))
     try {
-      onChange(await api.posts.vote(post.id, optionId))
+      onChange(await failSlowly(() => api.posts.vote(post.id, optionId)))
     } catch (e) {
       onChange(hasCode(e, "POLL_ENDED") ? { ...before, ended: true } : before)
       if (hasCode(e, "POLL_ENDED")) {

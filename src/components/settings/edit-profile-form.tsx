@@ -9,7 +9,7 @@
  *   - favourite places: GET /places?q= (max 6)
  *   - success → useSession().setMe(result), profile cache updated, back to the profile
  */
-import { useDeferredValue, useEffect, useRef, useState } from "react"
+import { startTransition, useDeferredValue, useEffect, useRef, useState } from "react"
 import { useRouter } from "next/navigation"
 import { useSWRConfig } from "swr"
 import { toast } from "sonner"
@@ -124,7 +124,6 @@ export function EditProfileForm() {
         ...(c ? { coverMediaId: c.mediaId } : {}),
       }
       const res = await api.me.update(body)
-      setMe(res)
       // Keep the profile page in sync without a refetch flash
       void mutate<ProfileResponse>(
         keys.profile(res.username),
@@ -145,8 +144,13 @@ export function EditProfileForm() {
             : p,
         { revalidate: true },
       )
-      toast.success(t({ en: "Profile saved", km: "បានរក្សាទុកប្រវត្តិរូប" }))
-      router.push(`/u/${res.username}`)
+      // One transition for the session update + navigation (the profile page's avatar ViewTransition
+      // morphs here). No toast: sonner flushSyncs, which would cancel a preparing view transition;
+      // landing on the updated profile is the confirmation.
+      startTransition(() => {
+        setMe(res)
+        router.push(`/u/${res.username}`)
+      })
     } catch (e) {
       if (hasCode(e, "USERNAME_TAKEN"))
         setErrors({ username: { en: "That username is taken", km: "ឈ្មោះអ្នកប្រើនេះមានគេប្រើហើយ" } })

@@ -157,3 +157,19 @@ export function newHeadIds(fresh: { id: string }[], current: { id: string }[]): 
 
 /** Absolute link to a post (for copy / share). */
 export const postPath = (id: string) => `/post/${id}`
+
+/**
+ * Runs a request but, when it fails, waits until at least `ms` have passed since it started.
+ * Offline requests fail within a millisecond, so without this the optimistic change is replaced
+ * by the rollback before the browser ever paints it. Sync throws become rejections too.
+ */
+export async function failSlowly<T>(request: () => Promise<T>, ms = 450): Promise<T> {
+  const start = Date.now()
+  try {
+    return await request()
+  } catch (e) {
+    const left = ms - (Date.now() - start)
+    if (left > 0) await new Promise((r) => setTimeout(r, left))
+    throw e
+  }
+}

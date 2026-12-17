@@ -29,7 +29,7 @@ import { compactNumber } from "@/lib/format"
 import { useLocale } from "@/lib/i18n/locale"
 import type { CommentResponse, MeResponse } from "@/types/api"
 
-import { canDeleteComment, removedByDelete, replaceById, toggleCommentLike } from "./post-utils"
+import { canDeleteComment, failSlowly, removedByDelete, replaceById, toggleCommentLike } from "./post-utils"
 
 type Kind = "post" | "reel"
 const MAX_TEXT = 1000
@@ -97,7 +97,7 @@ export function CommentsPanel({
       list.update((items) => [draft, ...items])
     }
     try {
-      const saved = await sendComment(kind, targetId, text, parent?.id)
+      const saved = await failSlowly(() => sendComment(kind, targetId, text, parent?.id))
       if (parent) {
         setMyReplies((r) => ({ ...r, [parent.id]: (r[parent.id] ?? []).map((c) => (c.id === draft.id ? saved : c)) }))
       } else {
@@ -315,7 +315,7 @@ function CommentItem({
     await optimistic({
       apply: () => set(toggleCommentLike(before, liked)),
       rollback: () => set(before),
-      request: () => (liked ? api.comments.like(before.id) : api.comments.unlike(before.id)),
+      request: () => failSlowly(() => (liked ? api.comments.like(before.id) : api.comments.unlike(before.id))),
       onSuccess: (res) => set({ ...before, likedByMe: res.liked, likeCount: res.likeCount }),
       failMessage: t({ en: "Couldn’t like this comment", km: "មិនអាចចូលចិត្តមតិនេះបានទេ" }),
       locale,

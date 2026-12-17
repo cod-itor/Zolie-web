@@ -26,16 +26,25 @@ import { api } from "@/lib/api"
 import { useCursorList } from "@/lib/api/hooks"
 import { optimistic } from "@/lib/api/optimistic"
 import { useLocale } from "@/lib/i18n/locale"
+import { useRealtime } from "@/lib/realtime/realtime"
 import { cn } from "@/lib/utils"
 import type { MatchResponse } from "@/types/api"
 
 import { interestName, nameAge, snehKeys } from "./sneh-data"
 
-export const useMatches = () => useCursorList(snehKeys.matches, (cursor) => api.dating.matches({ cursor, limit: 20 }))
+/** Active matches only (the API drops ended ones); the first page is always revalidated so an unmatch elsewhere disappears. */
+export const useMatches = () =>
+  useCursorList(snehKeys.matches, (cursor) => api.dating.matches({ cursor, limit: 20 }), {
+    revalidateFirstPage: true,
+  })
 
 export function SnehMatches() {
   const { t, locale } = useLocale()
   const list = useMatches()
+  // Live: the other person unmatched → the match's conversation is removed; drop the row quietly
+  useRealtime("conversations", ({ conversationId, event }) => {
+    if (event === "removed") list.update((items) => items.filter((m) => m.conversationId !== conversationId))
+  })
   const firstLoad = useFirstLoad(!list.isLoading && list.items.length > 0)
   const [confirm, setConfirm] = useState<MatchResponse | null>(null)
   const [removing, setRemoving] = useState<string | null>(null)
@@ -129,7 +138,7 @@ export function SnehMatches() {
                   </div>
                   {m.conversationId && (
                     <Button asChild className="press" lang={locale}>
-                      <Link href={`/messages/${m.conversationId}`}>
+                      <Link href={`/messages/${m.conversationId}`} prefetch={false}>
                         <MessageSquareText />{" "}
                         <span className="hidden sm:inline">{t({ en: "Say hi", km: "និយាយសួស្តី" })}</span>
                       </Link>

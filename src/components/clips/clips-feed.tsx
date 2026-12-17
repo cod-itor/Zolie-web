@@ -19,6 +19,7 @@ import { toast } from "sonner"
 import { CommentsPanel } from "@/components/feed/comments"
 import { useAuthGate } from "@/components/guest/auth-gate"
 import { FollowButton } from "@/components/profile/follow-button"
+import { SaveToCollectionDialog } from "@/components/profile/collection-picker"
 import { ReportDialog } from "@/components/report/report-flow"
 import { EmptyState } from "@/components/shared/bits"
 import { InlineError } from "@/components/shared/data-states"
@@ -79,6 +80,7 @@ export function ClipsFeed() {
 
   const [commentsId, setCommentsId] = useState<string | null>(null)
   const [reportFor, setReportFor] = useState<ReelResponse | null>(null)
+  const [collectFor, setCollectFor] = useState<ReelResponse | null>(null)
   const [deleteFor, setDeleteFor] = useState<ReelResponse | null>(null)
   const commentsReel = commentsId ? (items.find((r) => r.id === commentsId) ?? null) : null
 
@@ -147,6 +149,10 @@ export function ClipsFeed() {
           return
         }
         setCommentsId(reel.id)
+      },
+      collect: (reel) => {
+        if (gate({ action: "save" })) return
+        setCollectFor(reel)
       },
       report: (reel) => {
         if (gate({ action: "more" })) return
@@ -253,7 +259,7 @@ export function ClipsFeed() {
   const empty = !loading && !failed && items.length === 0
 
   return (
-    <div className="md:mx-auto md:flex md:max-w-[1176px] md:gap-10 md:px-6 md:pt-5 md:pb-6 xl:px-10">
+    <main className="md:mx-auto md:flex md:max-w-[1176px] md:gap-10 md:px-6 md:pt-5 md:pb-6 xl:px-10">
       <div className="md:flex md:flex-1 md:flex-col md:items-center lg:flex-none xl:ml-20">
         {/* Tablet + desktop header */}
         <div className="mb-4 hidden w-full items-center gap-2 md:flex">
@@ -425,6 +431,13 @@ export function ClipsFeed() {
         </SheetContent>
       </Sheet>
 
+      {collectFor && (
+        <SaveToCollectionDialog
+          target={{ reelId: collectFor.id }}
+          open={!!collectFor}
+          onOpenChange={(o) => !o && setCollectFor(null)}
+        />
+      )}
       {reportFor && (
         <ReportDialog
           target={{ type: "reel", id: reportFor.id, label: `@${reportFor.author.username}` }}
@@ -452,7 +465,7 @@ export function ClipsFeed() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
-    </div>
+    </main>
   )
 }
 

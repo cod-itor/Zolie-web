@@ -62,6 +62,7 @@ function RailMatches() {
           <li key={m.id}>
             <Link
               href={m.conversationId ? `/messages/${m.conversationId}` : "/sneh/matches"}
+              prefetch={false}
               className="flex w-[68px] flex-col items-center gap-1.5 text-caption"
             >
               <span className="relative size-16 overflow-hidden rounded-full bg-subtle ring-2 ring-pink ring-offset-2 ring-offset-background">

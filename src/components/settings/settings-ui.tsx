@@ -24,7 +24,7 @@ export function SettingsPage({
   const { t, locale } = useLocale()
   const text = useText()
   return (
-    <div className="min-w-0 flex-1 animate-fade-in" lang={locale}>
+    <main className="min-w-0 flex-1 animate-fade-in" lang={locale}>
       <header className="mb-4 flex items-center gap-2">
         <Link
           href={backHref}
@@ -39,7 +39,7 @@ export function SettingsPage({
         <h1 className="text-h2">{text(title)}</h1>
       </header>
       <div className="flex flex-col gap-4">{children}</div>
-    </div>
+    </main>
   )
 }
 

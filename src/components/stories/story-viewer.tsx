@@ -496,7 +496,10 @@ export function StoryViewer({ username: initialUsername }: { username: string })
                   className="flex h-11 press items-center gap-2 rounded-full bg-white/15 px-4 text-label-m backdrop-blur-md outline-none focus-visible:shadow-focus"
                 >
                   <Eye className="size-5" aria-hidden="true" />
-                  {t({ en: `${story.viewCount ?? 0} viewers`, km: `អ្នកមើល ${story.viewCount ?? 0}` })}
+                  {t({
+                    en: `${story.viewCount ?? 0} ${story.viewCount === 1 ? "viewer" : "viewers"}`,
+                    km: `អ្នកមើល ${story.viewCount ?? 0}`,
+                  })}
                 </button>
               ) : (
                 <ReplyBar key={story.id} story={story} onBusy={setBusy} />
@@ -697,6 +700,13 @@ function ReplyBar({ story, onBusy }: { story: StoryResponse; onBusy: (b: boolean
   const { t, locale } = useLocale()
   const [text, setText] = useState("")
   const [sending, setSending] = useState(false)
+  // Inline "Sent" confirmation (a toast here would cover the quick-react buttons for seconds)
+  const [sent, setSent] = useState(false)
+  useEffect(() => {
+    if (!sent) return
+    const id = setTimeout(() => setSent(false), 2200)
+    return () => clearTimeout(id)
+  }, [sent])
 
   async function send(value: string) {
     const body = value.trim()
@@ -705,9 +715,7 @@ function ReplyBar({ story, onBusy }: { story: StoryResponse; onBusy: (b: boolean
     try {
       await api.stories.reply(story.id, body)
       setText("")
-      toast.success(t({ en: `Sent to ${story.author.username}`, km: `បានផ្ញើទៅ ${story.author.username}` }), {
-        description: t({ en: "You’ll find it in Messages.", km: "អ្នកនឹងឃើញវានៅក្នុងសារ។" }),
-      })
+      setSent(true)
     } catch (e) {
       toast.error(
         hasCode(e, "FORBIDDEN")
@@ -721,12 +729,24 @@ function ReplyBar({ story, onBusy }: { story: StoryResponse; onBusy: (b: boolean
 
   return (
     <form
-      className="flex flex-1 items-center gap-1.5"
+      className="relative flex flex-1 items-center gap-1.5"
       onSubmit={(e) => {
         e.preventDefault()
         void send(text)
       }}
     >
+      {sent && (
+        <p
+          role="status"
+          lang={locale}
+          className="pointer-events-none absolute -top-10 left-1 animate-fade-in rounded-full bg-black/55 px-3 py-1.5 text-label-s backdrop-blur-md"
+        >
+          {t({
+            en: `Sent to ${story.author.username} · in Messages`,
+            km: `បានផ្ញើទៅ ${story.author.username} · ក្នុងសារ`,
+          })}
+        </p>
+      )}
       <label className="sr-only" htmlFor="story-reply">
         {t({ en: `Reply to ${story.author.username}`, km: `ឆ្លើយតប ${story.author.username}` })}
       </label>
