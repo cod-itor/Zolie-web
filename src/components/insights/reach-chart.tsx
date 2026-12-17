@@ -3,10 +3,11 @@
 import { useId, useState } from "react"
 
 import { Button } from "@/components/ui/button"
-import { compactNumber, eventDateParts, fullNumber, shortDate } from "@/lib/format"
+import { compactNumber, dayLabel, fullNumber, shortDate } from "@/lib/format"
+import { useLocale } from "@/lib/i18n/locale"
 import { cn } from "@/lib/utils"
 
-type Point = { date: string; reached: number }
+export type ChartPoint = { date: string; value: number }
 
 /** Round the top of the axis up to a clean number with 3–4 gridlines. */
 function niceScale(max: number) {
@@ -23,18 +24,33 @@ function labelIndexes(n: number) {
 }
 
 /**
- * "Accounts reached per day" — one series, so no legend: the card title names it.
- * Area + 2px line, crosshair tooltip on hover/arrow keys, and a table view.
+ * One series per day (the card title names it, so no legend).
+ * Area + 2px line, crosshair tooltip on hover/arrow keys (role="slider"), and a table view.
+ * Loaded with next/dynamic from insights-view.tsx (kept out of the main bundle).
  */
-export function ReachChart({ data }: { data: Point[] }) {
+export function ReachChart({
+  data,
+  title,
+  unit,
+  controls,
+}: {
+  data: ChartPoint[]
+  /** e.g. "Accounts reached per day" */
+  title: string
+  /** e.g. "accounts reached" (used in the tooltip + screen-reader value) */
+  unit: string
+  /** Metric picker rendered next to the title */
+  controls?: React.ReactNode
+}) {
+  const { t, locale } = useLocale()
   const id = useId()
   const [active, setActive] = useState<number | null>(null)
   const [asTable, setAsTable] = useState(false)
   const n = data.length
-  const { top, ticks } = niceScale(Math.max(...data.map((d) => d.reached)))
+  const { top, ticks } = niceScale(Math.max(1, ...data.map((d) => d.value)))
   const x = (i: number) => (n === 1 ? 50 : (i / (n - 1)) * 100)
   const y = (v: number) => (1 - v / top) * 100
-  const line = data.map((d, i) => `${i ? "L" : "M"}${x(i).toFixed(3)},${y(d.reached).toFixed(3)}`).join(" ")
+  const line = data.map((d, i) => `${i ? "L" : "M"}${x(i).toFixed(3)},${y(d.value).toFixed(3)}`).join(" ")
   const area = `${line} L100,100 L0,100 Z`
   const last = data[n - 1]
   const current = active !== null ? data[active] : null
@@ -50,26 +66,30 @@ export function ReachChart({ data }: { data: Point[] }) {
       aria-labelledby={`${id}-title`}
       className="min-w-0 rounded-[24px] border border-line bg-surface p-4 md:p-5"
     >
-      <div className="mb-4 flex items-center justify-between gap-3">
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-3" lang={locale}>
         <h2 id={`${id}-title`} className="text-title-l text-foreground">
-          Accounts reached per day
+          {title}
         </h2>
-        <Button
-          variant="ghost"
-          size="sm"
-          className="-mr-2 text-brand-text"
-          aria-pressed={asTable}
-          onClick={() => setAsTable((v) => !v)}
-        >
-          {asTable ? (
-            "Show chart"
-          ) : (
-            <>
-              <span className="sm:hidden">Table</span>
-              <span className="hidden sm:inline">View as table</span>
-            </>
-          )}
-        </Button>
+        {/* wraps so the Table toggle drops below the tabs on phones (Khmer labels are wider) */}
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          {controls}
+          <Button
+            variant="ghost"
+            size="sm"
+            className="-mr-2 ml-auto press text-brand-text"
+            aria-pressed={asTable}
+            onClick={() => setAsTable((v) => !v)}
+          >
+            {asTable ? (
+              t({ en: "Show chart", km: "បង្ហាញក្រាហ្វ" })
+            ) : (
+              <>
+                <span className="sm:hidden">{t({ en: "Table", km: "តារាង" })}</span>
+                <span className="hidden sm:inline">{t({ en: "View as table", km: "មើលជាតារាង" })}</span>
+              </>
+            )}
+          </Button>
+        </div>
       </div>
 
       {asTable ? (
@@ -78,18 +98,18 @@ export function ReachChart({ data }: { data: Point[] }) {
             <thead className="sticky top-0 bg-subtle text-left text-label-m text-muted-foreground">
               <tr>
                 <th scope="col" className="px-3 py-2 font-semibold">
-                  Day
+                  {t({ en: "Day", km: "ថ្ងៃ" })}
                 </th>
-                <th scope="col" className="px-3 py-2 text-right font-semibold">
-                  Accounts reached
+                <th scope="col" className="px-3 py-2 text-right font-semibold capitalize">
+                  {unit}
                 </th>
               </tr>
             </thead>
             <tbody>
               {data.map((d) => (
                 <tr key={d.date} className="border-t border-line">
-                  <td className="px-3 py-2 text-foreground">{eventDateParts(d.date).label}</td>
-                  <td className="px-3 py-2 text-right text-foreground tabular-nums">{fullNumber(d.reached)}</td>
+                  <td className="px-3 py-2 text-foreground">{dayLabel(d.date, locale)}</td>
+                  <td className="px-3 py-2 text-right text-foreground tabular-nums">{fullNumber(d.value)}</td>
                 </tr>
               ))}
             </tbody>
@@ -115,11 +135,11 @@ export function ReachChart({ data }: { data: Point[] }) {
             // A slider over the days: arrow keys read each day, screen readers hear the value
             role="slider"
             tabIndex={0}
-            aria-label={`Accounts reached per day, ${shortDate(data[0].date)} to ${shortDate(last.date)}`}
+            aria-label={`${title}, ${shortDate(data[0].date, locale)} – ${shortDate(last.date, locale)}`}
             aria-valuemin={0}
             aria-valuemax={n - 1}
             aria-valuenow={active ?? n - 1}
-            aria-valuetext={`${eventDateParts(data[active ?? n - 1].date).label}: ${fullNumber(data[active ?? n - 1].reached)} accounts reached`}
+            aria-valuetext={`${dayLabel(data[active ?? n - 1].date, locale)}: ${fullNumber(data[active ?? n - 1].value)} ${unit}`}
             className="relative cursor-crosshair touch-pan-y rounded-[6px] outline-none focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ring/50"
             onPointerMove={(e) => pick(e.clientX, e.currentTarget)}
             onPointerDown={(e) => pick(e.clientX, e.currentTarget)}
@@ -146,9 +166,10 @@ export function ReachChart({ data }: { data: Point[] }) {
               />
             ))}
             <svg
+              key={title}
               viewBox="0 0 100 100"
               preserveAspectRatio="none"
-              className="absolute inset-0 size-full overflow-visible"
+              className="absolute inset-0 size-full animate-fade-in overflow-visible"
               aria-hidden="true"
             >
               <path d={area} fill="var(--zo-brand-primary)" fillOpacity={0.1} />
@@ -163,7 +184,7 @@ export function ReachChart({ data }: { data: Point[] }) {
               />
             </svg>
             {/* latest point */}
-            <Dot left={x(n - 1)} top={y(last.reached)} />
+            <Dot left={x(n - 1)} top={y(last.value)} />
 
             {current && active !== null && (
               <>
@@ -172,25 +193,25 @@ export function ReachChart({ data }: { data: Point[] }) {
                   className="pointer-events-none absolute inset-y-0 w-px bg-line-strong"
                   style={{ left: `${x(active)}%` }}
                 />
-                <Dot left={x(active)} top={y(current.reached)} />
+                <Dot left={x(active)} top={y(current.value)} />
                 <div
                   aria-hidden="true"
                   className="pointer-events-none absolute z-10 rounded-[12px] border border-line bg-popover px-3 py-2 shadow-md"
                   style={{
                     left: `${x(active)}%`,
                     // Sit above the point, or below it when the point is near the top
-                    top: `${y(current.reached)}%`,
+                    top: `${y(current.value)}%`,
                     transform: `translate(${x(active) < 18 ? "10px" : x(active) > 82 ? "calc(-100% - 10px)" : "-50%"}, ${
-                      y(current.reached) < 45 ? "14px" : "calc(-100% - 14px)"
+                      y(current.value) < 45 ? "14px" : "calc(-100% - 14px)"
                     })`,
                   }}
                 >
                   <p className="text-title-s whitespace-nowrap text-foreground tabular-nums">
-                    {fullNumber(current.reached)}
+                    {fullNumber(current.value)}
                   </p>
                   <p className="flex items-center gap-1.5 text-caption whitespace-nowrap text-muted-foreground">
                     <span className="h-0.5 w-3 rounded-full bg-brand" />
-                    {eventDateParts(current.date).label}
+                    {dayLabel(current.date, locale)}
                   </p>
                 </div>
               </>
@@ -209,7 +230,7 @@ export function ReachChart({ data }: { data: Point[] }) {
                 )}
                 style={{ left: `${x(i)}%` }}
               >
-                {shortDate(data[i].date)}
+                {shortDate(data[i].date, locale)}
               </span>
             ))}
           </div>

@@ -1,61 +1,100 @@
 "use client"
 
-import { useState } from "react"
-import { Laptop, LogOut, Smartphone } from "lucide-react"
-import { toast } from "sonner"
+/**
+ * Devices: GET /me/devices (phones registered for push notifications).
+ * Removing one needs DELETE /me/devices/{pushToken}, but the API only returns the device's id, not its
+ * token — so the list is read-only here, and "Log out everywhere else" (POST /me/sessions/revoke) is offered.
+ */
+import { Laptop, Smartphone, Tablet } from "lucide-react"
 
+import { accountKeys } from "@/components/profile/profile-utils"
+import { EmptyState } from "@/components/shared/bits"
+import { InlineError, staggerStyle, useFirstLoad } from "@/components/shared/data-states"
 import { RelativeTime } from "@/components/shared/relative-time"
-import { Button } from "@/components/ui/button"
-import type { DeviceSession } from "@/types/api"
+import { Skeleton } from "@/components/ui/skeleton"
+import { api } from "@/lib/api"
+import { useApi } from "@/lib/api/hooks"
+import { useLocale } from "@/lib/i18n/locale"
+import { cn } from "@/lib/utils"
 
-export function DevicesList({ devices }: { devices: DeviceSession[] }) {
-  const [list, setList] = useState(devices)
+import { RevokeSessions } from "./security-form"
+import { SettingsCard, SettingsPage } from "./settings-ui"
+import { deviceKind } from "./settings-utils"
+
+const ICON = { phone: Smartphone, tablet: Tablet, computer: Laptop }
+
+export function DevicesList() {
+  const { t, locale } = useLocale()
+  const { data, error, isLoading, mutate } = useApi(accountKeys.devices, () => api.me.devices())
+  const firstLoad = useFirstLoad(!isLoading && !!data?.length)
   return (
-    <section className="rounded-[24px] border border-line bg-surface p-5">
-      <div className="flex items-center justify-between gap-3">
-        <div>
-          <h2 className="text-title-m">Where you’re logged in</h2>
-          <p className="text-caption text-faint">Don’t recognise a device? Log it out and change your password.</p>
-        </div>
-        {list.length > 1 && (
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => (setList((l) => l.filter((d) => d.current)), toast.success("Logged out of other devices"))}
-          >
-            Log out others
-          </Button>
+    <SettingsPage title={{ en: "Devices", km: "ឧបករណ៍" }}>
+      <SettingsCard
+        title={{ en: "Phones with notifications", km: "ទូរសព្ទដែលទទួលការជូនដំណឹង" }}
+        description={{
+          en: "Devices where the Zolie app gets push notifications.",
+          km: "ឧបករណ៍ដែលកម្មវិធី Zolie ទទួលការជូនដំណឹង។",
+        }}
+      >
+        {isLoading && !data ? (
+          <div className="flex flex-col gap-3" aria-busy="true">
+            {[0, 1].map((i) => (
+              <div key={i} className="flex items-center gap-3 py-1">
+                <Skeleton className="size-10 rounded-[12px]" />
+                <Skeleton className="h-4 w-44 rounded-full" />
+              </div>
+            ))}
+          </div>
+        ) : !data ? (
+          <InlineError compact error={error} onRetry={() => void mutate()} />
+        ) : data.length === 0 ? (
+          <EmptyState
+            className="animate-fade-in py-6"
+            icon={<Smartphone />}
+            title={t({ en: "No phones yet", km: "មិនទាន់មានទូរសព្ទ" })}
+            description={t({
+              en: "Log in to the Zolie app on your phone to get notifications there.",
+              km: "ចូលកម្មវិធី Zolie លើទូរសព្ទ ដើម្បីទទួលការជូនដំណឹង។",
+            })}
+          />
+        ) : (
+          <ul className="flex flex-col">
+            {data.map((d, i) => {
+              const Icon = ICON[deviceKind(d.platform)]
+              const style = staggerStyle(i, firstLoad)
+              return (
+                <li
+                  key={d.id}
+                  style={style}
+                  className={cn(
+                    "flex items-center gap-3 border-t border-line py-3 first:border-t-0",
+                    style && "animate-enter stagger",
+                  )}
+                >
+                  <span className="flex size-10 items-center justify-center rounded-[12px] bg-subtle">
+                    <Icon className="size-5" aria-hidden="true" />
+                  </span>
+                  <span className="min-w-0 flex-1" lang={locale}>
+                    <span className="block truncate text-title-s">
+                      {d.deviceName || t({ en: "Unnamed device", km: "ឧបករណ៍គ្មានឈ្មោះ" })}
+                    </span>
+                    <span className="block text-caption text-faint">
+                      {d.platform}
+                      {d.platform && d.lastSeenAt ? " · " : ""}
+                      {d.lastSeenAt && (
+                        <>
+                          {t({ en: "Last active", km: "សកម្មចុងក្រោយ" })} <RelativeTime iso={d.lastSeenAt} long />
+                        </>
+                      )}
+                    </span>
+                  </span>
+                </li>
+              )
+            })}
+          </ul>
         )}
-      </div>
-      <ul className="mt-3 flex flex-col">
-        {list.map((d) => (
-          <li key={d.id} className="flex items-center gap-3 border-t border-line py-3 first:border-t-0">
-            <span className="flex size-10 items-center justify-center rounded-[12px] bg-subtle">
-              {d.kind === "phone" ? <Smartphone className="size-5" /> : <Laptop className="size-5" />}
-            </span>
-            <span className="min-w-0 flex-1">
-              <span className="block text-title-s">{d.device}</span>
-              <span className="block text-caption text-faint">
-                {d.location} ·{" "}
-                {d.current ? (
-                  <span className="font-semibold text-success">This device</span>
-                ) : (
-                  <RelativeTime iso={d.lastActiveAt} long />
-                )}
-              </span>
-            </span>
-            {!d.current && (
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() => (setList((l) => l.filter((x) => x.id !== d.id)), toast(`Logged out of ${d.device}`))}
-              >
-                <LogOut /> Log out
-              </Button>
-            )}
-          </li>
-        ))}
-      </ul>
-    </section>
+      </SettingsCard>
+      <RevokeSessions />
+    </SettingsPage>
   )
 }

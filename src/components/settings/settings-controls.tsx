@@ -1,87 +1,107 @@
 "use client"
 
-import { useId, useState } from "react"
-import { toast } from "sonner"
+import { useId } from "react"
 
 import { Switch } from "@/components/ui/switch"
-import { updateSettings } from "@/lib/api/mutations"
+import { useLocale } from "@/lib/i18n/locale"
 import { cn } from "@/lib/utils"
 
 import { RowIcon } from "./settings-ui"
 
-/** Row with a switch that saves on change */
+/** Row with a switch (controlled; the caller saves). */
 export function ToggleRow({
   icon,
   title,
   description,
-  defaultChecked,
-  settingKey,
+  checked,
+  onChange,
+  disabled,
 }: {
   icon?: React.ReactNode
   title: string
   description?: string
-  defaultChecked?: boolean
-  settingKey: string
+  checked: boolean
+  onChange: (v: boolean) => void
+  disabled?: boolean
 }) {
   const id = useId()
-  const [on, setOn] = useState(!!defaultChecked)
+  const { locale } = useLocale()
   return (
-    <div className="flex items-center gap-3 py-2.5">
+    <div className="flex items-center gap-3 py-2.5" lang={locale}>
       {icon && <RowIcon icon={icon} />}
       <label htmlFor={id} className="min-w-0 flex-1 cursor-pointer">
         <span className="block text-title-s">{title}</span>
         {description && <span className="block text-caption text-faint">{description}</span>}
       </label>
-      <Switch
-        id={id}
-        checked={on}
-        onCheckedChange={(v) => {
-          setOn(v)
-          void updateSettings({ [settingKey]: v })
-          toast.success(`${title} ${v ? "on" : "off"}`)
-        }}
-      />
+      <Switch id={id} checked={checked} disabled={disabled} onCheckedChange={onChange} />
     </div>
   )
 }
 
-export function SegmentRow({
+/** Segmented choice with a sliding indicator (transform only). Arrow keys move between options. */
+export function SegmentRow<V extends string>({
   title,
   description,
   options,
-  defaultValue,
-  settingKey,
+  value,
+  onChange,
+  disabled,
 }: {
   title: string
   description?: string
-  options: string[]
-  defaultValue: string
-  settingKey: string
+  options: { value: V; label: string }[]
+  value: V
+  onChange: (v: V) => void
+  disabled?: boolean
 }) {
-  const [value, setValue] = useState(defaultValue)
+  const { locale } = useLocale()
+  const index = Math.max(
+    0,
+    options.findIndex((o) => o.value === value),
+  )
+  const n = options.length
   return (
-    <div className="flex flex-col gap-2 py-2.5 sm:flex-row sm:items-center">
+    <div className="flex flex-col gap-2 py-2.5 sm:flex-row sm:items-center" lang={locale}>
       <div className="min-w-0 flex-1">
         <p className="text-title-s">{title}</p>
         {description && <p className="text-caption text-faint">{description}</p>}
       </div>
-      <div role="radiogroup" aria-label={title} className="flex self-start rounded-full bg-subtle p-1">
+      <div
+        role="radiogroup"
+        aria-label={title}
+        className="relative grid self-start rounded-full bg-subtle p-1"
+        style={{ gridTemplateColumns: `repeat(${n}, minmax(0, 1fr))` }}
+        onKeyDown={(e) => {
+          if (disabled) return
+          const d =
+            e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : e.key === "ArrowLeft" || e.key === "ArrowUp" ? -1 : 0
+          if (!d) return
+          e.preventDefault()
+          const next = options[(index + d + n) % n]
+          onChange(next.value)
+          e.currentTarget.querySelectorAll<HTMLElement>("[role=radio]")[(index + d + n) % n]?.focus()
+        }}
+      >
+        <span
+          aria-hidden="true"
+          className="absolute inset-y-1 left-1 rounded-full bg-surface shadow-xs transition-transform duration-standard ease-enter"
+          style={{ width: `calc((100% - 8px) / ${n})`, transform: `translateX(${index * 100}%)` }}
+        />
         {options.map((o) => (
           <button
-            key={o}
+            key={o.value}
             type="button"
             role="radio"
-            aria-checked={value === o}
-            onClick={() => {
-              setValue(o)
-              void updateSettings({ [settingKey]: o })
-            }}
+            aria-checked={value === o.value}
+            tabIndex={value === o.value ? 0 : -1}
+            disabled={disabled}
+            onClick={() => value !== o.value && onChange(o.value)}
             className={cn(
-              "h-8 rounded-full px-3.5 text-label-s outline-none focus-visible:shadow-focus",
-              value === o ? "bg-surface text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground",
+              "relative h-8 rounded-full px-3.5 text-label-s whitespace-nowrap transition-colors duration-micro outline-none focus-visible:shadow-focus",
+              value === o.value ? "text-foreground" : "text-muted-foreground hover:text-foreground",
             )}
           >
-            {o}
+            {o.label}
           </button>
         ))}
       </div>

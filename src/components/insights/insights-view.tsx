@@ -1,38 +1,251 @@
-import Image from "next/image"
+"use client"
+
+/**
+ * Insights: GET /me/insights?days=7|14|28|90 → InsightsResponse
+ *   { accountsReached, profileVisits, newFollowers, daily[], topPosts[], audience[] }
+ * The range lives in the URL (?range=), the chart is loaded with next/dynamic, the previous range
+ * stays on screen while the next one loads (keepPreviousData) and the cards dim slightly meanwhile.
+ * Top posts prefetch the post page on hover.
+ */
+import { useState } from "react"
+import dynamic from "next/dynamic"
 import Link from "next/link"
-import { ArrowDown, ArrowUp, Eye, UserPlus, Users } from "lucide-react"
+import { useRouter, useSearchParams } from "next/navigation"
+import { BarChart3, Eye, MapPin, UserPlus, Users } from "lucide-react"
 
+import { accountKeys } from "@/components/profile/profile-utils"
+import { EmptyState } from "@/components/shared/bits"
+import { InlineError } from "@/components/shared/data-states"
+import { SegmentedTabs } from "@/components/shared/segmented-tabs"
+import { Skeleton } from "@/components/ui/skeleton"
+import { api } from "@/lib/api"
+import { prefetch, useApi } from "@/lib/api/hooks"
+import { keys } from "@/lib/api/keys"
 import { compactNumber, fullNumber } from "@/lib/format"
+import { useLocale, type Copy } from "@/lib/i18n/locale"
 import { cn } from "@/lib/utils"
-import type { InsightsMetric, InsightsRange, InsightsResponse } from "@/types/api"
+import type { DailyInsightResponse, InsightsResponse, PostType } from "@/types/api"
 
-import { ReachChart } from "./reach-chart"
+const ReachChart = dynamic(() => import("./reach-chart").then((m) => m.ReachChart), {
+  ssr: false,
+  loading: () => <Skeleton className="h-[290px] rounded-[24px]" />,
+})
 
-export const RANGES: InsightsRange[] = [7, 14, 28, 90]
+export const RANGES = [7, 14, 28, 90] as const
+export type Range = (typeof RANGES)[number]
 
-/** 7 / 14 / 28 / 90 days — plain links so the range lives in the URL (shareable, back button works) */
-export function RangeTabs({ value, className }: { value: InsightsRange; className?: string }) {
+/** Pure: ?range= → a supported range (default 14). */
+export function parseRange(raw: string | null): Range {
+  const n = Number(raw)
+  return (RANGES as readonly number[]).includes(n) ? (n as Range) : 14
+}
+
+type Metric = "reach" | "profileVisits" | "newFollowers"
+
+const METRICS: { id: Metric; label: Copy; unit: Copy; title: Copy }[] = [
+  {
+    id: "reach",
+    label: { en: "Reach", km: "ការឈានដល់" },
+    unit: { en: "accounts reached", km: "គណនីដែលបានឈានដល់" },
+    title: { en: "Accounts reached per day", km: "គណនីដែលបានឈានដល់ក្នុងមួយថ្ងៃ" },
+  },
+  {
+    id: "profileVisits",
+    label: { en: "Visits", km: "ការចូលមើល" },
+    unit: { en: "profile visits", km: "ការចូលមើលប្រវត្តិរូប" },
+    title: { en: "Profile visits per day", km: "ការចូលមើលប្រវត្តិរូបក្នុងមួយថ្ងៃ" },
+  },
+  {
+    id: "newFollowers",
+    label: { en: "Followers", km: "អ្នកតាមដាន" },
+    unit: { en: "new followers", km: "អ្នកតាមដានថ្មី" },
+    title: { en: "New followers per day", km: "អ្នកតាមដានថ្មីក្នុងមួយថ្ងៃ" },
+  },
+]
+
+/** Pure: one daily series for the chart. */
+export const series = (daily: DailyInsightResponse[], m: Metric) => daily.map((d) => ({ date: d.date, value: d[m] }))
+
+/** Pure: audience rows with a share of the total (percent, rounded). */
+export function audienceShares(audience: InsightsResponse["audience"]) {
+  const total = audience.reduce((s, a) => s + a.viewers, 0)
+  return audience.map((a) => ({ ...a, percent: total ? Math.round((a.viewers / total) * 100) : 0 }))
+}
+
+const TYPE: Record<PostType, Copy> = {
+  text: { en: "Text", km: "អត្ថបទ" },
+  photo: { en: "Photo", km: "រូបថត" },
+  carousel: { en: "Photos", km: "រូបថតច្រើន" },
+  video: { en: "Video", km: "វីដេអូ" },
+  poll: { en: "Poll", km: "ការស្ទង់មតិ" },
+  audio: { en: "Voice", km: "សំឡេង" },
+}
+
+export function InsightsView() {
+  const { t, locale } = useLocale()
+  const router = useRouter()
+  const sp = useSearchParams()
+  const range = parseRange(sp.get("range"))
+  const [metric, setMetric] = useState<Metric>("reach")
+  const { data, error, isLoading, isValidating, mutate } = useApi(accountKeys.insights(range), () =>
+    api.me.insights(range),
+  )
+  const stale = !!data && data.days !== range && isValidating
+  const m = METRICS.find((x) => x.id === metric)!
+
   return (
-    <nav aria-label="Date range" className={cn("flex w-fit gap-1 rounded-full bg-subtle p-1", className)}>
-      {RANGES.map((r) => (
-        <Link
-          key={r}
-          href={r === 14 ? "/insights" : `/insights?range=${r}`}
-          scroll={false}
-          aria-current={r === value ? "page" : undefined}
-          className={cn(
-            "flex h-9 items-center rounded-full px-3.5 text-label-l whitespace-nowrap transition-colors outline-none focus-visible:shadow-focus",
-            r === value ? "bg-surface text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground",
-          )}
+    <div className="flex flex-col gap-4" lang={locale}>
+      <div className="flex md:-mt-16 md:justify-end">
+        <SegmentedTabs<`${Range}`>
+          ariaLabel={t({ en: "Date range", km: "ចន្លោះពេល" })}
+          value={`${range}`}
+          onChange={(v) => router.replace(v === "14" ? "/insights" : `/insights?range=${v}`, { scroll: false })}
+          items={RANGES.map((r) => ({
+            id: `${r}` as const,
+            lang: locale,
+            label: t({ en: `${r} days`, km: `${r} ថ្ងៃ` }),
+          }))}
+        />
+      </div>
+
+      {isLoading && !data ? (
+        <InsightsSkeleton />
+      ) : error && !data ? (
+        <InlineError error={error} onRetry={() => void mutate()} />
+      ) : data ? (
+        <div
+          className={cn("flex flex-col gap-4 transition-opacity duration-standard", stale && "opacity-60")}
+          aria-busy={stale}
         >
-          {r} days
-        </Link>
-      ))}
-    </nav>
+          <div className="grid gap-3 md:gap-4 lg:grid-cols-3">
+            <StatCard
+              label={t({ en: "Accounts reached", km: "គណនីដែលបានឈានដល់" })}
+              icon={<Users />}
+              value={data.accountsReached}
+              spark={data.daily.map((d) => d.reach)}
+              i={0}
+            />
+            <StatCard
+              label={t({ en: "Profile visits", km: "ការចូលមើលប្រវត្តិរូប" })}
+              icon={<Eye />}
+              value={data.profileVisits}
+              spark={data.daily.map((d) => d.profileVisits)}
+              i={1}
+            />
+            <StatCard
+              label={t({ en: "New followers", km: "អ្នកតាមដានថ្មី" })}
+              icon={<UserPlus />}
+              value={data.newFollowers}
+              spark={data.daily.map((d) => d.newFollowers)}
+              prefix="+"
+              i={2}
+            />
+          </div>
+
+          {data.daily.length > 0 ? (
+            <ReachChart
+              data={series(data.daily, metric)}
+              title={t(m.title)}
+              unit={t(m.unit)}
+              controls={
+                <SegmentedTabs<Metric>
+                  ariaLabel={t({ en: "Metric", km: "រង្វាស់" })}
+                  value={metric}
+                  onChange={setMetric}
+                  items={METRICS.map((x) => ({ id: x.id, lang: locale, label: t(x.label) }))}
+                />
+              }
+            />
+          ) : null}
+
+          <div className="grid gap-4 lg:grid-cols-[1fr_288px]">
+            <section
+              aria-labelledby="top-posts"
+              className="min-w-0 rounded-[24px] border border-line bg-surface p-4 md:p-5"
+            >
+              <h2 id="top-posts" className="mb-3 text-title-l text-foreground">
+                {t({ en: "Top posts", km: "ការបង្ហោះល្អបំផុត" })}
+              </h2>
+              {data.topPosts.length === 0 ? (
+                <EmptyState
+                  className="py-6"
+                  icon={<BarChart3 />}
+                  title={t({ en: "No posts in this range", km: "គ្មានការបង្ហោះក្នុងចន្លោះនេះ" })}
+                  description={t({ en: "Post something and check back.", km: "បង្ហោះអ្វីមួយ ហើយពិនិត្យម្តងទៀត។" })}
+                />
+              ) : (
+                <ol className="-mx-2 flex flex-col">
+                  {data.topPosts.map((p, i) => (
+                    <li key={p.postId} className="animate-enter stagger" style={{ "--i": i } as React.CSSProperties}>
+                      <Link
+                        href={`/post/${p.postId}`}
+                        onMouseEnter={() => prefetch(keys.post(p.postId), () => api.posts.get(p.postId))}
+                        onFocus={() => prefetch(keys.post(p.postId), () => api.posts.get(p.postId))}
+                        className="flex items-center gap-3 rounded-[14px] p-2 transition-colors duration-micro outline-none hover:bg-subtle focus-visible:shadow-focus"
+                      >
+                        <span className="flex size-10 shrink-0 items-center justify-center rounded-[10px] bg-brand-soft text-label-m text-on-soft tabular-nums">
+                          {i + 1}
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate text-title-s text-foreground">
+                            {p.caption?.trim() || t(TYPE[p.type])}
+                          </p>
+                          <p className="truncate text-caption text-muted-foreground">
+                            {t(TYPE[p.type])} · {compactNumber(p.likeCount)} {t({ en: "reactions", km: "ប្រតិកម្ម" })} ·{" "}
+                            {fullNumber(p.commentCount)} {t({ en: "comments", km: "មតិ" })}
+                          </p>
+                        </div>
+                        <div className="shrink-0 text-right">
+                          <p className="text-title-s text-foreground tabular-nums">{fullNumber(p.reach)}</p>
+                          <p className="text-caption text-faint">{t({ en: "reached", km: "បានឈានដល់" })}</p>
+                        </div>
+                      </Link>
+                    </li>
+                  ))}
+                </ol>
+              )}
+            </section>
+
+            <section
+              aria-labelledby="viewer-places"
+              className="min-w-0 rounded-[24px] border border-line bg-surface p-4 md:p-5"
+            >
+              <h2 id="viewer-places" className="mb-3 text-title-l text-foreground">
+                {t({ en: "Where viewers are", km: "អ្នកមើលនៅឯណា" })}
+              </h2>
+              {data.audience.length === 0 ? (
+                <p className="flex items-center gap-2 py-6 text-body-s text-muted-foreground">
+                  <MapPin className="size-4" aria-hidden="true" />
+                  {t({ en: "Not enough viewers yet.", km: "មិនទាន់មានអ្នកមើលគ្រប់គ្រាន់។" })}
+                </p>
+              ) : (
+                <ul className="flex flex-col gap-3">
+                  {audienceShares(data.audience).map((l) => (
+                    <li key={l.city}>
+                      <div className="flex items-center justify-between gap-2 text-body-m text-foreground">
+                        <span className="truncate">{l.city}</span>
+                        <span className="tabular-nums">{l.percent}%</span>
+                      </div>
+                      <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-subtle" aria-hidden="true">
+                        <div
+                          className="h-full origin-left rounded-full bg-brand transition-transform duration-large ease-enter"
+                          style={{ transform: `scaleX(${l.percent / 100})` }}
+                        />
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
+          </div>
+        </div>
+      ) : null}
+    </div>
   )
 }
 
 function Sparkline({ values, className }: { values: number[]; className?: string }) {
+  if (values.length < 2) return null
   const min = Math.min(...values)
   const max = Math.max(...values)
   const pts = values
@@ -61,132 +274,53 @@ function Sparkline({ values, className }: { values: number[]; className?: string
   )
 }
 
-function Change({ pct, range }: { pct: number; range: InsightsRange }) {
-  const up = pct >= 0
-  return (
-    <p className="mt-1.5 flex items-center gap-2 text-caption text-muted-foreground">
-      <span
-        className={cn(
-          "inline-flex items-center gap-0.5 rounded-full px-1.5 py-0.5 text-label-s",
-          up ? "bg-success-soft text-success" : "bg-danger-soft text-danger",
-        )}
-      >
-        {up ? <ArrowUp className="size-3" aria-hidden="true" /> : <ArrowDown className="size-3" aria-hidden="true" />}
-        <span className="sr-only">{up ? "Up" : "Down"}</span>
-        {Math.abs(pct)}%
-      </span>
-      vs previous {range} days
-    </p>
-  )
-}
-
 function StatCard({
   label,
   icon,
-  metric,
-  range,
+  value,
+  spark,
   prefix = "",
+  i,
 }: {
   label: string
   icon: React.ReactNode
-  metric: InsightsMetric
-  range: InsightsRange
+  value: number
+  spark: number[]
   prefix?: string
+  i: number
 }) {
   return (
-    <div className="rounded-[24px] border border-line bg-surface p-4 md:p-5">
+    <div
+      className="animate-enter rounded-[24px] border border-line bg-surface p-4 stagger md:p-5"
+      style={{ "--i": i } as React.CSSProperties}
+    >
       <div className="flex items-center justify-between text-body-m text-muted-foreground [&_svg]:size-[18px]">
         <h2>{label}</h2>
         {icon}
       </div>
       <div className="mt-1 flex items-end justify-between gap-4 lg:flex-col lg:items-stretch">
-        <div>
-          <p className="text-[32px]/10 font-bold tracking-tight text-foreground tabular-nums">
-            {prefix}
-            {fullNumber(metric.value)}
-          </p>
-          <Change pct={metric.change} range={range} />
-        </div>
-        <Sparkline values={metric.spark} className="mb-1 h-8 w-28 shrink-0 md:w-40 lg:mb-0 lg:w-[168px]" />
+        <p className="text-[32px]/10 font-bold tracking-tight text-foreground">
+          {value > 0 ? prefix : ""}
+          {fullNumber(value)}
+        </p>
+        <Sparkline values={spark} className="mb-1 h-8 w-28 shrink-0 md:w-40 lg:mb-0 lg:w-[168px]" />
       </div>
     </div>
   )
 }
 
-export function InsightsView({ data }: { data: InsightsResponse }) {
-  const range = data.rangeDays
+function InsightsSkeleton() {
   return (
-    <div className="flex flex-col gap-4">
+    <div aria-busy="true" className="flex flex-col gap-4">
       <div className="grid gap-3 md:gap-4 lg:grid-cols-3">
-        <StatCard label="Accounts reached" icon={<Users />} metric={data.accountsReached} range={range} />
-        <StatCard label="Profile visits" icon={<Eye />} metric={data.profileVisits} range={range} />
-        <StatCard label="New followers" icon={<UserPlus />} metric={data.newFollowers} range={range} prefix="+" />
+        {[0, 1, 2].map((i) => (
+          <Skeleton key={i} className="h-[120px] rounded-[24px]" />
+        ))}
       </div>
-
-      <ReachChart data={data.daily} />
-
+      <Skeleton className="h-[290px] rounded-[24px]" />
       <div className="grid gap-4 lg:grid-cols-[1fr_288px]">
-        <section
-          aria-labelledby="top-posts"
-          className="min-w-0 rounded-[24px] border border-line bg-surface p-4 md:p-5"
-        >
-          <h2 id="top-posts" className="mb-3 text-title-l text-foreground">
-            Top posts
-          </h2>
-          <ol className="-mx-2 flex flex-col">
-            {data.topPosts.map((p) => (
-              <li key={p.id}>
-                <Link
-                  href={`/post/${p.id}`}
-                  className="flex items-center gap-3 rounded-[14px] p-2 transition-colors outline-none hover:bg-subtle focus-visible:shadow-focus"
-                >
-                  <Image
-                    src={p.thumbUrl}
-                    alt=""
-                    width={56}
-                    height={56}
-                    className="size-12 shrink-0 rounded-[10px] object-cover md:size-14"
-                  />
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate text-title-s text-foreground">{p.title}</p>
-                    <p className="truncate text-caption text-muted-foreground">
-                      {p.type} · {compactNumber(p.reactions)} reactions · {fullNumber(p.comments)} comments
-                    </p>
-                  </div>
-                  <div className="shrink-0 text-right">
-                    <p className="text-title-s text-foreground tabular-nums">{fullNumber(p.reached)}</p>
-                    <p className="text-caption text-faint">reached</p>
-                  </div>
-                </Link>
-              </li>
-            ))}
-          </ol>
-        </section>
-
-        <section
-          aria-labelledby="viewer-places"
-          className="min-w-0 rounded-[24px] border border-line bg-surface p-4 md:p-5"
-        >
-          <h2 id="viewer-places" className="mb-3 text-title-l text-foreground">
-            Where viewers are
-          </h2>
-          <ul className="flex flex-col gap-3">
-            {data.viewerLocations.map((l) => (
-              <li key={l.place}>
-                <div className="flex items-center justify-between text-body-m text-foreground">
-                  <span>{l.place}</span>
-                  <span className="tabular-nums">{l.percent}%</span>
-                </div>
-                <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-subtle" aria-hidden="true">
-                  <div
-                    className={cn("h-full rounded-full", l.place === "Other" ? "bg-line-strong" : "bg-brand")}
-                    style={{ width: `${l.percent}%` }}
-                  />
-                </div>
-              </li>
-            ))}
-          </ul>
-        </section>
+        <Skeleton className="h-[260px] rounded-[24px]" />
+        <Skeleton className="h-[260px] rounded-[24px]" />
       </div>
     </div>
   )

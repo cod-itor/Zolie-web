@@ -1,49 +1,152 @@
 "use client"
 
-import { useState } from "react"
+/**
+ * Follow / Following / Requested / Follow back toggle (cross-area contract, used by feed, Clips, messages).
+ *
+ *   <FollowButton userId={u.id} name={u.displayName} status={profile.followStatus} followsMe={profile.followsMe} />
+ *
+ * - Optimistic: PUT /users/{id}/follow (follow) or DELETE (unfollow / cancel a request), rolled back with a toast.
+ * - Private accounts: the server answers "requested"; tapping again cancels the request (DELETE).
+ * - Reconciles with the server's FollowResponse and patches any cached profile of this user
+ *   (keys.profile) so the profile header, counts and other buttons agree without a refetch.
+ * - Guests get the join prompt (useAuthGate).
+ */
+import { useRef, useState } from "react"
+import { useSWRConfig } from "swr"
 import { toast } from "sonner"
+import { Check, Clock, UserPlus } from "lucide-react"
 
-import { Button } from "@/components/ui/button"
 import { useAuthGate } from "@/components/guest/auth-gate"
-import { followUser } from "@/lib/api/mutations"
+import { Button } from "@/components/ui/button"
+import { api } from "@/lib/api"
+import { optimistic } from "@/lib/api/optimistic"
+import { useLocale } from "@/lib/i18n/locale"
+import { cn } from "@/lib/utils"
+import type { FollowStatus, ProfileResponse } from "@/types/api"
 
-/** Follow / Following / Follow back / Requested toggle. */
+/** Pure: the next status we show right away when the button is pressed. */
+export function nextFollowStatus(current: FollowStatus): FollowStatus {
+  return current === "none" ? "following" : "none"
+}
+
+/** Pure: how the follower count changes between two statuses (only "following" counts). */
+export function followerDelta(from: FollowStatus, to: FollowStatus): number {
+  return (to === "following" ? 1 : 0) - (from === "following" ? 1 : 0)
+}
+
+/** Pure: apply a new follow status to a cached profile. */
+export function withFollowStatus(p: ProfileResponse, to: FollowStatus): ProfileResponse {
+  if (p.followStatus === to) return p
+  return {
+    ...p,
+    followStatus: to,
+    followerCount: Math.max(0, p.followerCount + followerDelta(p.followStatus, to)),
+  }
+}
+
 export function FollowButton({
   userId,
   name,
-  initial = false,
+  status,
   followsMe,
-  isPrivate,
   size = "default",
+  onChange,
   className,
 }: {
   userId: string
   name: string
-  initial?: boolean
+  status: FollowStatus
   followsMe?: boolean
-  isPrivate?: boolean
-  size?: "sm" | "default" | "lg"
+  size?: "sm" | "default"
+  onChange?: (s: FollowStatus) => void
   className?: string
 }) {
-  const [state, setState] = useState<"none" | "following" | "requested">(initial ? "following" : "none")
+  const { t, locale } = useLocale()
   const gate = useAuthGate()
+  const { mutate } = useSWRConfig()
+  const [state, setState] = useState<FollowStatus>(status)
+  const busy = useRef(false)
+
+  // The parent's status wins when it changes (e.g. after a list refresh) — adjust during render
+  const [prevProp, setPrevProp] = useState(status)
+  if (status !== prevProp) {
+    setPrevProp(status)
+    setState(status)
+  }
+
+  /** Patch every cached profile of this user (keys.profile = ["profile", username]). */
+  const patchProfiles = (to: FollowStatus) =>
+    void mutate<ProfileResponse>(
+      (key) => Array.isArray(key) && key[0] === "profile",
+      (p) => (p && p.id === userId ? withFollowStatus(p, to) : p),
+      { revalidate: false },
+    )
+
+  async function toggle() {
+    if (gate({ action: "follow", name: name.split(" ")[0] })) return
+    if (busy.current) return
+    busy.current = true
+    const before = state
+    const optimisticNext = nextFollowStatus(before)
+    await optimistic({
+      apply: () => {
+        setState(optimisticNext)
+        patchProfiles(optimisticNext)
+      },
+      rollback: () => {
+        setState(before)
+        patchProfiles(before)
+      },
+      request: () => (before === "none" ? api.users.follow(userId) : api.users.unfollow(userId)),
+      onSuccess: (res) => {
+        setState(res.followStatus)
+        patchProfiles(res.followStatus)
+        onChange?.(res.followStatus)
+        if (res.followStatus === "requested" && before === "none") {
+          toast(t({ en: `Follow request sent to ${name}`, km: `បានផ្ញើសំណើតាមដានទៅ ${name}` }))
+        }
+      },
+      failMessage:
+        before === "none"
+          ? t({ en: `Couldn’t follow ${name}`, km: `មិនអាចតាមដាន ${name} បានទេ` })
+          : t({ en: "Couldn’t update follow", km: "មិនអាចប្តូរការតាមដានបានទេ" }),
+      locale,
+    })
+    busy.current = false
+  }
+
   const label =
-    state === "following" ? "Following" : state === "requested" ? "Requested" : followsMe ? "Follow back" : "Follow"
+    state === "following"
+      ? t({ en: "Following", km: "កំពុងតាមដាន" })
+      : state === "requested"
+        ? t({ en: "Requested", km: "បានស្នើ" })
+        : followsMe
+          ? t({ en: "Follow back", km: "តាមដានវិញ" })
+          : t({ en: "Follow", km: "តាមដាន" })
+
+  const Icon = state === "following" ? Check : state === "requested" ? Clock : UserPlus
+
   return (
     <Button
+      type="button"
       size={size}
       variant={state === "none" ? "default" : "secondary"}
       aria-pressed={state !== "none"}
-      className={className}
-      onClick={() => {
-        if (gate({ action: "follow", name: name.split(" ")[0] })) return
-        const next = state === "none" ? (isPrivate ? "requested" : "following") : "none"
-        setState(next)
-        void followUser(userId, next !== "none")
-        if (next === "requested") toast(`Follow request sent to ${name}`)
-      }}
+      aria-label={
+        state === "requested"
+          ? t({ en: `Cancel follow request to ${name}`, km: `បោះបង់សំណើតាមដាន ${name}` })
+          : state === "following"
+            ? t({ en: `Unfollow ${name}`, km: `ឈប់តាមដាន ${name}` })
+            : t({ en: `Follow ${name}`, km: `តាមដាន ${name}` })
+      }
+      onClick={() => void toggle()}
+      className={cn("press duration-standard", className)}
     >
-      {label}
+      {/* key = state → the icon + label re-mount and pop in: a quick morph between states */}
+      <span key={state} lang={locale} className="inline-flex animate-scale-in items-center gap-1.5">
+        <Icon aria-hidden="true" />
+        {label}
+      </span>
     </Button>
   )
 }
