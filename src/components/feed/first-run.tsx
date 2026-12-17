@@ -22,7 +22,8 @@ import { prefetch, useApi } from "@/lib/api/hooks"
 import { keys } from "@/lib/api/keys"
 import { useSession } from "@/lib/auth/session"
 import { useLocale, type Copy } from "@/lib/i18n/locale"
-import type { FollowStatus, MeResponse, SuggestedUserResponse } from "@/types/api"
+import { suggestionReason } from "@/lib/suggestions"
+import type { FollowStatus, MeResponse } from "@/types/api"
 
 /** Accounts following fewer than this get the first-run helpers (and "For you" as the default tab). */
 export const LOW_FOLLOW = 10
@@ -170,16 +171,8 @@ export function WelcomeCard() {
   )
 }
 
-const REASON: Record<SuggestedUserResponse["reason"], Copy> = {
-  interest: { en: "Shares your interests", km: "ចំណាប់អារម្មណ៍ដូចគ្នា" },
-  nearby: { en: "Near you", km: "នៅជិតអ្នក" },
-  mutual: { en: "Followed by people you know", km: "មិត្តរបស់អ្នកតាមដាន" },
-  follows_you: { en: "Follows you", km: "តាមដានអ្នក" },
-  popular: { en: "Popular on Zolie", km: "ពេញនិយមនៅ Zolie" },
-}
-
 /** "Suggested for you" — horizontal cards with Follow buttons. Renders nothing on error or when empty. */
-export function SuggestedRow() {
+export function SuggestedRow({ always = false }: { always?: boolean } = {}) {
   const { me, refreshMe } = useSession()
   const { t, locale } = useLocale()
   const res = useApi(me ? ["users-suggested", 12] : null, () => api.users.suggested(12), {
@@ -187,7 +180,8 @@ export function SuggestedRow() {
     shouldRetryOnError: false,
   })
   const [status, setStatus] = useState<Record<string, FollowStatus>>({})
-  if (!me || me.followingCount >= LOW_FOLLOW) return null
+  // `always`: empty feeds show suggestions whatever the follow count
+  if (!me || (!always && me.followingCount >= LOW_FOLLOW)) return null
   if (res.error) return null
   const items = res.data?.items ?? []
   if (!res.isLoading && items.length === 0) return null
@@ -234,7 +228,7 @@ export function SuggestedRow() {
                       {verified && <VerifiedBadge />}
                     </span>
                     <span lang={locale} className="line-clamp-2 min-h-8 w-full text-caption text-faint">
-                      {s.reasonLabel || t(REASON[s.reason] ?? REASON.popular)}
+                      {suggestionReason(s, t)}
                     </span>
                   </Link>
                   <FollowButton

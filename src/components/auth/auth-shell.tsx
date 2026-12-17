@@ -507,7 +507,7 @@ const KM_DIGITS = "០១២៣៤៥៦៧៨៩"
 const kmNum = (n: number) => String(n).replace(/\d/g, (d) => KM_DIGITS[Number(d)])
 
 /** Sign-up progress. `total` is a prop so a step can be added (e.g. "People to follow") without touching this. */
-export function StepBar({ step, total = 4, label }: { step: number; total?: number; label: Text }) {
+export function StepBar({ step, total = 5, label }: { step: number; total?: number; label: Text }) {
   const { t, locale } = useLocale()
   const text = typeof label === "string" ? label : t(label)
   return (

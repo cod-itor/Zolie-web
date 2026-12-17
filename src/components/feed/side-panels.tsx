@@ -19,6 +19,7 @@ import { keys } from "@/lib/api/keys"
 import { useSession } from "@/lib/auth/session"
 import { compactNumber, eventDateParts } from "@/lib/format"
 import { useLocale } from "@/lib/i18n/locale"
+import { suggestionReason } from "@/lib/suggestions"
 import { cn } from "@/lib/utils"
 import type { EventResponse } from "@/types/api"
 
@@ -157,9 +158,10 @@ let suggestedMissing = false
 export function SuggestedPanel() {
   const { t } = useLocale()
   const { data, isLoading, error } = useApi(
-    suggestedMissing ? null : ["users-suggested", 5],
+    // Same key as the home row and Explore people (first-run.tsx, explore.tsx): one request per page
+    suggestedMissing ? null : ["users-suggested", 12],
     () =>
-      api.users.suggested(5).catch((e: unknown) => {
+      api.users.suggested(12).catch((e: unknown) => {
         if (isApiError(e) && e.status === 404) suggestedMissing = true
         throw e
       }),
@@ -185,11 +187,7 @@ export function SuggestedPanel() {
                   <span className="truncate text-title-s">{it.user.displayName}</span>
                   {it.user.verified && <VerifiedBadge className="size-3.5" />}
                 </span>
-                <span className="block truncate text-caption text-muted-foreground">
-                  {it.reason === "mutual" && it.mutualName
-                    ? t({ en: `Followed by ${it.mutualName}`, km: `តាមដានដោយ ${it.mutualName}` })
-                    : it.reasonLabel}
-                </span>
+                <span className="block truncate text-caption text-muted-foreground">{suggestionReason(it, t)}</span>
               </span>
             </Link>
             <FollowButton

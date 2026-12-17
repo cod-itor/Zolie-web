@@ -336,7 +336,7 @@ export function ClipsFeed() {
               </div>
             ) : empty ? (
               <div className="flex h-dvh items-center justify-center md:h-full">
-                <EmptyClips tab={tab} signedIn={signedIn} />
+                <EmptyClips tab={tab} signedIn={signedIn} onBrowseForYou={() => changeTab("for_you")} />
               </div>
             ) : (
               items.map((r, i) => (
@@ -631,7 +631,7 @@ function ClipAside({
   )
 }
 
-function EmptyClips({ tab, signedIn }: { tab: Tab; signedIn: boolean }) {
+function EmptyClips({ tab, signedIn, onBrowseForYou }: { tab: Tab; signedIn: boolean; onBrowseForYou: () => void }) {
   const { t } = useLocale()
   return (
     <div className="m-4 animate-fade-in rounded-[24px] bg-surface text-foreground">
@@ -639,16 +639,23 @@ function EmptyClips({ tab, signedIn }: { tab: Tab; signedIn: boolean }) {
         icon={tab === "following" ? <Users /> : <Clapperboard />}
         title={
           tab === "following"
-            ? t({ en: "No clips from people you follow", km: "មិនទាន់មានក្លីបពីអ្នកដែលអ្នកតាមដាន" })
+            ? t({ en: "Follow people to see their Clips here", km: "តាមដានមនុស្ស ដើម្បីឃើញក្លីបរបស់ពួកគេនៅទីនេះ" })
             : t({ en: "No clips yet", km: "មិនទាន់មានក្លីប" })
         }
         description={
           tab === "following"
-            ? t({ en: "Follow creators to see their clips here.", km: "តាមដានអ្នកបង្កើត ដើម្បីឃើញក្លីបរបស់ពួកគេនៅទីនេះ។" })
+            ? t({
+                en: "Clips from people you follow show up here. Find someone to follow in For you.",
+                km: "ក្លីបពីអ្នកដែលអ្នកតាមដាននឹងបង្ហាញនៅទីនេះ។ រកអ្នកដើម្បីតាមដាននៅ «សម្រាប់អ្នក»។",
+              })
             : t({ en: "Be the first to share a short video.", km: "ក្លាយជាអ្នកដំបូងដែលចែករំលែកវីដេអូខ្លី។" })
         }
         action={
-          signedIn ? (
+          tab === "following" ? (
+            <Button className="press" onClick={onBrowseForYou}>
+              <Clapperboard /> {t({ en: "Browse For you", km: "មើល «សម្រាប់អ្នក»" })}
+            </Button>
+          ) : signedIn ? (
             <Button asChild className="press">
               <Link href="/clips/upload">
                 <Plus /> {t({ en: "New clip", km: "ក្លីបថ្មី" })}

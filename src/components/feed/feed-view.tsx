@@ -10,7 +10,7 @@
  */
 import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
 import Link from "next/link"
-import { ArrowUp, Compass, Search, UserPlus } from "lucide-react"
+import { ArrowUp, Compass, MapPin, Search, UserPlus } from "lucide-react"
 
 import { EmptyState } from "@/components/shared/bits"
 import { SegmentedTabs } from "@/components/shared/segmented-tabs"
@@ -20,7 +20,7 @@ import { api } from "@/lib/api"
 import { useApi, useCursorList } from "@/lib/api/hooks"
 import { keys } from "@/lib/api/keys"
 import { useMaybeMe } from "@/lib/auth/session"
-import { useLocale } from "@/lib/i18n/locale"
+import { useLocale, type Copy } from "@/lib/i18n/locale"
 import { useLiveEvents, useRealtime } from "@/lib/realtime/realtime"
 import type { FeedTab, PostResponse } from "@/types/api"
 
@@ -218,7 +218,7 @@ export function HomeFeed({ mode }: { mode: "home" | "public" }) {
       ) : list.error && posts.length === 0 ? (
         <InlineError error={list.error} onRetry={() => void list.refresh()} />
       ) : posts.length === 0 ? (
-        <FeedEmpty mode={mode} />
+        <FeedEmpty mode={mode} tab={tab} />
       ) : (
         <>
           {posts.map((p, i) => (
@@ -262,38 +262,79 @@ const FeedItem = memo(function FeedItem({
   )
 })
 
-export function FeedEmpty({ mode }: { mode: "home" | "public" }) {
-  const { t } = useLocale()
+const EMPTY: Record<"for_you" | "following" | "nearby" | "home" | "public", { title: Copy; body: Copy }> = {
+  home: {
+    title: { en: "Your feed is quiet for now", km: "ព័ត៌មានរបស់អ្នកនៅស្ងាត់នៅឡើយ" },
+    body: {
+      en: "Follow a few people or share your first post and this fills up with what’s happening around Cambodia.",
+      km: "តាមដានមនុស្សពីរបីនាក់ ឬចែករំលែកការបង្ហោះដំបូងរបស់អ្នក។",
+    },
+  },
+  for_you: {
+    title: { en: "Nothing here yet", km: "មិនទាន់មានអ្វីនៅទីនេះទេ" },
+    body: {
+      en: "Zolie is just getting started. Follow a few people and share your first post.",
+      km: "Zolie ទើបតែចាប់ផ្តើម។ តាមដានមនុស្សពីរបីនាក់ ហើយចែករំលែកការបង្ហោះដំបូងរបស់អ្នក។",
+    },
+  },
+  following: {
+    title: { en: "No posts from people you follow", km: "មិនមានការបង្ហោះពីអ្នកដែលអ្នកតាមដាន" },
+    body: {
+      en: "When people you follow share something, it shows up here. Here are a few to start with.",
+      km: "ពេលអ្នកដែលអ្នកតាមដានចែករំលែកអ្វីមួយ វានឹងបង្ហាញនៅទីនេះ។",
+    },
+  },
+  nearby: {
+    title: { en: "Nothing nearby yet", km: "មិនទាន់មានអ្វីនៅជិតទេ" },
+    body: {
+      en: "Add your city to your profile, or tag a place when you post, to see what’s happening around you.",
+      km: "បន្ថែមទីក្រុងរបស់អ្នកទៅប្រវត្តិរូប ឬដាក់ទីកន្លែងពេលបង្ហោះ ដើម្បីមើលអ្វីដែលកំពុងកើតឡើងជុំវិញអ្នក។",
+    },
+  },
+  public: {
+    title: { en: "Your feed is quiet for now", km: "ព័ត៌មានរបស់អ្នកនៅស្ងាត់នៅឡើយ" },
+    body: { en: "No public posts yet. Check back soon.", km: "មិនទាន់មានការបង្ហោះសាធារណៈទេ។" },
+  },
+}
+
+/** Empty feed: a friendly prompt for the tab, plus suggested people for members (never a blank page). */
+export function FeedEmpty({ mode, tab = null }: { mode: "home" | "public"; tab?: FeedTab | null }) {
+  const { t, locale } = useLocale()
+  const copy = EMPTY[mode === "public" ? "public" : (tab ?? "home")]
   return (
-    <div className="animate-fade-in rounded-[24px] border border-line bg-surface">
-      <EmptyState
-        icon={<Compass />}
-        title={t({ en: "Your feed is quiet for now", km: "ព័ត៌មានរបស់អ្នកនៅស្ងាត់នៅឡើយ" })}
-        description={
-          mode === "home"
-            ? t({
-                en: "Follow a few people or share your first post and this fills up with what’s happening around Cambodia.",
-                km: "តាមដានមនុស្សពីរបីនាក់ ឬចែករំលែកការបង្ហោះដំបូងរបស់អ្នក។",
-              })
-            : t({ en: "No public posts yet. Check back soon.", km: "មិនទាន់មានការបង្ហោះសាធារណៈទេ។" })
-        }
-        action={
-          mode === "home" ? (
-            <>
-              <Button asChild className="press">
-                <Link href="/search?type=users">
-                  <UserPlus /> {t({ en: "Find people", km: "ស្វែងរកមនុស្ស" })}
-                </Link>
-              </Button>
-              <Button variant="outline" asChild className="press">
-                <Link href="/search">
-                  <Search /> {t({ en: "Explore", km: "រុករក" })}
-                </Link>
-              </Button>
-            </>
-          ) : undefined
-        }
-      />
+    <div className="flex flex-col gap-5">
+      <div className="animate-fade-in rounded-[24px] border border-line bg-surface">
+        <EmptyState
+          icon={tab === "nearby" ? <MapPin /> : <Compass />}
+          title={t(copy.title)}
+          description={t(copy.body)}
+          action={
+            mode === "home" ? (
+              <>
+                {tab === "nearby" ? (
+                  <Button asChild className="press">
+                    <Link href="/settings/profile" lang={locale}>
+                      <MapPin /> {t({ en: "Add your city", km: "បន្ថែមទីក្រុងរបស់អ្នក" })}
+                    </Link>
+                  </Button>
+                ) : (
+                  <Button asChild className="press">
+                    <Link href="/search?type=users" lang={locale}>
+                      <UserPlus /> {t({ en: "Find people", km: "ស្វែងរកមនុស្ស" })}
+                    </Link>
+                  </Button>
+                )}
+                <Button variant="outline" asChild className="press">
+                  <Link href="/search" lang={locale}>
+                    <Search /> {t({ en: "Explore", km: "រុករក" })}
+                  </Link>
+                </Button>
+              </>
+            ) : undefined
+          }
+        />
+      </div>
+      {mode === "home" && <SuggestedRow always />}
     </div>
   )
 }

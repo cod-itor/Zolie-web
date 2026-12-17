@@ -20,6 +20,7 @@ import { api } from "@/lib/api"
 import { useApi } from "@/lib/api/hooks"
 import { useSession } from "@/lib/auth/session"
 import { useLocale } from "@/lib/i18n/locale"
+import { suggestionReason } from "@/lib/suggestions"
 import { cn } from "@/lib/utils"
 import type { SuggestedUserResponse } from "@/types/api"
 
@@ -119,10 +120,7 @@ export function PeopleToFollowForm() {
         <ul className="flex flex-col gap-1">
           {people.map((it, i) => {
             const on = picked.has(it.user.id)
-            const reason =
-              it.reason === "mutual" && it.mutualName
-                ? t({ en: `Followed by ${it.mutualName}`, km: `តាមដានដោយ ${it.mutualName}` })
-                : it.reasonLabel
+            const reason = suggestionReason(it, t)
             return (
               <li
                 key={it.user.id}

@@ -10,7 +10,7 @@
 import { useEffect, useMemo, useState } from "react"
 import Link from "next/link"
 import { useSWRConfig } from "swr"
-import { Calendar, Hash, HeartHandshake, Images, MapPin, Play } from "lucide-react"
+import { Calendar, Hash, HeartHandshake, ImagePlus, Images, MapPin, Play } from "lucide-react"
 import { cn } from "@/lib/utils"
 
 import { useDiscovery } from "@/components/feed/feed-cache"
@@ -57,6 +57,39 @@ export function tilesFromExplore(items: ExploreItem[]): Tile[] {
   return out
 }
 
+const FILLERS: { href: string; label: { en: string; km: string }; icon: typeof Calendar }[] = [
+  { href: "/create", label: { en: "Share a post", km: "ចែករំលែកការបង្ហោះ" }, icon: ImagePlus },
+  { href: "/events", label: { en: "Browse events", km: "មើលព្រឹត្តិការណ៍" }, icon: Calendar },
+]
+
+/** Nothing to explore yet (a brand-new network). */
+function ExploreEmpty() {
+  const { t, locale } = useLocale()
+  return (
+    <div className="flex animate-fade-in flex-col items-center gap-3 rounded-[24px] border border-line bg-surface px-6 py-10 text-center">
+      <span className="flex size-14 items-center justify-center rounded-full bg-brand-soft text-brand-text">
+        <ImagePlus className="size-6" />
+      </span>
+      <p lang={locale} className="text-title-l">
+        {t({ en: "Nothing to explore yet", km: "មិនទាន់មានអ្វីសម្រាប់រុករកទេ" })}
+      </p>
+      <p lang={locale} className="max-w-sm text-body-m text-muted-foreground">
+        {t({
+          en: "Photos and clips people share publicly show up here. Be one of the first.",
+          km: "រូបថត និងក្លីបដែលមនុស្សចែករំលែកជាសាធារណៈនឹងបង្ហាញនៅទីនេះ។",
+        })}
+      </p>
+      <Link
+        href="/create"
+        lang={locale}
+        className="mt-1 inline-flex h-10 press items-center gap-2 rounded-full bg-primary px-[18px] text-label-m text-white outline-none focus-visible:shadow-focus"
+      >
+        <ImagePlus className="size-4" /> {t({ en: "Share a post", km: "ចែករំលែកការបង្ហោះ" })}
+      </Link>
+    </div>
+  )
+}
+
 const hasMedia = (p: PostResponse) =>
   (p.type === "photo" || p.type === "carousel" || p.type === "video") && p.media.some((m) => m.kind !== "audio")
 
@@ -96,6 +129,9 @@ export function Explore() {
   )
   /** The list that pages the mosaic */
   const pager = fallback ? posts : explore
+  // With little content (no more pages, under 12 tiles) the mosaic would look broken: go square and fill the row
+  const compact = !pager.hasMore && !pager.isLoading && tiles.length > 0 && tiles.length < 12
+  const fillers = compact ? FILLERS.slice(0, (3 - (tiles.length % 3)) % 3) : []
 
   // Keep roughly one Clip per four posts as more posts load
   const { hasMore: reelsMore, isLoadingMore: reelsLoading, loadMore: loadMoreReels } = reels
@@ -236,6 +272,7 @@ export function Explore() {
         <InlineError error={pager.error} onRetry={() => void pager.refresh()} />
       ) : (
         <>
+          {tiles.length === 0 && !pager.hasMore && <ExploreEmpty />}
           <ul
             className="grid grid-flow-dense grid-cols-3 gap-1 sm:gap-2"
             aria-label={t({ en: "Posts and clips", km: "ការបង្ហោះ និងក្លីប" })}
@@ -249,9 +286,27 @@ export function Explore() {
                   style={staggerStyle(i, firstLoad)}
                 />
               ) : (
-                <ClipMosaicTile key={`c-${tile.reel.id}`} reel={tile.reel} style={staggerStyle(i, firstLoad)} />
+                <ClipMosaicTile
+                  key={`c-${tile.reel.id}`}
+                  reel={tile.reel}
+                  tall={!compact}
+                  style={staggerStyle(i, firstLoad)}
+                />
               ),
             )}
+            {/* Few items: square tiles only, and the last row is completed with soft prompts (no ragged rows) */}
+            {fillers.map((f) => (
+              <li key={f.href} className="aspect-square animate-fade-in">
+                <Link
+                  href={f.href}
+                  lang={locale}
+                  className="flex size-full flex-col items-center justify-center gap-2 rounded-[6px] border-2 border-dashed border-line-default p-2 text-center text-label-s text-muted-foreground outline-none hover:bg-subtle focus-visible:shadow-focus sm:rounded-[12px] sm:text-label-m"
+                >
+                  <f.icon className="size-5 text-brand-text" aria-hidden="true" />
+                  {t(f.label)}
+                </Link>
+              </li>
+            ))}
           </ul>
           <ListFooter list={pager} skeleton={<GridSkeleton count={3} />} />
         </>
@@ -306,10 +361,18 @@ function PostMosaicTile({
   )
 }
 
-function ClipMosaicTile({ reel, style }: { reel: ReelResponse; style?: React.CSSProperties }) {
+function ClipMosaicTile({
+  reel,
+  style,
+  tall = true,
+}: {
+  reel: ReelResponse
+  style?: React.CSSProperties
+  tall?: boolean
+}) {
   const { t } = useLocale()
   return (
-    <li style={style} className={cn("row-span-2", style && "animate-enter stagger")}>
+    <li style={style} className={cn(tall ? "row-span-2" : "aspect-square", style && "animate-enter stagger")}>
       <Link
         href={`/clips?id=${reel.id}`}
         onMouseEnter={() => prefetch(keys.reel(reel.id), () => api.reels.get(reel.id))}
