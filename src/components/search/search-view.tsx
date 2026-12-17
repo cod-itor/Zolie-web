@@ -1,305 +1,355 @@
 "use client"
 
-import { useEffect, useMemo, useState } from "react"
-import Image from "next/image"
+/**
+ * Search: GET /search?q=&type=users|posts|reels|hashtags|places with cursor paging (debounced input,
+ * state kept in the URL so back/forward and shared links work). With no query it shows trending
+ * hashtags (GET /hashtags/trending) and popular places (GET /places/popular).
+ */
+import { useEffect, useRef, useState } from "react"
 import Link from "next/link"
 import { usePathname, useRouter, useSearchParams } from "next/navigation"
-import { Clock, Hash, MapPin, Play, Search, SearchX, X } from "lucide-react"
+import { ChevronRight, Hash, Loader2, MapPin, Search, SearchX, TrendingUp, X } from "lucide-react"
 
-import { FollowButton } from "@/components/profile/follow-button"
+import { PostCard } from "@/components/feed/post-card"
+import { replaceById } from "@/components/feed/post-utils"
+import { useDebounced } from "@/components/feed/feed-cache"
+import { PostCardSkeleton } from "@/components/feed/skeletons"
 import { EmptyState } from "@/components/shared/bits"
+import { InlineError, ListFooter, staggerStyle, useFirstLoad } from "@/components/shared/data-states"
+import { SegmentedTabs } from "@/components/shared/segmented-tabs"
 import { UserAvatar } from "@/components/shared/user-avatar"
-import { Button } from "@/components/ui/button"
-import { compactNumber } from "@/lib/format"
-import { cn } from "@/lib/utils"
-import { av, photo } from "@/mocks/users"
-import type { HashtagResponse, Place, ReelResponse } from "@/types/api"
+import { Skeleton } from "@/components/ui/skeleton"
+import { api, type SearchResult, type SearchType } from "@/lib/api"
+import { prefetch, useApi, useCursorList } from "@/lib/api/hooks"
+import { keys } from "@/lib/api/keys"
+import { fullNumber } from "@/lib/format"
+import { useLocale, type Copy } from "@/lib/i18n/locale"
+import type { HashtagResponse, PlaceResponse, PostResponse, ReelResponse, UserSummaryResponse } from "@/types/api"
 
-const TABS = ["people", "posts", "clips", "hashtags", "places"] as const
-type Tab = (typeof TABS)[number]
+import { GridSkeleton, ReelGrid } from "./collection-header"
 
-const PEOPLE = [
-  {
-    id: "s1",
-    name: "Visal Rath",
-    username: "visal.rides",
-    sub: "Kampot · 18.2K followers",
-    img: av("visal"),
-    ring: true,
-  },
-  {
-    id: "s2",
-    name: "Kampot Pepper Co.",
-    username: "kampotpepper",
-    sub: "Business · 6.1K",
-    img: av("malis"),
-    state: "following",
-  },
-  { id: "s3", name: "Kanha Ouk", username: "kanha.kampot", sub: "Followed by Dara", img: av("dara") },
-  {
-    id: "s4",
-    name: "Kampot Riverside",
-    username: "kampot.riverside",
-    sub: "Guesthouse",
-    img: av("bopha"),
-    state: "requested",
-  },
-  { id: "s5", name: "Sophal Kong", username: "sophal.k", sub: "Kampot · 820 followers", img: av("chanthy") },
-  { id: "s6", name: "Kampot Runners", username: "kampotrun", sub: "Group · 2.3K", img: av("nary") },
-  { id: "s7", name: "Dara Pich", username: "dara.pp", sub: "Siem Reap · 18.2K followers", img: av("dara") },
-  { id: "s8", name: "Chanthy Eats", username: "chanthy.eats", sub: "Food · 24.8K followers", img: av("chanthy") },
+const TYPES: { id: SearchType; label: Copy }[] = [
+  { id: "users", label: { en: "People", km: "មនុស្ស" } },
+  { id: "posts", label: { en: "Posts", km: "ការបង្ហោះ" } },
+  { id: "reels", label: { en: "Clips", km: "ក្លីប" } },
+  { id: "hashtags", label: { en: "Hashtags", km: "ហាសថេក" } },
+  { id: "places", label: { en: "Places", km: "ទីកន្លែង" } },
 ]
-const POSTS = ["kampot-boats", "kampot-sunset", "waterfall-1", "bamboo-road", "sunset-water", "beach"]
-const RECENT = ["kampot", "#BonOmTouk", "dara.pp", "kuy teav near me"]
 
-/** Search with tabs (Figma: Search · People / Posts / Clips / Hashtags / Places + Recent/Empty). */
-export function SearchView({
-  hashtags,
-  places,
-  reels,
-}: {
-  hashtags: HashtagResponse[]
-  places: Place[]
-  reels: ReelResponse[]
-}) {
-  const params = useSearchParams()
+const isType = (v: string | null): v is SearchType => TYPES.some((x) => x.id === v)
+
+export function SearchView() {
+  const { t, locale } = useLocale()
   const router = useRouter()
   const pathname = usePathname()
-  const [q, setQ] = useState(params.get("q") ?? "")
-  const tab = (TABS.includes(params.get("tab") as Tab) ? params.get("tab") : "people") as Tab
+  const params = useSearchParams()
+  const urlType = params.get("type")
+  const [type, setType] = useState<SearchType>(isType(urlType) ? urlType : "users")
+  const [query, setQuery] = useState(params.get("q") ?? "")
+  const q = useDebounced(query.trim(), 350)
 
-  // keep the URL in sync (shareable, back button works)
-  useEffect(() => {
-    const t = setTimeout(() => {
-      const sp = new URLSearchParams(params)
-      if (q) sp.set("q", q)
-      else sp.delete("q")
-      router.replace(`${pathname}?${sp.toString()}`, { scroll: false })
-    }, 250)
-    return () => clearTimeout(t)
-  }, [q]) // eslint-disable-line react-hooks/exhaustive-deps
-
-  const setTab = (t: Tab) => {
-    const sp = new URLSearchParams(params)
-    sp.set("tab", t)
-    router.replace(`${pathname}?${sp.toString()}`, { scroll: false })
+  function syncUrl(nextQ: string, nextType: SearchType) {
+    const sp = new URLSearchParams()
+    if (nextQ) sp.set("q", nextQ)
+    if (nextType !== "users") sp.set("type", nextType)
+    const qs = sp.toString()
+    router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false })
   }
 
-  const needle = q.trim().toLowerCase().replace(/^#/, "")
-  const results = useMemo(
-    () => ({
-      people: PEOPLE.filter((p) => !needle || `${p.name} ${p.username} ${p.sub}`.toLowerCase().includes(needle)),
-      posts: needle ? POSTS : POSTS,
-      clips: reels,
-      hashtags: hashtags.filter((h) => !needle || h.tag.toLowerCase().includes(needle)),
-      places: places.filter((p) => !needle || `${p.nameEn} ${p.nameKm} ${p.province}`.toLowerCase().includes(needle)),
-    }),
-    [needle, hashtags, places, reels],
-  )
-  const count = results[tab].length
+  // Keep the URL in step with the debounced query
+  const latest = useRef({ type, syncUrl })
+  useEffect(() => {
+    latest.current = { type, syncUrl }
+  })
+  const first = useRef(true)
+  useEffect(() => {
+    if (first.current) {
+      first.current = false
+      return
+    }
+    latest.current.syncUrl(q, latest.current.type)
+  }, [q])
+
+  function pickType(next: SearchType) {
+    setType(next)
+    syncUrl(q, next)
+  }
 
   return (
     <>
-      <form
-        role="search"
-        onSubmit={(e) => e.preventDefault()}
-        className="flex h-12 items-center gap-3 rounded-full border border-line bg-surface px-4 shadow-xs focus-within:border-primary focus-within:shadow-focus"
-      >
-        <Search className="size-5 text-muted-foreground" />
-        <label htmlFor="search-q" className="sr-only">
-          Search people, places, #tags
-        </label>
+      <h1 lang={locale} className="hidden text-h1 md:block">
+        {t({ en: "Search", km: "ស្វែងរក" })}
+      </h1>
+      <label className="mt-0 flex h-12 items-center gap-2.5 rounded-full border border-line bg-surface px-4 transition-shadow focus-within:border-primary focus-within:shadow-focus md:mt-5">
+        <Search className="size-5 shrink-0 text-muted-foreground" aria-hidden="true" />
+        <span className="sr-only">{t({ en: "Search Zolie", km: "ស្វែងរកក្នុង Zolie" })}</span>
         <input
-          id="search-q"
           type="search"
           autoFocus
-          value={q}
-          onChange={(e) => setQ(e.target.value)}
-          placeholder="Search people, places, #tags"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          placeholder={t({ en: "Search people, posts, #hashtags, places", km: "ស្វែងរកមនុស្ស ការបង្ហោះ #ហាសថេក ទីកន្លែង" })}
+          lang={/[ក-៿]/.test(query) ? "km" : locale}
           className="min-w-0 flex-1 bg-transparent text-body-l outline-none placeholder:text-faint [&::-webkit-search-cancel-button]:hidden"
         />
-        {q && (
+        {query !== q.trim() && query.trim() ? (
+          <Loader2 className="size-4 animate-spin text-faint" aria-hidden="true" />
+        ) : query ? (
           <button
             type="button"
-            aria-label="Clear search"
-            onClick={() => setQ("")}
-            className="flex size-7 items-center justify-center rounded-full bg-subtle"
+            onClick={() => setQuery("")}
+            aria-label={t({ en: "Clear", km: "សម្អាត" })}
+            className="flex size-7 items-center justify-center rounded-full text-muted-foreground hover:bg-subtle"
           >
             <X className="size-4" />
           </button>
-        )}
-      </form>
+        ) : null}
+      </label>
 
-      {!q && (
-        <section aria-labelledby="recent-h" className="mt-6">
-          <div className="flex items-center justify-between">
-            <h2 id="recent-h" className="text-title-m">
-              Recent
-            </h2>
-            <button type="button" className="text-label-m text-brand-text hover:underline">
-              Clear all
-            </button>
-          </div>
-          <ul className="mt-2 flex flex-wrap gap-2">
-            {RECENT.map((r) => (
-              <li key={r}>
-                <button
-                  type="button"
-                  onClick={() => setQ(r)}
-                  className="flex h-9 items-center gap-2 rounded-full border border-line bg-surface px-3.5 text-label-m hover:bg-subtle"
-                >
-                  <Clock className="size-4 text-muted-foreground" /> {r}
-                </button>
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
-
-      <div
-        role="tablist"
-        aria-label="Result types"
-        className="mt-6 scrollbar-none flex gap-1 overflow-x-auto border-b border-line"
-      >
-        {TABS.map((t) => (
-          <button
-            key={t}
-            type="button"
-            role="tab"
-            aria-selected={tab === t}
-            onClick={() => setTab(t)}
-            className={cn(
-              "-mb-px h-11 shrink-0 border-b-2 px-2.5 text-title-s capitalize",
-              tab === t ? "border-primary" : "border-transparent text-muted-foreground hover:text-foreground",
-            )}
-          >
-            {t}
-          </button>
-        ))}
-      </div>
-
-      <div role="tabpanel" className="mt-4">
-        {count === 0 ? (
-          <div className="rounded-[24px] border border-line bg-surface">
-            <EmptyState
-              icon={<SearchX />}
-              title={`No results for “${q}”`}
-              description="Check the spelling, try Khmer or English, or search a nearby province."
-              action={
-                <Button variant="outline" onClick={() => setQ("")}>
-                  Clear search
-                </Button>
-              }
+      {q ? (
+        <>
+          <div className="-mx-4 mt-4 scrollbar-none overflow-x-auto px-4">
+            <SegmentedTabs<SearchType>
+              ariaLabel={t({ en: "Result type", km: "ប្រភេទលទ្ធផល" })}
+              value={type}
+              onChange={pickType}
+              controls="search-results"
+              items={TYPES.map((x) => ({ id: x.id, label: t(x.label), lang: locale }))}
             />
           </div>
-        ) : tab === "people" ? (
-          <ul className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            {results.people.map((p) => (
-              <li key={p.id} className="flex items-center gap-3 rounded-[20px] border border-line bg-surface p-3.5">
-                <UserAvatar src={p.img} alt="" size={44} ring={p.ring ? "story" : "none"} />
-                <Link href={`/u/${p.username}`} className="min-w-0 flex-1">
-                  <span className="block truncate text-title-s hover:underline">{p.name}</span>
-                  <span className="block truncate text-caption text-faint">
-                    @{p.username} · {p.sub}
-                  </span>
-                </Link>
-                {p.state === "following" ? (
-                  <FollowButton userId={p.id} name={p.name} initial size="sm" />
-                ) : p.state === "requested" ? (
-                  <Button size="sm" variant="outline">
-                    Requested
-                  </Button>
-                ) : (
-                  <FollowButton userId={p.id} name={p.name} size="sm" />
-                )}
-              </li>
+          <div id="search-results" role="tabpanel" className="mt-4">
+            <Results key={`${type}:${q}`} q={q} type={type} />
+          </div>
+        </>
+      ) : (
+        <Discover />
+      )}
+    </>
+  )
+}
+
+function Results({ q, type }: { q: string; type: SearchType }) {
+  const { t } = useLocale()
+  const list = useCursorList<SearchResult[SearchType]>(["search", type, q], (cursor) =>
+    api.search(q, type, { cursor, limit: type === "reels" ? 16 : 20 }),
+  )
+  const firstLoad = useFirstLoad(!list.isLoading && list.items.length > 0)
+
+  if (list.isLoading) {
+    if (type === "posts") return <PostCardSkeleton count={2} />
+    if (type === "reels") return <GridSkeleton count={8} tall />
+    return <RowsSkeleton />
+  }
+  if (list.error && list.items.length === 0)
+    return <InlineError error={list.error} onRetry={() => void list.refresh()} />
+  if (list.items.length === 0) {
+    return (
+      <div className="animate-fade-in rounded-[24px] border border-line bg-surface">
+        <EmptyState
+          icon={<SearchX />}
+          title={t({ en: `No results for “${q}”`, km: `គ្មានលទ្ធផលសម្រាប់ “${q}”` })}
+          description={t({ en: "Check the spelling or try another word.", km: "ពិនិត្យអក្ខរាវិរុទ្ធ ឬសាកល្បងពាក្យផ្សេង។" })}
+        />
+      </div>
+    )
+  }
+
+  return (
+    <>
+      {type === "users" && (
+        <ul className="flex flex-col gap-1 rounded-[24px] border border-line bg-surface p-2">
+          {(list.items as UserSummaryResponse[]).map((u, i) => (
+            <UserRow key={u.id} user={u} style={staggerStyle(i, firstLoad)} />
+          ))}
+        </ul>
+      )}
+      {type === "posts" && (
+        <div className="flex flex-col gap-5">
+          {(list.items as PostResponse[]).map((p, i) => (
+            <div
+              key={p.id}
+              style={staggerStyle(i, firstLoad)}
+              className={firstLoad ? "animate-enter stagger" : undefined}
+            >
+              <PostCard
+                post={p}
+                priority={i === 0}
+                onChange={(next) => list.update((items) => replaceById(items as PostResponse[], next))}
+                onRemoved={() => list.update((items) => (items as PostResponse[]).filter((x) => x.id !== p.id))}
+              />
+            </div>
+          ))}
+        </div>
+      )}
+      {type === "reels" && <ReelGrid reels={list.items as ReelResponse[]} firstLoad={firstLoad} />}
+      {type === "hashtags" && (
+        <ul className="flex flex-col gap-1 rounded-[24px] border border-line bg-surface p-2">
+          {(list.items as HashtagResponse[]).map((h, i) => (
+            <HashtagRow key={h.tag} tag={h} style={staggerStyle(i, firstLoad)} />
+          ))}
+        </ul>
+      )}
+      {type === "places" && (
+        <ul className="flex flex-col gap-1 rounded-[24px] border border-line bg-surface p-2">
+          {(list.items as PlaceResponse[]).map((p, i) => (
+            <PlaceRow key={p.id} place={p} style={staggerStyle(i, firstLoad)} />
+          ))}
+        </ul>
+      )}
+      <ListFooter list={list} />
+    </>
+  )
+}
+
+const rowClass =
+  "flex items-center gap-3 rounded-[18px] p-2.5 outline-none transition-colors duration-micro hover:bg-subtle focus-visible:shadow-focus"
+
+function UserRow({ user: u, style }: { user: UserSummaryResponse; style?: React.CSSProperties }) {
+  return (
+    <li style={style} className={style ? "animate-enter stagger" : undefined}>
+      <Link
+        href={`/u/${u.username}`}
+        onMouseEnter={() => prefetch(keys.profile(u.username), () => api.users.profile(u.username))}
+        onFocus={() => prefetch(keys.profile(u.username), () => api.users.profile(u.username))}
+        className={rowClass}
+      >
+        <UserAvatar src={u.avatarUrl} alt="" size={48} />
+        <span className="min-w-0 flex-1">
+          <span className="block truncate text-title-s">{u.displayName}</span>
+          <span className="block truncate text-body-s text-faint">@{u.username}</span>
+        </span>
+        <ChevronRight className="size-5 text-muted-foreground" aria-hidden="true" />
+      </Link>
+    </li>
+  )
+}
+
+function HashtagRow({ tag: h, style }: { tag: HashtagResponse; style?: React.CSSProperties }) {
+  const { t, locale } = useLocale()
+  return (
+    <li style={style} className={style ? "animate-enter stagger" : undefined}>
+      <Link href={`/tag/${encodeURIComponent(h.tag)}`} className={rowClass}>
+        <span className="flex size-12 shrink-0 items-center justify-center rounded-full bg-brand-soft text-brand-text">
+          <Hash className="size-5" />
+        </span>
+        <span className="min-w-0 flex-1">
+          <span lang={/[ក-៿]/.test(h.tag) ? "km" : undefined} className="block truncate text-title-s">
+            #{h.tag}
+          </span>
+          <span lang={locale} className="block text-body-s text-faint">
+            {t({
+              en: `${fullNumber(h.postCount)} ${h.postCount === 1 ? "post" : "posts"}`,
+              km: `${fullNumber(h.postCount)} ការបង្ហោះ`,
+            })}
+          </span>
+        </span>
+        <ChevronRight className="size-5 text-muted-foreground" aria-hidden="true" />
+      </Link>
+    </li>
+  )
+}
+
+function PlaceRow({ place: p, style }: { place: PlaceResponse; style?: React.CSSProperties }) {
+  return (
+    <li style={style} className={style ? "animate-enter stagger" : undefined}>
+      <Link href={`/place/${p.id}?name=${encodeURIComponent(p.nameEn)}`} className={rowClass}>
+        <span className="flex size-12 shrink-0 items-center justify-center rounded-full bg-subtle text-brand-text">
+          <MapPin className="size-5" />
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="block truncate text-title-s">{p.nameEn}</span>
+          {p.nameKm && (
+            <span lang="km" className="block truncate font-khmer text-body-s text-faint">
+              {p.nameKm}
+            </span>
+          )}
+        </span>
+        <ChevronRight className="size-5 text-muted-foreground" aria-hidden="true" />
+      </Link>
+    </li>
+  )
+}
+
+function Discover() {
+  const { t, locale } = useLocale()
+  const trending = useApi(keys.trendingHashtags, () => api.hashtags.trending())
+  const places = useApi(keys.popularPlaces, () => api.places.popular())
+  const firstLoad = useFirstLoad(!!trending.data)
+  return (
+    <div className="mt-6 grid gap-6 lg:grid-cols-2">
+      <section aria-labelledby="trending-h" className="rounded-[24px] border border-line bg-surface p-2">
+        <h2 id="trending-h" lang={locale} className="flex items-center gap-2 px-3 pt-3 pb-2 text-title-l">
+          <TrendingUp className="size-5 text-brand-text" /> {t({ en: "Trending", km: "កំពុងពេញនិយម" })}
+        </h2>
+        {trending.isLoading ? (
+          <RowsSkeleton bare />
+        ) : trending.error && !trending.data ? (
+          <InlineError compact error={trending.error} onRetry={() => void trending.mutate()} className="m-2" />
+        ) : (trending.data ?? []).length === 0 ? (
+          <p lang={locale} className="px-3 pb-4 text-body-s text-muted-foreground">
+            {t({ en: "Nothing trending right now.", km: "មិនមានអ្វីកំពុងពេញនិយមនៅពេលនេះទេ។" })}
+          </p>
+        ) : (
+          <ul className="flex flex-col gap-1">
+            {trending.data!.map((h, i) => (
+              <HashtagRow key={h.tag} tag={h} style={staggerStyle(i, firstLoad)} />
             ))}
           </ul>
-        ) : tab === "posts" ? (
-          <ul className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-            {results.posts.map((img) => (
-              <li key={img}>
-                <Link href="/post/p_video" className="relative block aspect-square overflow-hidden rounded-[18px]">
-                  <Image
-                    src={photo(img)}
-                    alt=""
-                    fill
-                    sizes="(min-width: 640px) 200px, 50vw"
-                    className="object-cover transition-transform hover:scale-105"
-                  />
-                </Link>
-              </li>
-            ))}
-          </ul>
-        ) : tab === "clips" ? (
-          <ul className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-            {results.clips.map((r) => (
-              <li key={r.id}>
-                <Link href="/clips" className="relative block aspect-[9/16] overflow-hidden rounded-[18px]">
-                  <Image src={r.coverUrl} alt="" fill sizes="(min-width: 640px) 160px, 50vw" className="object-cover" />
-                  <span className="absolute bottom-2 left-2 flex items-center gap-1 text-label-s text-white drop-shadow">
-                    <Play className="size-3 fill-current" /> {compactNumber(r.viewCount)}
-                  </span>
-                </Link>
-              </li>
-            ))}
-          </ul>
-        ) : tab === "hashtags" ? (
-          <ul className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            {results.hashtags.map((h) => (
-              <li key={h.tag}>
+        )}
+      </section>
+      <section aria-labelledby="places-h" className="rounded-[24px] border border-line bg-surface p-2">
+        <h2 id="places-h" lang={locale} className="flex items-center gap-2 px-3 pt-3 pb-2 text-title-l">
+          <MapPin className="size-5 text-brand-text" /> {t({ en: "Popular places", km: "ទីកន្លែងពេញនិយម" })}
+        </h2>
+        {places.isLoading ? (
+          <RowsSkeleton bare />
+        ) : places.error && !places.data ? (
+          <InlineError compact error={places.error} onRetry={() => void places.mutate()} className="m-2" />
+        ) : (
+          <ul className="flex flex-wrap gap-2 px-3 pb-3">
+            {(places.data ?? []).map((p, i) => (
+              <li
+                key={p.id}
+                style={staggerStyle(i, firstLoad)}
+                className={firstLoad ? "animate-scale-in stagger" : undefined}
+              >
                 <Link
-                  href={`/tag/${encodeURIComponent(h.tag)}`}
-                  className="flex items-center gap-3 rounded-[20px] border border-line bg-surface p-3.5 hover:bg-hover"
+                  href={`/place/${p.id}?name=${encodeURIComponent(p.nameEn)}`}
+                  className="inline-flex h-9 press items-center gap-1.5 rounded-full bg-subtle px-3.5 text-label-m outline-none hover:bg-pressed focus-visible:shadow-focus"
                 >
-                  <span className="flex size-11 items-center justify-center rounded-md bg-brand-soft text-brand-text">
-                    <Hash className="size-5" />
-                  </span>
-                  <span className="flex-1">
-                    <span className="block text-title-s">#{h.tag}</span>
-                    <span className="block text-caption text-faint">{compactNumber(h.postCount)} posts</span>
-                  </span>
-                  {h.trending && (
-                    <span className="rounded-full bg-sun-soft px-2 py-0.5 text-label-s text-warning">Trending</span>
+                  {p.nameEn}
+                  {p.nameKm && (
+                    <span lang="km" className="font-khmer text-faint">
+                      {p.nameKm}
+                    </span>
                   )}
                 </Link>
               </li>
             ))}
           </ul>
-        ) : (
-          <ul className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-            {results.places.map((p) => (
-              <li key={p.id}>
-                <Link
-                  href={`/place/${p.id}`}
-                  className="group block overflow-hidden rounded-[20px] border border-line bg-surface"
-                >
-                  <span className="relative block aspect-[16/10]">
-                    <Image
-                      src={p.coverUrl}
-                      alt=""
-                      fill
-                      sizes="(min-width: 1024px) 280px, 50vw"
-                      className="object-cover transition-transform group-hover:scale-105"
-                    />
-                  </span>
-                  <span className="block p-3.5">
-                    <span className="flex items-center gap-2 text-title-s">
-                      {p.nameEn}
-                      <span lang="km" className="font-khmer text-km-small text-muted-foreground">
-                        {p.nameKm}
-                      </span>
-                    </span>
-                    <span className="mt-0.5 flex items-center gap-1 text-caption text-faint">
-                      <MapPin className="size-3" /> {p.province} · {compactNumber(p.postCount)} posts
-                    </span>
-                  </span>
-                </Link>
-              </li>
-            ))}
-          </ul>
         )}
-      </div>
-    </>
+      </section>
+    </div>
+  )
+}
+
+function RowsSkeleton({ bare = false }: { bare?: boolean }) {
+  return (
+    <div
+      className={
+        bare ? "flex flex-col gap-1 p-2" : "flex flex-col gap-1 rounded-[24px] border border-line bg-surface p-3"
+      }
+      aria-busy="true"
+    >
+      {Array.from({ length: 5 }, (_, i) => (
+        <div key={i} className="flex items-center gap-3 p-2">
+          <Skeleton className="size-12 rounded-full" />
+          <div className="flex flex-1 flex-col gap-2">
+            <Skeleton className="h-3.5 w-40 rounded-full" />
+            <Skeleton className="h-3 w-24 rounded-full" />
+          </div>
+        </div>
+      ))}
+    </div>
   )
 }

@@ -1,149 +1,167 @@
 "use client"
 
+/**
+ * Share sheet (Figma: Share sheet). Real actions only: copy link, Telegram, Facebook, X and the
+ * device share sheet. `onShared` runs once per completed share so the owner can record it
+ * (posts: POST /posts/{id}/shares, Clips: POST /reels/{id}/shares).
+ */
 import { useState } from "react"
-import Image from "next/image"
-import { Check, Download, Ellipsis, Link as LinkIcon, Plus, Search, Send } from "lucide-react"
+import { Check, Ellipsis, Link as LinkIcon, Send } from "lucide-react"
 import { toast } from "sonner"
-import { cn } from "@/lib/utils"
 
-import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from "@/components/ui/dialog"
-import { av } from "@/mocks/users"
+import { useLocale } from "@/lib/i18n/locale"
 
-const TARGETS = [
-  { id: "sophea", name: "Sophea", img: av("sophea") },
-  { id: "kampot", name: "Kampot trip", img: av("visal") },
-  { id: "malis", name: "Malis", img: av("malis") },
-  { id: "chanthy", name: "Chanthy", img: av("chanthy") },
-  { id: "dara", name: "Dara", img: av("dara") },
-  { id: "bopha", name: "Bopha", img: av("bopha") },
-  { id: "nary", name: "Nary", img: av("nary") },
-  { id: "family", name: "Family 🏠", img: av("sreypich") },
-]
+function absolute(url: string) {
+  if (/^https?:\/\//.test(url)) return url
+  return typeof window === "undefined" ? url : `${window.location.origin}${url.startsWith("/") ? "" : "/"}${url}`
+}
 
-/** Share post sheet (Figma: Share sheet). */
-export function ShareDialog({ children, url, title }: { children: React.ReactNode; url: string; title: string }) {
+const Facebook = () => (
+  <svg viewBox="0 0 24 24" className="size-5" aria-hidden="true" fill="currentColor">
+    <path d="M13.5 21v-7.5h2.5l.4-3h-2.9V8.6c0-.9.3-1.5 1.5-1.5h1.5V4.4c-.3 0-1.2-.1-2.2-.1-2.2 0-3.7 1.3-3.7 3.8v2.4H8v3h2.6V21h2.9z" />
+  </svg>
+)
+const XLogo = () => (
+  <svg viewBox="0 0 24 24" className="size-[18px]" aria-hidden="true" fill="currentColor">
+    <path d="M17.8 3h3.1l-6.8 7.7 8 10.3h-6.2l-4.9-6.3L5.4 21H2.3l7.3-8.3L2 3h6.4l4.4 5.8L17.8 3zm-1.1 16.2h1.7L7.4 4.7H5.6l11.1 14.5z" />
+  </svg>
+)
+
+export function ShareDialog({
+  children,
+  url,
+  title,
+  onShared,
+  disabled = false,
+}: {
+  children: React.ReactNode
+  /** Path ("/post/123") or absolute URL */
+  url: string
+  /** Whose content this is (used in the description and share text) */
+  title: string
+  onShared?: () => void
+  /** Render only the trigger (static showcases) */
+  disabled?: boolean
+}) {
+  const { t, locale } = useLocale()
   const [open, setOpen] = useState(false)
-  const [picked, setPicked] = useState<string[]>([])
-  const [query, setQuery] = useState("")
-  const [note, setNote] = useState("")
-  const list = TARGETS.filter((t) => t.name.toLowerCase().includes(query.toLowerCase()))
-  const toggle = (id: string) => setPicked((p) => (p.includes(id) ? p.filter((x) => x !== id) : [...p, id]))
+  const [copied, setCopied] = useState(false)
+
+  function done() {
+    onShared?.()
+    setOpen(false)
+  }
+
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(absolute(url))
+      setCopied(true)
+      toast.success(t({ en: "Link copied", km: "បានចម្លងតំណ" }))
+      setTimeout(() => {
+        setCopied(false)
+        done()
+      }, 450)
+    } catch {
+      toast.error(t({ en: "Couldn’t copy the link", km: "មិនអាចចម្លងតំណបានទេ" }))
+    }
+  }
+
+  function openExternal(href: string) {
+    window.open(href, "_blank", "noopener,noreferrer")
+    done()
+  }
+
+  const link = encodeURIComponent(absolute(url))
+  const text = encodeURIComponent(`${title} on Zolie`)
+  const canNativeShare = typeof navigator !== "undefined" && "share" in navigator
+
+  const actions = [
+    {
+      id: "copy",
+      label: copied ? t({ en: "Copied", km: "បានចម្លង" }) : t({ en: "Copy link", km: "ចម្លងតំណ" }),
+      icon: copied ? <Check className="size-5 animate-pop" /> : <LinkIcon className="size-5" />,
+      run: copy,
+    },
+    {
+      id: "telegram",
+      label: "Telegram",
+      icon: <Send className="size-5" />,
+      run: () => openExternal(`https://t.me/share/url?url=${link}&text=${text}`),
+    },
+    {
+      id: "facebook",
+      label: "Facebook",
+      icon: <Facebook />,
+      run: () => openExternal(`https://www.facebook.com/sharer/sharer.php?u=${link}`),
+    },
+    {
+      id: "x",
+      label: "X",
+      icon: <XLogo />,
+      run: () => openExternal(`https://x.com/intent/post?url=${link}&text=${text}`),
+    },
+    ...(canNativeShare
+      ? [
+          {
+            id: "more",
+            label: t({ en: "More", km: "ច្រើនទៀត" }),
+            icon: <Ellipsis className="size-5" />,
+            run: async () => {
+              try {
+                await navigator.share({ url: absolute(url), title: `${title} on Zolie` })
+                done()
+              } catch {
+                // Cancelled: nothing to record
+              }
+            },
+          },
+        ]
+      : []),
+  ]
+
+  if (disabled) return <>{children}</>
 
   return (
-    <Dialog
-      open={open}
-      onOpenChange={(o) => {
-        setOpen(o)
-        if (!o) {
-          setPicked([])
-          setQuery("")
-          setNote("")
-        }
-      }}
-    >
+    <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger asChild>{children}</DialogTrigger>
       <DialogContent className="gap-0 p-0 sm:max-w-[452px]">
         <div className="border-b border-line px-6 py-5">
-          <DialogTitle className="text-title-l">Share post</DialogTitle>
-          <DialogDescription className="sr-only">Send {title}’s post to friends or copy the link</DialogDescription>
+          <DialogTitle lang={locale} className="text-title-l">
+            {t({ en: "Share", km: "ចែករំលែក" })}
+          </DialogTitle>
+          <DialogDescription lang={locale} className="mt-1 text-body-s text-muted-foreground">
+            {t({ en: `Share ${title}’s post with friends.`, km: `ចែករំលែកការបង្ហោះរបស់ ${title} ជាមួយមិត្តភក្តិ។` })}
+          </DialogDescription>
         </div>
         <div className="flex flex-col gap-4 p-6">
-          <label className="flex h-11 items-center gap-2.5 rounded-full border border-line bg-subtle px-4 focus-within:border-ring focus-within:shadow-focus">
-            <Search className="size-5 text-muted-foreground" />
-            <span className="sr-only">Send to</span>
-            <input
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="Send to…"
-              className="min-w-0 flex-1 bg-transparent text-body-m outline-none placeholder:text-faint"
-            />
-          </label>
-          <ul className="grid grid-cols-4 gap-x-2 gap-y-3">
-            {list.map((t) => {
-              const on = picked.includes(t.id)
-              return (
-                <li key={t.id}>
-                  <button
-                    type="button"
-                    aria-pressed={on}
-                    onClick={() => toggle(t.id)}
-                    className="flex w-full flex-col items-center gap-1.5 rounded-[14px] p-1 outline-none focus-visible:shadow-focus"
-                  >
-                    <span className="relative">
-                      <span
-                        className={cn(
-                          "relative block size-[60px] overflow-hidden rounded-full",
-                          on && "ring-2 ring-primary ring-offset-2 ring-offset-surface",
-                        )}
-                      >
-                        <Image src={t.img} alt="" fill sizes="120px" className="object-cover" />
-                      </span>
-                      {on && (
-                        <span className="absolute -right-0.5 -bottom-0.5 flex size-6 items-center justify-center rounded-full border-2 border-surface bg-primary text-white">
-                          <Check className="size-3.5" strokeWidth={3} />
-                        </span>
-                      )}
-                    </span>
-                    <span className="w-full truncate text-center text-caption text-foreground">{t.name}</span>
-                  </button>
-                </li>
-              )
-            })}
-          </ul>
-          <div className="grid grid-cols-4 gap-2">
-            {[
-              {
-                label: "Copy link",
-                icon: LinkIcon,
-                run: () => {
-                  void navigator.clipboard?.writeText(`${location.origin}${url}`)
-                  toast.success("Link copied")
-                },
-              },
-              { label: "Add to story", icon: Plus, run: () => toast.success("Added to your story") },
-              { label: "Save image", icon: Download, run: () => toast("Saved to your device") },
-              {
-                label: "More",
-                icon: Ellipsis,
-                run: () => {
-                  if (navigator.share) void navigator.share({ url: `${location.origin}${url}` }).catch(() => {})
-                },
-              },
-            ].map((a) => (
+          <div className="flex h-11 items-center gap-2 rounded-full border border-line bg-subtle pr-1.5 pl-4">
+            <span className="min-w-0 flex-1 truncate text-body-s text-muted-foreground">{absolute(url)}</span>
+            <button
+              type="button"
+              onClick={copy}
+              className="h-8 shrink-0 press rounded-full bg-primary px-3 text-label-m text-white outline-none focus-visible:shadow-focus"
+            >
+              {copied ? t({ en: "Copied", km: "បានចម្លង" }) : t({ en: "Copy", km: "ចម្លង" })}
+            </button>
+          </div>
+          {/* auto-fit: one row of 5 on desktop, wraps on phones instead of truncating "Telegram" / "Facebook" */}
+          <div className="grid grid-cols-[repeat(auto-fit,minmax(68px,1fr))] gap-2">
+            {actions.map((a, i) => (
               <button
-                key={a.label}
+                key={a.id}
                 type="button"
                 onClick={a.run}
-                className="flex flex-col items-center gap-1.5 rounded-[14px] bg-subtle px-1 py-3 text-caption text-foreground transition-colors outline-none hover:bg-pressed focus-visible:shadow-focus"
+                style={{ "--i": i } as React.CSSProperties}
+                className="flex press animate-enter flex-col items-center gap-1.5 rounded-[14px] bg-subtle px-1 py-3 text-caption text-foreground transition-colors outline-none stagger hover:bg-pressed focus-visible:shadow-focus"
               >
-                <a.icon className="size-5" />
-                {a.label}
+                {a.icon}
+                <span lang={locale} className="w-full truncate text-center">
+                  {a.label}
+                </span>
               </button>
             ))}
           </div>
-          <form
-            className="flex items-center gap-2 pt-1"
-            onSubmit={(e) => {
-              e.preventDefault()
-              toast.success(`Sent to ${picked.length} ${picked.length === 1 ? "chat" : "chats"}`)
-              setOpen(false)
-            }}
-          >
-            <label className="sr-only" htmlFor="share-note">
-              Write a message
-            </label>
-            <input
-              id="share-note"
-              value={note}
-              onChange={(e) => setNote(e.target.value)}
-              placeholder="Write a message…"
-              className="h-11 min-w-0 flex-1 rounded-full bg-subtle px-4 text-body-m outline-none placeholder:text-faint focus-visible:shadow-focus"
-            />
-            <Button type="submit" className="h-11" disabled={picked.length === 0}>
-              <Send /> Send{picked.length ? ` (${picked.length})` : ""}
-            </Button>
-          </form>
         </div>
       </DialogContent>
     </Dialog>

@@ -1,77 +1,103 @@
 "use client"
 
-import { useEffect, useId, useRef, useState } from "react"
+/**
+ * Create a post (dialog from the Composer, or /create). Every type: text (background + style),
+ * photo, carousel (2–10 photos/videos), video, poll (2–4 options, duration, multi-choice, results
+ * visibility) and audio. Files upload for real while the person keeps writing (uploadMedia: progress,
+ * cancel, retry). Tag people, place, sound, audience and comments on/off. POST /posts carries an
+ * Idempotency-Key that stays the same across retries of the same draft, so nothing posts twice.
+ * The new post goes straight to the top of the home feed.
+ */
+import { useEffect, useRef, useState } from "react"
+import Image from "next/image"
 import { useRouter } from "next/navigation"
 import {
+  AlertCircle,
   AudioLines,
   ChartColumn,
-  ChevronDown,
-  Globe,
   Image as ImageIcon,
   LayoutGrid,
-  Lock,
-  MapPin,
-  Mic,
+  Loader2,
   Music,
-  Pencil,
   Plus,
-  Smile,
-  Star,
-  Trash2,
+  RotateCcw,
   Type,
   Upload,
-  UserPlus,
-  Users,
   Video,
   X,
 } from "lucide-react"
 import { toast } from "sonner"
 import { cn } from "@/lib/utils"
 
+import { SegmentedTabs } from "@/components/shared/segmented-tabs"
 import { UserAvatar } from "@/components/shared/user-avatar"
 import { Button } from "@/components/ui/button"
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu"
-import { Progress } from "@/components/ui/progress"
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Switch } from "@/components/ui/switch"
-import { createPost } from "@/lib/api/mutations"
-import { me } from "@/mocks/users"
-import type { Audience, PostType } from "@/types/api"
+import { api, errorMessage } from "@/lib/api"
+import { newClientId } from "@/lib/api/optimistic"
+import { UPLOAD_LIMITS } from "@/lib/api/config"
+import { kindOf, uploadMedia } from "@/lib/api/upload"
+import { useMaybeMe } from "@/lib/auth/session"
+import { duration } from "@/lib/format"
+import { useLocale, type Copy } from "@/lib/i18n/locale"
+import type { MediaKind, PlaceResponse, PostType, SoundResponse, UserSummaryResponse, Visibility } from "@/types/api"
 
-const TYPES: { type: PostType; label: string; icon: typeof Type }[] = [
-  { type: "TEXT", label: "Text", icon: Type },
-  { type: "PHOTO", label: "Photo", icon: ImageIcon },
-  { type: "CAROUSEL", label: "Carousel", icon: LayoutGrid },
-  { type: "VIDEO", label: "Video", icon: Video },
-  { type: "POLL", label: "Poll", icon: ChartColumn },
-  { type: "AUDIO", label: "Audio", icon: AudioLines },
+import { PlacePicker, SoundPicker, TagPeoplePicker } from "./composer-pickers"
+import {
+  acceptFor,
+  buildCreateRequest,
+  draftProblem,
+  keepForType,
+  MAX_CAPTION,
+  MAX_POLL_OPTION,
+  MAX_POLL_OPTIONS,
+  MEDIA_RULES,
+  POLL_DURATIONS,
+  type PollDuration,
+} from "./create-post-utils"
+import { useInsertNewPost } from "./feed-cache"
+import { TEXT_BACKGROUNDS, TEXT_STYLES, textBackground, textStyleClass } from "./post-utils"
+import { VisibilityPicker } from "./visibility-picker"
+
+const TYPES: { type: PostType; label: Copy; icon: typeof Type }[] = [
+  { type: "text", label: { en: "Text", km: "អត្ថបទ" }, icon: Type },
+  { type: "photo", label: { en: "Photo", km: "រូបថត" }, icon: ImageIcon },
+  { type: "carousel", label: { en: "Carousel", km: "រូបច្រើន" }, icon: LayoutGrid },
+  { type: "video", label: { en: "Video", km: "វីដេអូ" }, icon: Video },
+  { type: "poll", label: { en: "Poll", km: "ស្ទង់មតិ" }, icon: ChartColumn },
+  { type: "audio", label: { en: "Audio", km: "សំឡេង" }, icon: AudioLines },
 ]
 
-const AUDIENCES: { value: Audience; label: string; icon: typeof Globe }[] = [
-  { value: "PUBLIC", label: "Public", icon: Globe },
-  { value: "FOLLOWERS", label: "Followers", icon: Users },
-  { value: "CLOSE_FRIENDS", label: "Close friends", icon: Star },
-  { value: "ONLY_ME", label: "Only me", icon: Lock },
-]
+const SIZE_LIMIT: Record<MediaKind, { bytes: number; message: Copy }> = {
+  image: {
+    bytes: UPLOAD_LIMITS.imageBytes,
+    message: { en: "This photo is too big (max 10 MB)", km: "រូបថតនេះធំពេក (អតិបរមា 10 MB)" },
+  },
+  video: {
+    bytes: UPLOAD_LIMITS.videoBytes,
+    message: { en: "This video is too big (max 100 MB)", km: "វីដេអូនេះធំពេក (អតិបរមា 100 MB)" },
+  },
+  audio: {
+    bytes: UPLOAD_LIMITS.audioBytes,
+    message: { en: "This audio file is too big (max 20 MB)", km: "ឯកសារសំឡេងនេះធំពេក (អតិបរមា 20 MB)" },
+  },
+}
 
-const BACKGROUNDS = [
-  { id: "SUNRISE", className: "bg-sunrise", label: "Sunrise" },
-  { id: "MEKONG", className: "bg-[linear-gradient(135deg,#0ea5a4,#3b82f6_55%,#7b2ff2)]", label: "Mekong" },
-  { id: "LOTUS", className: "bg-[linear-gradient(135deg,#f43f6e,#7b2ff2)]", label: "Lotus" },
-] as const
-
-const MAX_CAPTION = 2200
-
-type Media = { url: string; name: string }
+interface Upload {
+  key: string
+  file: File
+  preview: string
+  kind: MediaKind
+  progress: number
+  status: "uploading" | "done" | "error"
+  mediaId?: string
+  durationMs?: number
+  error?: string
+  ctrl: AbortController
+}
 
 export function CreatePostForm({
-  initialType = "PHOTO",
+  initialType = "photo",
   onDone,
   className,
 }: {
@@ -80,502 +106,569 @@ export function CreatePostForm({
   className?: string
 }) {
   const router = useRouter()
-  const ids = useId()
+  const me = useMaybeMe()
+  const { t, locale } = useLocale()
+  const insertNewPost = useInsertNewPost()
+
   const [type, setType] = useState<PostType>(initialType)
-  const [audience, setAudience] = useState<Audience>("PUBLIC")
+  const [visibility, setVisibility] = useState<Visibility>("public")
   const [caption, setCaption] = useState("")
-  const [bg, setBg] = useState<(typeof BACKGROUNDS)[number]["id"]>("SUNRISE")
-  const [media, setMedia] = useState<Media[]>([])
-  const [question, setQuestion] = useState("")
-  const [options, setOptions] = useState(["", "", ""])
-  const [pollDays, setPollDays] = useState("2")
-  const [allowComments, setAllowComments] = useState(true)
-  const [tags, setTags] = useState<string[]>([])
-  const [videoProgress, setVideoProgress] = useState<number | null>(null)
-  const [recording, setRecording] = useState(false)
+  const [bg, setBg] = useState<string>(TEXT_BACKGROUNDS[0].id)
+  const [style, setStyle] = useState<string>(TEXT_STYLES[0].id)
+  const [uploads, setUploads] = useState<Upload[]>([])
+  const [options, setOptions] = useState(["", ""])
+  const [pollDuration, setPollDuration] = useState<PollDuration>("1d")
+  const [allowMultiple, setAllowMultiple] = useState(false)
+  const [showResults, setShowResults] = useState(true)
+  const [commentsEnabled, setCommentsEnabled] = useState(true)
+  const [tagged, setTagged] = useState<UserSummaryResponse[]>([])
+  const [place, setPlace] = useState<PlaceResponse | null>(null)
+  const [sound, setSound] = useState<SoundResponse | null>(null)
   const [submitting, setSubmitting] = useState(false)
+  const [tried, setTried] = useState(false)
+  const [dragOver, setDragOver] = useState(false)
+  const idempotencyKey = useRef(newClientId())
   const fileRef = useRef<HTMLInputElement>(null)
-
-  // Revoke preview URLs when they're no longer used
-  useEffect(() => () => media.forEach((m) => URL.revokeObjectURL(m.url)), [media])
-
+  const uploadsRef = useRef(uploads)
   useEffect(() => {
-    if (videoProgress === null || videoProgress >= 100) return
-    const t = setTimeout(() => setVideoProgress((p) => Math.min(100, (p ?? 0) + 12)), 300)
-    return () => clearTimeout(t)
-  }, [videoProgress])
+    uploadsRef.current = uploads
+  }, [uploads])
 
-  const aud = AUDIENCES.find((a) => a.value === audience)!
-  const filledOptions = options.filter((o) => o.trim())
-  const valid =
-    (type === "TEXT" && caption.trim().length > 0) ||
-    ((type === "PHOTO" || type === "CAROUSEL") && media.length > 0) ||
-    (type === "VIDEO" && videoProgress === 100) ||
-    (type === "POLL" && question.trim() && filledOptions.length >= 2) ||
-    (type === "AUDIO" && (recording || media.length > 0))
+  // Cancel uploads and free previews when the form goes away
+  useEffect(
+    () => () =>
+      uploadsRef.current.forEach((u) => {
+        if (u.status === "uploading") u.ctrl.abort()
+        URL.revokeObjectURL(u.preview)
+      }),
+    [],
+  )
 
-  function pickFiles(files: FileList | null) {
-    if (!files?.length) return
-    const next = Array.from(files)
-      .slice(0, type === "CAROUSEL" ? 10 - media.length : 1)
-      .map((f) => ({ url: URL.createObjectURL(f), name: f.name }))
-    setMedia((m) => (type === "CAROUSEL" ? [...m, ...next] : next))
-    if (type === "VIDEO") setVideoProgress(8)
+  const rule = MEDIA_RULES[type]
+  const ready = uploads.filter((u) => u.status === "done" && u.mediaId)
+  const draft = {
+    type,
+    caption,
+    visibility,
+    commentsEnabled,
+    media: ready.map((u) => ({ mediaId: u.mediaId!, kind: u.kind })),
+    pendingUploads: uploads.filter((u) => u.status !== "done").length,
+    pollOptions: options,
+    pollDuration,
+    pollAllowMultiple: allowMultiple,
+    pollShowResults: showResults,
+    textBackground: bg,
+    textStyle: style,
+    placeId: place?.id ?? null,
+    soundId: sound?.id ?? null,
+    taggedUserIds: tagged.map((u) => u.id),
+  }
+  const problem = draftProblem(draft)
+
+  function patch(key: string, next: Partial<Upload>) {
+    setUploads((list) => list.map((u) => (u.key === key ? { ...u, ...next } : u)))
+  }
+
+  function discard(u: Upload) {
+    if (u.status === "uploading") u.ctrl.abort()
+    URL.revokeObjectURL(u.preview)
+    setUploads((list) => list.filter((x) => x.key !== u.key))
+  }
+
+  function start(u: Upload) {
+    uploadMedia(u.file, "post", { signal: u.ctrl.signal, onProgress: (f) => patch(u.key, { progress: f }) })
+      .then((res) => patch(u.key, { status: "done", progress: 1, mediaId: res.mediaId, durationMs: res.durationMs }))
+      .catch((e: unknown) => {
+        if (e instanceof DOMException && e.name === "AbortError") return
+        patch(u.key, { status: "error", error: errorMessage(e, locale) })
+      })
+  }
+
+  function retry(u: Upload) {
+    const next = { ...u, status: "uploading" as const, progress: 0, error: undefined, ctrl: new AbortController() }
+    setUploads((list) => list.map((x) => (x.key === u.key ? next : x)))
+    start(next)
+  }
+
+  function addFiles(files: FileList | File[] | null) {
+    if (!files) return
+    const picked = Array.from(files)
+    const rightType = picked.filter((f) => {
+      const k = kindOf(f)
+      return k && rule.kinds.includes(k)
+    })
+    if (rightType.length < picked.length) {
+      toast.error(t({ en: "Some files don’t fit this post type", km: "ឯកសារខ្លះមិនត្រូវនឹងប្រភេទការបង្ហោះនេះទេ" }))
+    }
+    // Too-big files get their own message per file, before anything is uploaded
+    const fits = rightType.filter((f) => {
+      const k = kindOf(f)!
+      if (f.size <= SIZE_LIMIT[k].bytes) return true
+      toast.error(t(SIZE_LIMIT[k].message), { description: f.name })
+      return false
+    })
+    // Single-item types replace what's there; carousels add up to 10
+    const room = rule.max === 1 ? 1 : rule.max - uploads.length
+    if (rule.max === 1) uploads.forEach(discard)
+    if (fits.length > room && rule.max > 1) {
+      toast(t({ en: `Up to ${rule.max} items per post`, km: `រហូតដល់ ${rule.max} ក្នុងមួយការបង្ហោះ` }))
+    }
+    const next: Upload[] = fits.slice(0, Math.max(0, room)).map((file) => ({
+      key: newClientId(),
+      file,
+      preview: URL.createObjectURL(file),
+      kind: kindOf(file)!,
+      progress: 0,
+      status: "uploading",
+      ctrl: new AbortController(),
+    }))
+    setUploads((list) => (rule.max === 1 ? next : [...list, ...next]))
+    next.forEach(start)
+  }
+
+  function switchType(next: PostType) {
+    if (next === type) return
+    const { keep, drop } = keepForType(uploads, next)
+    drop.forEach(discard)
+    setUploads(keep)
+    setType(next)
+    setTried(false)
   }
 
   async function submit() {
-    if (!valid) return
+    setTried(true)
+    if (problem || submitting) return
     setSubmitting(true)
-    await createPost({ type, audience, caption, question, options: filledOptions, allowComments })
-    setSubmitting(false)
-    toast.success("Your post is live", { description: "Shared with " + aud.label.toLowerCase() + "." })
-    onDone?.()
-    router.push("/home")
+    try {
+      const post = await api.posts.create(buildCreateRequest(draft), idempotencyKey.current)
+      insertNewPost(post)
+      idempotencyKey.current = newClientId()
+      toast.success(t({ en: "Your post is live", km: "ការបង្ហោះរបស់អ្នកបានចេញហើយ" }))
+      uploads.forEach((u) => URL.revokeObjectURL(u.preview))
+      setUploads([])
+      if (onDone) onDone()
+      else router.push("/home")
+    } catch (e) {
+      toast.error(t({ en: "Couldn’t share your post", km: "មិនអាចចែករំលែកការបង្ហោះបានទេ" }), {
+        description: errorMessage(e, locale),
+      })
+    } finally {
+      setSubmitting(false)
+    }
   }
 
-  const accept = type === "VIDEO" ? "video/*" : type === "AUDIO" ? "audio/*" : "image/*"
+  const captionLabel =
+    type === "poll"
+      ? t({ en: "Your question", km: "សំណួររបស់អ្នក" })
+      : type === "text"
+        ? t({ en: "What’s on your mind?", km: "តើអ្នកកំពុងគិតអ្វី?" })
+        : t({ en: "Write a caption…", km: "សរសេរចំណងជើង…" })
 
   return (
     <div className={cn("flex flex-col gap-4", className)}>
-      {/* Type switcher */}
-      <div role="tablist" aria-label="Post type" className="-mx-1 scrollbar-none flex overflow-x-auto px-1">
-        <div className="flex gap-1 rounded-full bg-subtle p-1">
-          {TYPES.map((t) => (
-            <button
-              key={t.type}
-              type="button"
-              role="tab"
-              aria-selected={type === t.type}
-              onClick={() => {
-                setType(t.type)
-                setMedia([])
-                setVideoProgress(null)
-              }}
-              className={cn(
-                "flex h-9 shrink-0 items-center gap-1.5 rounded-full px-3 text-label-m transition-colors outline-none focus-visible:shadow-focus",
-                type === t.type
-                  ? "bg-surface text-foreground shadow-xs [&_svg]:text-brand-text"
-                  : "text-muted-foreground hover:text-foreground",
-              )}
-            >
-              <t.icon className="size-4" /> {t.label}
-            </button>
-          ))}
-        </div>
-      </div>
-
       {/* Author + audience */}
       <div className="flex items-center gap-3">
-        <UserAvatar src={me.avatarUrl} alt="" size={40} />
-        <div>
-          <p className="text-title-s">{me.displayName}</p>
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <button
-                type="button"
-                className="mt-0.5 inline-flex h-7 items-center gap-1 rounded-full bg-brand-soft px-2.5 text-label-s text-on-soft outline-none focus-visible:shadow-focus"
-                aria-label={`Audience: ${aud.label}`}
-              >
-                <aud.icon className="size-3.5" /> {aud.label} <ChevronDown className="size-3.5" />
-              </button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="start">
-              <DropdownMenuRadioGroup value={audience} onValueChange={(v) => setAudience(v as Audience)}>
-                {AUDIENCES.map((a) => (
-                  <DropdownMenuRadioItem key={a.value} value={a.value}>
-                    <a.icon /> {a.label}
-                  </DropdownMenuRadioItem>
-                ))}
-              </DropdownMenuRadioGroup>
-            </DropdownMenuContent>
-          </DropdownMenu>
+        <UserAvatar src={me?.avatarUrl} alt="" size={40} />
+        <div className="min-w-0 flex-1">
+          <p className="truncate text-title-s">{me?.displayName}</p>
+          <p className="truncate text-caption text-faint">@{me?.username}</p>
         </div>
+        <VisibilityPicker value={visibility} onChange={setVisibility} />
       </div>
 
-      {/* Body per type */}
-      {type === "POLL" ? (
-        <div className="flex flex-col gap-3">
-          <label htmlFor={`${ids}-q`} className="text-label-m">
-            Question
-          </label>
-          <input
-            id={`${ids}-q`}
-            value={question}
-            onChange={(e) => setQuestion(e.target.value)}
-            placeholder="Ask something…"
-            maxLength={140}
-            className="h-12 rounded-md border border-line bg-subtle px-4 text-body-l outline-none placeholder:text-faint focus-visible:border-ring focus-visible:shadow-focus"
-          />
-          {options.map((o, i) => (
-            <div key={i} className="flex items-center gap-2">
-              <label className="sr-only" htmlFor={`${ids}-o${i}`}>
-                Option {i + 1}
-              </label>
-              <input
-                id={`${ids}-o${i}`}
-                value={o}
-                onChange={(e) => setOptions((opts) => opts.map((x, j) => (j === i ? e.target.value : x)))}
-                placeholder={i < 2 ? `Option ${i + 1}` : `Option ${i + 1} (optional)`}
-                maxLength={40}
-                className="h-12 min-w-0 flex-1 rounded-md border border-line bg-subtle px-4 text-body-l outline-none placeholder:text-faint focus-visible:border-ring focus-visible:bg-surface focus-visible:shadow-focus"
+      {/* Type switcher with a sliding indicator (transform only) */}
+      <div className="-mx-1 scrollbar-none overflow-x-auto px-1">
+        <SegmentedTabs<PostType>
+          variant="pill"
+          stretch
+          ariaLabel={t({ en: "Post type", km: "ប្រភេទការបង្ហោះ" })}
+          value={type}
+          onChange={switchType}
+          items={TYPES.map((x) => ({
+            id: x.type,
+            lang: locale,
+            label: (
+              <span
+                title={t(x.label)}
+                className="flex min-w-0 flex-col items-center justify-center gap-0.5 sm:flex-row sm:gap-1.5"
+              >
+                <x.icon className="size-4 shrink-0" aria-hidden="true" />
+                <span className="truncate text-[11px] sm:text-label-m">{t(x.label)}</span>
+              </span>
+            ),
+          }))}
+        />
+      </div>
+
+      {/* Text post: live preview on the background */}
+      {type === "text" ? (
+        <div className="flex animate-fade-in flex-col gap-3">
+          <div
+            className={cn(
+              "flex min-h-[220px] items-center justify-center rounded-lg px-6 py-8 transition-[background] duration-standard",
+              textBackground(bg).className,
+            )}
+          >
+            <textarea
+              value={caption}
+              maxLength={MAX_CAPTION}
+              onChange={(e) => setCaption(e.target.value)}
+              aria-label={captionLabel}
+              placeholder={captionLabel}
+              autoFocus
+              rows={2}
+              lang={/[ក-៿]/.test(caption) ? "km" : undefined}
+              className={cn(
+                "field-sizing-content max-h-80 w-full max-w-[540px] resize-none bg-transparent text-center text-[22px]/[30px] text-white caret-white drop-shadow-sm outline-none placeholder:text-white/70",
+                textStyleClass(style),
+              )}
+            />
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {TEXT_BACKGROUNDS.map((b) => (
+              <button
+                key={b.id}
+                type="button"
+                aria-label={b.label}
+                aria-pressed={bg === b.id}
+                onClick={() => setBg(b.id)}
+                className={cn(
+                  "size-8 press rounded-full outline-none focus-visible:shadow-focus",
+                  b.className,
+                  bg === b.id && "ring-2 ring-primary ring-offset-2 ring-offset-surface",
+                )}
               />
-              {i >= 2 && (
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  aria-label={`Remove option ${i + 1}`}
-                  onClick={() => setOptions((opts) => opts.filter((_, j) => j !== i))}
+            ))}
+            <span className="mx-1 h-6 w-px bg-line" aria-hidden="true" />
+            {TEXT_STYLES.map((s) => (
+              <button
+                key={s.id}
+                type="button"
+                aria-pressed={style === s.id}
+                onClick={() => setStyle(s.id)}
+                lang={locale}
+                className={cn(
+                  "h-8 press rounded-full border px-3 text-label-m outline-none focus-visible:shadow-focus",
+                  style === s.id
+                    ? "border-primary bg-brand-soft text-on-soft"
+                    : "border-line-default text-muted-foreground",
+                )}
+              >
+                {t(s.label)}
+              </button>
+            ))}
+          </div>
+        </div>
+      ) : (
+        <label className="flex flex-col gap-1.5">
+          <span className="sr-only">{captionLabel}</span>
+          <textarea
+            value={caption}
+            maxLength={MAX_CAPTION}
+            rows={type === "poll" ? 2 : 3}
+            onChange={(e) => setCaption(e.target.value)}
+            placeholder={captionLabel}
+            lang={/[ក-៿]/.test(caption) ? "km" : undefined}
+            className="field-sizing-content min-h-20 resize-none rounded-[18px] border border-line bg-surface px-4 py-3 text-body-l outline-none placeholder:text-faint focus:border-primary focus:shadow-focus"
+          />
+        </label>
+      )}
+
+      {/* Uploads */}
+      {rule.max > 0 && (
+        <div className="flex animate-fade-in flex-col gap-3">
+          {uploads.length > 0 && (
+            <ul className={cn("grid gap-2", type === "carousel" ? "grid-cols-3 sm:grid-cols-4" : "grid-cols-1")}>
+              {uploads.map((u, i) => (
+                <UploadTile
+                  key={u.key}
+                  upload={u}
+                  index={i}
+                  wide={type !== "carousel"}
+                  onRemove={discard}
+                  onRetry={retry}
+                />
+              ))}
+              {type === "carousel" && uploads.length < rule.max && (
+                <li>
+                  <button
+                    type="button"
+                    onClick={() => fileRef.current?.click()}
+                    className="flex aspect-square w-full press flex-col items-center justify-center gap-1 rounded-[16px] border-2 border-dashed border-line-default text-label-s text-muted-foreground outline-none hover:bg-subtle focus-visible:shadow-focus"
+                  >
+                    <Plus className="size-5" />
+                    {uploads.length}/{rule.max}
+                  </button>
+                </li>
+              )}
+            </ul>
+          )}
+          {uploads.length === 0 && (
+            <button
+              type="button"
+              onClick={() => fileRef.current?.click()}
+              onDragOver={(e) => {
+                e.preventDefault()
+                setDragOver(true)
+              }}
+              onDragLeave={() => setDragOver(false)}
+              onDrop={(e) => {
+                e.preventDefault()
+                setDragOver(false)
+                addFiles(e.dataTransfer.files)
+              }}
+              className={cn(
+                "flex min-h-40 flex-col items-center justify-center gap-2 rounded-[20px] border-2 border-dashed px-6 py-8 text-center transition-colors duration-micro outline-none focus-visible:shadow-focus",
+                dragOver ? "border-primary bg-brand-soft/50" : "border-line-default hover:bg-subtle",
+              )}
+            >
+              <span className="flex size-12 items-center justify-center rounded-full bg-brand-soft text-brand-text">
+                <Upload className="size-5" />
+              </span>
+              <span lang={locale} className="text-title-s">
+                {type === "carousel"
+                  ? t({ en: "Add 2–10 photos or videos", km: "បន្ថែមរូបថត ឬវីដេអូ ២–១០" })
+                  : type === "video"
+                    ? t({ en: "Add a video", km: "បន្ថែមវីដេអូ" })
+                    : type === "audio"
+                      ? t({ en: "Add an audio file", km: "បន្ថែមឯកសារសំឡេង" })
+                      : t({ en: "Add a photo", km: "បន្ថែមរូបថត" })}
+              </span>
+              <span lang={locale} className="text-body-s text-muted-foreground">
+                {type === "video"
+                  ? t({ en: "Drag it here or browse · up to 100 MB", km: "អូសមកទីនេះ ឬរកមើល · រហូតដល់ 100 MB" })
+                  : type === "audio"
+                    ? t({ en: "MP3, M4A or WAV · up to 20 MB", km: "MP3, M4A ឬ WAV · រហូតដល់ 20 MB" })
+                    : t({ en: "Drag here or browse · up to 10 MB each", km: "អូសមកទីនេះ ឬរកមើល · រហូតដល់ 10 MB" })}
+              </span>
+            </button>
+          )}
+          {rule.max === 1 && uploads.length > 0 && (
+            <button
+              type="button"
+              onClick={() => fileRef.current?.click()}
+              lang={locale}
+              className="w-fit text-label-m text-brand-text hover:underline"
+            >
+              {t({ en: "Replace file", km: "ប្តូរឯកសារ" })}
+            </button>
+          )}
+          <input
+            ref={fileRef}
+            type="file"
+            hidden
+            accept={acceptFor(type)}
+            multiple={type === "carousel"}
+            onChange={(e) => {
+              addFiles(e.target.files)
+              e.target.value = ""
+            }}
+          />
+        </div>
+      )}
+
+      {/* Poll */}
+      {type === "poll" && (
+        <div className="flex animate-fade-in flex-col gap-2">
+          {options.map((o, i) => (
+            <div key={i} className="flex animate-enter items-center gap-2">
+              <input
+                value={o}
+                maxLength={MAX_POLL_OPTION}
+                onChange={(e) => setOptions((list) => list.map((x, j) => (j === i ? e.target.value : x)))}
+                placeholder={t({ en: `Option ${i + 1}`, km: `ជម្រើស ${i + 1}` })}
+                lang={/[ក-៿]/.test(o) ? "km" : undefined}
+                className="h-11 min-w-0 flex-1 rounded-[12px] border-[1.5px] border-line-default bg-surface px-3.5 text-body-m outline-none placeholder:text-faint focus:border-primary focus:shadow-focus"
+              />
+              {options.length > 2 && (
+                <button
+                  type="button"
+                  onClick={() => setOptions((list) => list.filter((_, j) => j !== i))}
+                  aria-label={t({ en: "Remove option", km: "ដកជម្រើសចេញ" })}
+                  className="flex size-9 press items-center justify-center rounded-full text-muted-foreground hover:bg-subtle"
                 >
-                  <X />
-                </Button>
+                  <X className="size-4" />
+                </button>
               )}
             </div>
           ))}
-          {options.length < 4 && (
-            <Button
-              variant="ghost"
-              size="sm"
-              className="self-start text-brand-text"
-              onClick={() => setOptions((o) => [...o, ""])}
+          {options.length < MAX_POLL_OPTIONS && (
+            <button
+              type="button"
+              onClick={() => setOptions((list) => [...list, ""])}
+              lang={locale}
+              className="flex h-10 w-fit press items-center gap-1.5 rounded-full px-3 text-label-m text-brand-text hover:bg-brand-soft"
             >
-              <Plus /> Add option
-            </Button>
+              <Plus className="size-4" /> {t({ en: "Add option", km: "បន្ថែមជម្រើស" })}
+            </button>
           )}
-          <div className="mt-2 flex items-center justify-between">
-            <span id={`${ids}-ends`} className="text-body-m">
-              Poll ends in
+          <div className="mt-1 flex flex-wrap items-center gap-2">
+            <span lang={locale} className="text-label-m text-muted-foreground">
+              {t({ en: "Ends in", km: "បញ្ចប់ក្នុង" })}
             </span>
-            <Select value={pollDays} onValueChange={setPollDays}>
-              <SelectTrigger
-                aria-labelledby={`${ids}-ends`}
-                className="h-10 w-auto rounded-full border-0 bg-subtle px-4 text-label-m"
+            {POLL_DURATIONS.map((d) => (
+              <button
+                key={d.id}
+                type="button"
+                aria-pressed={pollDuration === d.id}
+                onClick={() => setPollDuration(d.id)}
+                lang={locale}
+                className={cn(
+                  "h-8 press rounded-full border px-3 text-label-m outline-none focus-visible:shadow-focus",
+                  pollDuration === d.id
+                    ? "border-primary bg-brand-soft text-on-soft"
+                    : "border-line-default text-muted-foreground",
+                )}
               >
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {["1", "2", "3", "7"].map((d) => (
-                  <SelectItem key={d} value={d}>
-                    {d} {d === "1" ? "day" : "days"}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+                {t(d.label)}
+              </button>
+            ))}
           </div>
-          <SwitchRow label="Allow multiple answers" />
-          <SwitchRow label="Show results before voting" />
+          <label className="flex items-center justify-between gap-3 pt-1">
+            <span lang={locale} className="text-label-m">
+              {t({ en: "Allow picking more than one", km: "អនុញ្ញាតឱ្យជ្រើសច្រើន" })}
+            </span>
+            <Switch checked={allowMultiple} onCheckedChange={setAllowMultiple} />
+          </label>
+          <label className="flex items-center justify-between gap-3">
+            <span lang={locale} className="text-label-m">
+              {t({ en: "Show results before voting", km: "បង្ហាញលទ្ធផលមុនបោះឆ្នោត" })}
+            </span>
+            <Switch checked={showResults} onCheckedChange={setShowResults} />
+          </label>
         </div>
-      ) : (
-        <>
-          {type === "TEXT" ? (
-            <div
-              className={cn(
-                "relative flex min-h-[240px] items-center justify-center rounded-lg p-6",
-                BACKGROUNDS.find((b) => b.id === bg)!.className,
-              )}
-            >
-              <label htmlFor={`${ids}-text`} className="sr-only">
-                What’s on your mind?
-              </label>
-              <textarea
-                id={`${ids}-text`}
-                value={caption}
-                onChange={(e) => setCaption(e.target.value.slice(0, 280))}
-                placeholder="What’s on your mind?"
-                rows={3}
-                className="w-full resize-none bg-transparent text-center text-h2 text-white outline-none placeholder:text-white/70"
-              />
-              <div className="absolute bottom-3 left-3 flex gap-2" role="radiogroup" aria-label="Background">
-                {BACKGROUNDS.map((b) => (
-                  <button
-                    key={b.id}
-                    type="button"
-                    role="radio"
-                    aria-checked={bg === b.id}
-                    aria-label={b.label}
-                    onClick={() => setBg(b.id)}
-                    className={cn(
-                      "size-7 rounded-full border-2 border-white/70 outline-none focus-visible:shadow-focus",
-                      b.className,
-                      bg === b.id && "ring-2 ring-white",
-                    )}
-                  />
-                ))}
-              </div>
-            </div>
-          ) : (
-            <div>
-              <label htmlFor={`${ids}-cap`} className="sr-only">
-                Caption
-              </label>
-              <textarea
-                id={`${ids}-cap`}
-                value={caption}
-                onChange={(e) => setCaption(e.target.value.slice(0, MAX_CAPTION))}
-                placeholder={
-                  type === "AUDIO"
-                    ? "Say something about your recording…"
-                    : "Write a caption… use @ to tag and # for hashtags"
-                }
-                rows={2}
-                className="w-full resize-none bg-transparent text-body-l outline-none placeholder:text-faint"
-              />
-              <p className="text-right text-caption text-faint tabular-nums">
-                {caption.length} / {MAX_CAPTION.toLocaleString("en-US")}
-              </p>
-            </div>
-          )}
+      )}
 
-          {(type === "PHOTO" || type === "CAROUSEL" || type === "VIDEO") && (
-            <>
-              <input
-                ref={fileRef}
-                type="file"
-                accept={accept}
-                multiple={type === "CAROUSEL"}
-                className="sr-only"
-                onChange={(e) => pickFiles(e.target.files)}
-                aria-label="Choose files"
-              />
-              {media.length === 0 ? (
-                <Dropzone type={type} onBrowse={() => fileRef.current?.click()} onDrop={pickFiles} />
-              ) : type === "VIDEO" ? (
-                <div className="flex flex-col gap-3 rounded-lg border border-line bg-subtle p-4">
-                  <div className="flex items-center gap-3">
-                    <span className="flex size-12 items-center justify-center rounded-md bg-pink-soft text-pink">
-                      <Video className="size-6" />
-                    </span>
-                    <div className="min-w-0 flex-1">
-                      <p className="truncate text-title-s">{media[0].name}</p>
-                      <p className="text-caption text-faint">
-                        {videoProgress! < 100
-                          ? `Processing… ${videoProgress}%`
-                          : "Ready to post · we’ll compress it for slow connections"}
-                      </p>
-                    </div>
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      aria-label="Remove video"
-                      onClick={() => (setMedia([]), setVideoProgress(null))}
-                    >
-                      <Trash2 />
-                    </Button>
-                  </div>
-                  <Progress value={videoProgress ?? 0} aria-label="Upload progress" />
-                </div>
-              ) : type === "PHOTO" ? (
-                <div className="relative aspect-[544/330] overflow-hidden rounded-lg bg-subtle">
-                  {/* eslint-disable-next-line @next/next/no-img-element -- local blob preview */}
-                  <img src={media[0].url} alt="Selected photo preview" className="size-full object-cover" />
-                  <div className="absolute top-3 left-3 flex gap-2">
-                    <Button variant="glass" size="icon-sm" aria-label="Edit photo" className="bg-black/40">
-                      <Pencil />
-                    </Button>
-                    <Button
-                      variant="glass"
-                      size="icon-sm"
-                      aria-label="Remove photo"
-                      className="bg-black/40"
-                      onClick={() => setMedia([])}
-                    >
-                      <Trash2 />
-                    </Button>
-                  </div>
-                  <Button
-                    variant="glass"
-                    size="sm"
-                    className="absolute right-3 bottom-3 bg-black/45"
-                    onClick={() => {
-                      setType("CAROUSEL")
-                      fileRef.current?.click()
-                    }}
-                  >
-                    <Plus /> Add more
-                  </Button>
-                </div>
-              ) : (
-                <ul className="grid grid-cols-3 gap-2 sm:grid-cols-4">
-                  {media.map((m, i) => (
-                    <li key={m.url} className="relative aspect-square overflow-hidden rounded-md bg-subtle">
-                      {/* eslint-disable-next-line @next/next/no-img-element -- local blob preview */}
-                      <img src={m.url} alt={`Photo ${i + 1}`} className="size-full object-cover" />
-                      <span className="absolute top-1.5 left-1.5 rounded-full bg-black/55 px-1.5 text-label-s text-white">
-                        {i + 1}
-                      </span>
-                      <button
-                        type="button"
-                        aria-label={`Remove photo ${i + 1}`}
-                        onClick={() => setMedia((all) => all.filter((x) => x.url !== m.url))}
-                        className="absolute top-1.5 right-1.5 flex size-6 items-center justify-center rounded-full bg-black/55 text-white"
-                      >
-                        <X className="size-3.5" />
-                      </button>
-                    </li>
-                  ))}
-                  {media.length < 10 && (
-                    <li>
-                      <button
-                        type="button"
-                        onClick={() => fileRef.current?.click()}
-                        className="flex aspect-square w-full flex-col items-center justify-center gap-1 rounded-md border-2 border-dashed border-line-default text-label-s text-muted-foreground hover:border-primary hover:text-brand-text"
-                      >
-                        <Plus className="size-5" /> Add
-                      </button>
-                    </li>
-                  )}
-                </ul>
-              )}
-            </>
-          )}
-
-          {type === "AUDIO" && (
-            <div className="flex items-center gap-4 rounded-lg bg-subtle p-4">
+      {/* Extras */}
+      <div className="flex flex-wrap gap-2">
+        <TagPeoplePicker value={tagged} onChange={setTagged} />
+        <PlacePicker value={place} onChange={setPlace} />
+        {type !== "audio" && <SoundPicker value={sound} onChange={setSound} />}
+      </div>
+      {tagged.length > 0 && (
+        <ul className="flex flex-wrap gap-1.5">
+          {tagged.map((u) => (
+            <li key={u.id} className="flex animate-scale-in items-center gap-1 rounded-full bg-subtle py-1 pr-1 pl-1">
+              <UserAvatar src={u.avatarUrl} alt="" size={22} />
+              <span className="text-label-s">@{u.username}</span>
               <button
                 type="button"
-                onClick={() => setRecording((r) => !r)}
-                aria-pressed={recording}
-                className={cn(
-                  "flex size-14 shrink-0 items-center justify-center rounded-full text-white outline-none focus-visible:shadow-focus",
-                  recording ? "animate-pulse bg-pink" : "bg-primary shadow-brand",
-                )}
-                aria-label={recording ? "Stop recording" : "Start recording"}
+                onClick={() => setTagged((list) => list.filter((x) => x.id !== u.id))}
+                aria-label={t({ en: `Remove ${u.displayName}`, km: `ដក ${u.displayName}` })}
+                className="rounded-full p-0.5 hover:bg-pressed"
               >
-                <Mic className="size-6" />
+                <X className="size-3" />
               </button>
-              <div className="flex-1">
-                <p className="text-title-s">{recording ? "Recording… tap to stop" : "Record up to 3 minutes"}</p>
-                <p className="text-caption text-faint">Voice, music or a quick story — or upload an audio file.</p>
-              </div>
-              <Button variant="outline" size="sm" onClick={() => fileRef.current?.click()}>
-                <Upload /> Upload
-              </Button>
-              <input
-                ref={fileRef}
-                type="file"
-                accept="audio/*"
-                className="sr-only"
-                onChange={(e) => pickFiles(e.target.files)}
-                aria-label="Upload audio"
-              />
-            </div>
-          )}
-
-          {/* Add to your post */}
-          <div className="flex flex-col gap-3 rounded-[18px] border border-line p-4">
-            <div className="flex items-center justify-between">
-              <span className="text-body-m text-muted-foreground">Add to your post</span>
-              <div className="flex gap-1">
-                {[
-                  { label: "Tag people", icon: UserPlus, tone: "text-mekong", tag: "with Dara Pich" },
-                  { label: "Add location", icon: MapPin, tone: "text-pink", tag: "Angkor Wat, Siem Reap" },
-                  { label: "Add sound", icon: Music, tone: "text-brand-text", tag: "Chapei at dusk · Bopha Ly" },
-                  { label: "Feeling", icon: Smile, tone: "text-sun", tag: "feeling grateful 🙏" },
-                ].map((a) => (
-                  <Button
-                    key={a.label}
-                    variant="ghost"
-                    size="icon"
-                    aria-label={a.label}
-                    className={a.tone}
-                    onClick={() => setTags((t) => (t.includes(a.tag) ? t : [...t, a.tag]))}
-                  >
-                    <a.icon />
-                  </Button>
-                ))}
-              </div>
-            </div>
-            {tags.length > 0 && (
-              <ul className="flex flex-wrap gap-2">
-                {tags.map((t) => (
-                  <li key={t} className="flex h-8 items-center gap-1.5 rounded-full bg-subtle pr-1.5 pl-3 text-label-s">
-                    {t}
-                    <button
-                      type="button"
-                      aria-label={`Remove ${t}`}
-                      onClick={() => setTags((all) => all.filter((x) => x !== t))}
-                      className="flex size-5 items-center justify-center rounded-full hover:bg-pressed"
-                    >
-                      <X className="size-3.5" />
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
-        </>
+            </li>
+          ))}
+        </ul>
+      )}
+      {sound && type !== "audio" && (
+        <p className="flex animate-fade-in items-center gap-1.5 text-label-s text-muted-foreground">
+          <Music className="size-3.5 text-brand-text" /> {sound.title}
+          {sound.artistName ? ` · ${sound.artistName}` : ""}
+        </p>
       )}
 
-      {/* Footer */}
-      <div className="mt-2 flex flex-wrap items-center gap-3">
-        <label className="flex items-center gap-2.5 text-body-m text-muted-foreground">
-          <Switch checked={allowComments} onCheckedChange={setAllowComments} />
-          Allow comments
-        </label>
-        <div className="ml-auto flex gap-2">
-          <Button variant="outline" onClick={() => toast("Draft saved")}>
-            Save draft
-          </Button>
-          <Button onClick={submit} disabled={!valid || submitting}>
-            {submitting ? "Posting…" : "Post"}
-          </Button>
-        </div>
+      <label className="flex items-center justify-between gap-3 border-t border-line pt-4">
+        <span lang={locale} className="text-label-m">
+          {t({ en: "Allow comments", km: "អនុញ្ញាតមតិ" })}
+        </span>
+        <Switch checked={commentsEnabled} onCheckedChange={setCommentsEnabled} />
+      </label>
+
+      <div className="flex items-center justify-between gap-3">
+        <p
+          lang={locale}
+          role={tried && problem ? "alert" : undefined}
+          className={cn("min-w-0 text-body-s", tried && problem ? "animate-fade-in text-danger" : "text-faint")}
+        >
+          {tried && problem ? t(problem) : `${caption.length}/${MAX_CAPTION}`}
+        </p>
+        <Button onClick={submit} disabled={submitting || !!problem} className="min-w-28 press">
+          {submitting || draft.pendingUploads > 0 ? <Loader2 className="animate-spin" /> : null}
+          {draft.pendingUploads > 0 ? t({ en: "Uploading…", km: "កំពុងផ្ទុកឡើង…" }) : t({ en: "Post", km: "បង្ហោះ" })}
+        </Button>
       </div>
     </div>
   )
 }
 
-function SwitchRow({ label }: { label: string }) {
-  const id = useId()
-  return (
-    <div className="flex items-center justify-between">
-      <label htmlFor={id} className="text-body-m">
-        {label}
-      </label>
-      <Switch id={id} />
-    </div>
-  )
-}
-
-function Dropzone({
-  type,
-  onBrowse,
-  onDrop,
+function UploadTile({
+  upload: u,
+  index,
+  wide,
+  onRemove,
+  onRetry,
 }: {
-  type: PostType
-  onBrowse: () => void
-  onDrop: (f: FileList | null) => void
+  upload: Upload
+  index: number
+  wide: boolean
+  onRemove: (u: Upload) => void
+  onRetry: (u: Upload) => void
 }) {
-  const [over, setOver] = useState(false)
-  const what = type === "VIDEO" ? "a video" : type === "CAROUSEL" ? "up to 10 photos" : "a photo"
+  const { t, locale } = useLocale()
+  const pct = Math.round(u.progress * 100)
   return (
-    <div
-      onDragOver={(e) => {
-        e.preventDefault()
-        setOver(true)
-      }}
-      onDragLeave={() => setOver(false)}
-      onDrop={(e) => {
-        e.preventDefault()
-        setOver(false)
-        onDrop(e.dataTransfer.files)
-      }}
+    <li
+      style={{ "--i": index } as React.CSSProperties}
       className={cn(
-        "flex flex-col items-center justify-center gap-3 rounded-lg border-2 border-dashed px-6 py-12 text-center transition-colors",
-        over ? "border-primary bg-brand-soft" : "border-line-default bg-subtle",
+        "relative animate-scale-in overflow-hidden rounded-[16px] bg-subtle stagger",
+        u.kind === "audio" ? "h-20" : wide ? "aspect-video" : "aspect-square",
       )}
     >
-      <span className="flex size-14 items-center justify-center rounded-full bg-surface text-brand-text shadow-xs">
-        {type === "VIDEO" ? <Video className="size-7" /> : <ImageIcon className="size-7" />}
-      </span>
-      <div>
-        <p className="text-title-m">Drag {what} here</p>
-        <p className="text-body-s text-muted-foreground">
-          {type === "VIDEO" ? "MP4 or MOV, up to 10 minutes" : "JPG, PNG or HEIC, up to 20 MB each"}
-        </p>
-      </div>
-      <Button variant="secondary" onClick={onBrowse}>
-        Browse files
-      </Button>
-    </div>
+      {u.kind === "image" && <Image src={u.preview} alt="" fill unoptimized sizes="320px" className="object-cover" />}
+      {u.kind === "video" && (
+        <video src={u.preview} muted playsInline preload="metadata" className="size-full object-cover" />
+      )}
+      {u.kind === "audio" && (
+        <div className="flex size-full items-center gap-3 px-4">
+          <span className="flex size-10 items-center justify-center rounded-full bg-brand-soft text-brand-text">
+            <AudioLines className="size-5" />
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="block truncate text-title-s">{u.file.name}</span>
+            <span className="block text-caption text-faint">{u.durationMs ? duration(u.durationMs) : ""}</span>
+          </span>
+        </div>
+      )}
+
+      {u.status === "uploading" && (
+        <div className="absolute inset-x-0 bottom-0 flex items-center gap-2 bg-black/55 px-3 py-2 text-label-s text-white backdrop-blur-sm">
+          <span className="h-1 flex-1 overflow-hidden rounded-full bg-white/30">
+            <span
+              className="block h-full origin-left rounded-full bg-white transition-transform duration-standard ease-enter"
+              style={{ transform: `scaleX(${u.progress})` }}
+            />
+          </span>
+          <span className="tabular-nums">{pct}%</span>
+        </div>
+      )}
+      {u.status === "error" && (
+        <div className="absolute inset-0 flex flex-col items-center justify-center gap-1.5 bg-black/60 p-2 text-center text-white">
+          <AlertCircle className="size-5" />
+          <span lang={locale} className="line-clamp-2 text-label-s">
+            {u.error}
+          </span>
+          <button
+            type="button"
+            onClick={() => onRetry(u)}
+            className="flex items-center gap-1 rounded-full bg-white/20 px-2.5 py-1 text-label-s hover:bg-white/30"
+          >
+            <RotateCcw className="size-3" /> {t({ en: "Retry", km: "ព្យាយាមម្តងទៀត" })}
+          </button>
+        </div>
+      )}
+      <button
+        type="button"
+        onClick={() => onRemove(u)}
+        aria-label={
+          u.status === "uploading" ? t({ en: "Cancel upload", km: "បោះបង់ការផ្ទុកឡើង" }) : t({ en: "Remove", km: "ដកចេញ" })
+        }
+        className="absolute top-2 right-2 flex size-7 press items-center justify-center rounded-full bg-black/60 text-white outline-none focus-visible:shadow-focus"
+      >
+        <X className="size-4" />
+      </button>
+    </li>
   )
 }
