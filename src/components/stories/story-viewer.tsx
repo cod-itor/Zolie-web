@@ -539,7 +539,7 @@ export function StoryViewer({ username: initialUsername }: { username: string })
         />
       )}
       <Dialog open={sheet === "delete"} onOpenChange={(o) => !o && setSheet(null)}>
-        <DialogContent className="sm:max-w-[400px]">
+        <DialogContent size="sm">
           <DialogTitle>{t({ en: "Delete this story?", km: "លុបរឿងនេះ?" })}</DialogTitle>
           <DialogDescription>
             {t({

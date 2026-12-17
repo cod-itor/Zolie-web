@@ -9,7 +9,14 @@ import { useState } from "react"
 import { Check, Ellipsis, Link as LinkIcon, Send } from "lucide-react"
 import { toast } from "sonner"
 
-import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from "@/components/ui/dialog"
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+  DialogTrigger,
+} from "@/components/ui/dialog"
 import { useLocale } from "@/lib/i18n/locale"
 
 function absolute(url: string) {
@@ -125,16 +132,14 @@ export function ShareDialog({
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger asChild>{children}</DialogTrigger>
-      <DialogContent className="gap-0 p-0 sm:max-w-[452px]">
-        <div className="border-b border-line px-6 py-5">
-          <DialogTitle lang={locale} className="text-title-l">
-            {t({ en: "Share", km: "ចែករំលែក" })}
-          </DialogTitle>
-          <DialogDescription lang={locale} className="mt-1 text-body-s text-muted-foreground">
+      <DialogContent size="md">
+        <DialogHeader>
+          <DialogTitle lang={locale}>{t({ en: "Share", km: "ចែករំលែក" })}</DialogTitle>
+          <DialogDescription lang={locale}>
             {t({ en: `Share ${title}’s post with friends.`, km: `ចែករំលែកការបង្ហោះរបស់ ${title} ជាមួយមិត្តភក្តិ។` })}
           </DialogDescription>
-        </div>
-        <div className="flex flex-col gap-4 p-6">
+        </DialogHeader>
+        <div className="flex flex-col gap-4 pt-1">
           <div className="flex h-11 items-center gap-2 rounded-full border border-line bg-subtle pr-1.5 pl-4">
             <span className="min-w-0 flex-1 truncate text-body-s text-muted-foreground">{absolute(url)}</span>
             <button

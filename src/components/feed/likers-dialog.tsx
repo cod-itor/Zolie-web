@@ -5,7 +5,7 @@ import Link from "next/link"
 
 import { InlineError, ListFooter, staggerStyle, useFirstLoad } from "@/components/shared/data-states"
 import { UserAvatar } from "@/components/shared/user-avatar"
-import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog"
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Skeleton } from "@/components/ui/skeleton"
 import { api } from "@/lib/api"
 import { useCursorList } from "@/lib/api/hooks"
@@ -30,16 +30,14 @@ export function LikersDialog({
   const firstLoad = useFirstLoad(!list.isLoading && list.items.length > 0)
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="flex max-h-[min(640px,calc(100dvh-2rem))] flex-col gap-0 p-0 sm:max-w-[420px]">
-        <div className="border-b border-line px-6 py-5">
-          <DialogTitle lang={locale} className="text-title-l">
-            {t({ en: "Reactions", km: "ប្រតិកម្ម" })}
-          </DialogTitle>
-          <DialogDescription lang={locale} className="text-body-s text-muted-foreground">
+      <DialogContent size="md" className="gap-2">
+        <DialogHeader>
+          <DialogTitle lang={locale}>{t({ en: "Reactions", km: "ប្រតិកម្ម" })}</DialogTitle>
+          <DialogDescription lang={locale}>
             {t({ en: `${fullNumber(count)} people reacted`, km: `មនុស្ស ${fullNumber(count)} នាក់បានប្រតិកម្ម` })}
           </DialogDescription>
-        </div>
-        <div className="min-h-0 flex-1 overflow-y-auto p-2">
+        </DialogHeader>
+        <div className="-mx-2 min-h-[160px]">
           {list.isLoading ? (
             <div className="flex flex-col gap-1 p-2" aria-busy="true">
               {Array.from({ length: 6 }, (_, i) => (

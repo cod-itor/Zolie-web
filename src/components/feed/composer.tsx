@@ -9,7 +9,7 @@ import dynamic from "next/dynamic"
 import { AudioLines, ChartColumn, Image as ImageIcon, Loader2, SquarePlay, Type } from "lucide-react"
 
 import { UserAvatar } from "@/components/shared/user-avatar"
-import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog"
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { useMaybeMe } from "@/lib/auth/session"
 import { useLocale, type Copy } from "@/lib/i18n/locale"
 import type { PostType } from "@/types/api"
@@ -72,19 +72,17 @@ export function Composer() {
         ))}
       </div>
       <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent className="max-h-[calc(100dvh-2rem)] gap-0 overflow-y-auto p-0 sm:max-w-[640px]">
-          <div className="sticky top-0 z-10 border-b border-line bg-popover px-6 py-5">
-            <DialogTitle lang={locale} className="text-title-l">
-              {t({ en: "New post", km: "ការបង្ហោះថ្មី" })}
-            </DialogTitle>
+        <DialogContent size="lg" className="gap-0">
+          <DialogHeader className="pb-3">
+            <DialogTitle lang={locale}>{t({ en: "New post", km: "ការបង្ហោះថ្មី" })}</DialogTitle>
             <DialogDescription className="sr-only">
               {t({
                 en: "Share a photo, carousel, video, poll, audio or text post",
                 km: "ចែករំលែករូបថត វីដេអូ ការស្ទង់មតិ សំឡេង ឬអត្ថបទ",
               })}
             </DialogDescription>
-          </div>
-          {open && <CreatePostForm key={type} initialType={type} onDone={() => setOpen(false)} className="p-6" />}
+          </DialogHeader>
+          {open && <CreatePostForm key={type} initialType={type} onDone={() => setOpen(false)} className="pt-2" />}
         </DialogContent>
       </Dialog>
     </section>

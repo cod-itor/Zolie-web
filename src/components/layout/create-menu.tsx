@@ -4,34 +4,42 @@ import Link from "next/link"
 import { Calendar, ChevronRight, Image as ImageIcon, SquarePlay, Star } from "lucide-react"
 import { cn } from "@/lib/utils"
 
-import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from "@/components/ui/dialog"
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+  DialogTrigger,
+} from "@/components/ui/dialog"
+import { useLocale } from "@/lib/i18n/locale"
 
 const OPTIONS = [
   {
     href: "/create",
-    label: "Post",
-    desc: "Photo, carousel, poll, audio or text",
+    label: { en: "Post", km: "ការបង្ហោះ" },
+    desc: { en: "Photo, carousel, poll, audio or text", km: "រូបថត ការស្ទង់មតិ សំឡេង ឬអត្ថបទ" },
     icon: ImageIcon,
     tone: "bg-mekong-soft text-mekong",
   },
   {
     href: "/clips/upload",
-    label: "Clip",
-    desc: "Vertical video up to 90 seconds",
+    label: { en: "Clip", km: "ក្លីប" },
+    desc: { en: "Vertical video up to 90 seconds", km: "វីដេអូបញ្ឈររហូតដល់ ៩០ វិនាទី" },
     icon: SquarePlay,
     tone: "bg-pink-soft text-pink",
   },
   {
     href: "/stories/create",
-    label: "Story",
-    desc: "Disappears after 24 hours",
+    label: { en: "Story", km: "រឿង" },
+    desc: { en: "Disappears after 24 hours", km: "បាត់ទៅវិញក្រោយ ២៤ ម៉ោង" },
     icon: Star,
     tone: "bg-sun-soft text-sun",
   },
   {
     href: "/events/new",
-    label: "Event",
-    desc: "Host something and collect RSVPs",
+    label: { en: "Event", km: "ព្រឹត្តិការណ៍" },
+    desc: { en: "Host something and collect RSVPs", km: "រៀបចំកម្មវិធី ហើយទទួលការឆ្លើយតប" },
     icon: Calendar,
     tone: "bg-brand-soft text-brand-text",
   },
@@ -39,13 +47,16 @@ const OPTIONS = [
 
 /** The "Create" chooser (Figma: Create menu). Wraps whatever trigger you pass. */
 export function CreateMenu({ children }: { children: React.ReactNode }) {
+  const { t, locale } = useLocale()
   return (
     <Dialog>
       <DialogTrigger asChild>{children}</DialogTrigger>
-      <DialogContent className="max-w-[400px] gap-3 p-3 pt-6 sm:max-w-[400px]">
-        <DialogTitle className="px-3 text-title-l">Create</DialogTitle>
-        <DialogDescription className="sr-only">Choose what you want to share</DialogDescription>
-        <ul className="flex flex-col gap-1">
+      <DialogContent size="sm" lang={locale} className="gap-2">
+        <DialogHeader>
+          <DialogTitle>{t({ en: "Create", km: "បង្កើត" })}</DialogTitle>
+          <DialogDescription>{t({ en: "What do you want to share?", km: "តើអ្នកចង់ចែករំលែកអ្វី?" })}</DialogDescription>
+        </DialogHeader>
+        <ul className="-mx-3 flex flex-col gap-1">
           {OPTIONS.map((o) => (
             <li key={o.href}>
               <Link
@@ -61,8 +72,8 @@ export function CreateMenu({ children }: { children: React.ReactNode }) {
                   <o.icon strokeWidth={1.8} />
                 </span>
                 <span className="min-w-0 flex-1">
-                  <span className="block text-title-m text-foreground">{o.label}</span>
-                  <span className="block text-body-s text-muted-foreground">{o.desc}</span>
+                  <span className="block text-title-m text-foreground">{t(o.label)}</span>
+                  <span className="block text-body-s text-muted-foreground">{t(o.desc)}</span>
                 </span>
                 <ChevronRight className="size-5 text-muted-foreground transition-transform group-hover:translate-x-0.5" />
               </Link>

@@ -136,7 +136,7 @@ function NameDialog({
   }
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-[420px]">
+      <DialogContent size="sm">
         <DialogTitle>{title}</DialogTitle>
         <DialogDescription className="sr-only">{t({ en: "Collection name", km: "ឈ្មោះបណ្តុំ" })}</DialogDescription>
         <form
@@ -398,7 +398,7 @@ export function CollectionDetail({ id, username }: { id: string; username: strin
       )}
 
       <Dialog open={confirmDelete} onOpenChange={setConfirmDelete}>
-        <DialogContent className="sm:max-w-[420px]">
+        <DialogContent size="sm">
           <DialogTitle>{t({ en: "Delete this collection?", km: "លុបបណ្តុំនេះ?" })}</DialogTitle>
           <DialogDescription className="text-body-m text-muted-foreground">
             {t({

@@ -38,7 +38,7 @@ export function IntroDialog({
 }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-[480px]">
+      <DialogContent size="md">
         {card && <IntroForm key={card.userId} card={card} onSent={(o) => onSent(card, o)} />}
       </DialogContent>
     </Dialog>
@@ -87,7 +87,7 @@ function IntroForm({ card, onSent }: { card: DatingCardResponse; onSent: (o: Int
           <RemoteImage src={photo} alt="" fill sizes="56px" className="object-cover" />
         </span>
         <div>
-          <DialogTitle lang={locale} className="text-title-l">
+          <DialogTitle lang={locale}>
             {t({ en: `Send an intro to ${card.displayName}`, km: `ផ្ញើការណែនាំទៅ ${card.displayName}` })}
           </DialogTitle>
           <DialogDescription lang={locale} className="text-body-s text-muted-foreground">
@@ -192,7 +192,9 @@ export function MatchDialog({
     <Dialog open={!!match} onOpenChange={(o) => !o && onClose()}>
       <DialogContent
         showCloseButton={false}
-        className="overflow-hidden border-0 bg-[linear-gradient(140deg,#f43f6e,#7b2ff2_70%,#4c1d95)] p-8 text-center text-white sm:max-w-[420px]"
+        size="sm"
+        frameClassName="border-0 bg-[linear-gradient(140deg,#f43f6e,#7b2ff2_70%,#4c1d95)] text-white [&>[data-slot=dialog-handle]>span]:bg-white/50"
+        className="items-center px-8 pt-4 pb-[max(2rem,env(safe-area-inset-bottom))] text-center sm:p-8"
       >
         <Sparkles className="mx-auto size-8 animate-pop" />
         <DialogTitle

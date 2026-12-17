@@ -447,7 +447,7 @@ export function ClipsFeed() {
       )}
 
       <Dialog open={!!deleteFor} onOpenChange={(o) => !o && setDeleteFor(null)}>
-        <DialogContent className="sm:max-w-[400px]">
+        <DialogContent size="sm">
           <DialogTitle lang={locale}>{t({ en: "Delete this clip?", km: "លុបក្លីបនេះ?" })}</DialogTitle>
           <DialogDescription lang={locale}>
             {t({

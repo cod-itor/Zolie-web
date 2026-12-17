@@ -398,7 +398,8 @@ export function ReportDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
         showCloseButton={false}
-        className="flex max-h-[calc(100dvh-2rem)] flex-col gap-0 overflow-hidden p-0 sm:max-w-[480px]"
+        size="md"
+        className="gap-0 overflow-hidden p-0 pb-[env(safe-area-inset-bottom)] sm:p-0"
         onOpenAutoFocus={(e) => {
           e.preventDefault()
           ;(e.currentTarget as HTMLElement | null)?.querySelector<HTMLElement>("[role=radio]")?.focus()

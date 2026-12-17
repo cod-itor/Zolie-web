@@ -321,7 +321,7 @@ function HostActions({ event }: { event: EventResponse }) {
         <Trash2 /> {t({ en: "Cancel event", km: "លុបចោល" })}
       </Button>
       <Dialog open={open} onOpenChange={(o) => !busy && setOpen(o)}>
-        <DialogContent className="sm:max-w-[420px]">
+        <DialogContent size="sm">
           <DialogHeader>
             <DialogTitle lang={locale}>{t({ en: "Cancel this event?", km: "លុបចោលព្រឹត្តិការណ៍នេះ?" })}</DialogTitle>
             <DialogDescription lang={locale}>
@@ -390,8 +390,8 @@ function GuestList({ event }: { event: EventResponse }) {
         )}
       </ul>
       <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent className="flex max-h-[min(640px,calc(100dvh-2rem))] flex-col gap-0 p-0 sm:max-w-[440px]">
-          <DialogHeader className="border-b border-line p-5 pb-3">
+        <DialogContent size="md" className="gap-2">
+          <DialogHeader className="pb-3">
             <DialogTitle lang={locale}>{t({ en: "Guest list", km: "បញ្ជីភ្ញៀវ" })}</DialogTitle>
             <DialogDescription className="sr-only">{event.title}</DialogDescription>
             <SegmentedTabs
@@ -414,7 +414,7 @@ function GuestList({ event }: { event: EventResponse }) {
               ]}
             />
           </DialogHeader>
-          <div className="min-h-[240px] overflow-y-auto overscroll-contain p-2">
+          <div className="-mx-2 min-h-[240px]">
             {open && <AttendeeList key={status} eventId={event.id} status={status} />}
           </div>
         </DialogContent>

@@ -215,7 +215,7 @@ export function ChatInfo({ c, onClose }: { c: ConversationResponse; onClose?: ()
       <SharedMedia id={c.id} />
 
       <Dialog open={!!confirm} onOpenChange={(o) => !o && setConfirm(null)}>
-        <DialogContent className="max-w-[400px]">
+        <DialogContent size="sm">
           <DialogHeader>
             <DialogTitle>{confirm && t(confirm.title)}</DialogTitle>
             <DialogDescription>{confirm && t(confirm.text)}</DialogDescription>
@@ -515,7 +515,7 @@ function AddMembers({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-[440px]">
+      <DialogContent size="md">
         <DialogHeader>
           <DialogTitle>{t({ en: "Add people", km: "បន្ថែមមនុស្ស" })}</DialogTitle>
           <DialogDescription>
@@ -532,10 +532,15 @@ function AddMembers({
             setPeople((p) => (p.some((x) => x.id === u.id) ? p.filter((x) => x.id !== u.id) : [...p, u]))
           }
         />
-        <Button className="press" disabled={people.length === 0 || busy} onClick={add}>
-          {busy && <Loader2 className="animate-spin" />}
-          {t({ en: `Add ${people.length || ""}`.trim(), km: `បន្ថែម ${people.length || ""}`.trim() })}
-        </Button>
+        <DialogFooter>
+          <Button variant="outline" onClick={() => onOpenChange(false)}>
+            {t({ en: "Cancel", km: "បោះបង់" })}
+          </Button>
+          <Button className="press" disabled={people.length === 0 || busy} onClick={add}>
+            {busy && <Loader2 className="animate-spin" />}
+            {t({ en: `Add ${people.length || ""}`.trim(), km: `បន្ថែម ${people.length || ""}`.trim() })}
+          </Button>
+        </DialogFooter>
       </DialogContent>
     </Dialog>
   )

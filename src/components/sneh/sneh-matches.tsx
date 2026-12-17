@@ -164,7 +164,7 @@ export function SnehMatches() {
       </ul>
       <ListFooter list={list} />
       <Dialog open={!!confirm} onOpenChange={(o) => !o && setConfirm(null)}>
-        <DialogContent className="sm:max-w-[420px]">
+        <DialogContent size="sm">
           <DialogHeader>
             <DialogTitle lang={locale}>
               {t({

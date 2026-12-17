@@ -40,7 +40,7 @@ import { RelativeTime } from "@/components/shared/relative-time"
 import { RichText } from "@/components/shared/rich-text"
 import { UserAvatar } from "@/components/shared/user-avatar"
 import { Button } from "@/components/ui/button"
-import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog"
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from "@/components/ui/dialog"
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -764,17 +764,15 @@ function PostMenu({
       )}
       {post.isMine && <EditPostDialog post={post} open={editOpen} onOpenChange={setEditOpen} onSaved={onEdited} />}
       <Dialog open={deleteOpen} onOpenChange={setDeleteOpen}>
-        <DialogContent className="sm:max-w-[400px]">
-          <DialogTitle lang={locale} className="text-title-l">
-            {t({ en: "Delete this post?", km: "លុបការបង្ហោះនេះ?" })}
-          </DialogTitle>
-          <DialogDescription lang={locale} className="text-body-m text-muted-foreground">
+        <DialogContent size="sm">
+          <DialogTitle lang={locale}>{t({ en: "Delete this post?", km: "លុបការបង្ហោះនេះ?" })}</DialogTitle>
+          <DialogDescription lang={locale}>
             {t({
               en: "It will be removed from your profile and everyone’s feed. This can’t be undone.",
               km: "វានឹងត្រូវដកចេញពីប្រវត្តិរូប និងព័ត៌មានរបស់អ្នកទាំងអស់គ្នា។ មិនអាចត្រឡប់វិញបានទេ។",
             })}
           </DialogDescription>
-          <div className="mt-2 flex justify-end gap-2">
+          <DialogFooter>
             <Button variant="outline" onClick={() => setDeleteOpen(false)}>
               {t({ en: "Cancel", km: "បោះបង់" })}
             </Button>
@@ -782,7 +780,7 @@ function PostMenu({
               {deleting && <Loader2 className="animate-spin" />}
               {t({ en: "Delete", km: "លុប" })}
             </Button>
-          </div>
+          </DialogFooter>
         </DialogContent>
       </Dialog>
     </>

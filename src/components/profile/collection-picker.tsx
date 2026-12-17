@@ -15,7 +15,14 @@ import { Check, FolderOpen, Loader2, Plus } from "lucide-react"
 
 import { InlineError } from "@/components/shared/data-states"
 import { Button } from "@/components/ui/button"
-import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog"
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { Skeleton } from "@/components/ui/skeleton"
 import { api, errorMessage } from "@/lib/api"
@@ -100,15 +107,15 @@ export function SaveToCollectionDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="gap-0 p-0 sm:max-w-[420px]" lang={locale}>
-        <div className="border-b border-line px-5 pt-5 pb-4">
+      <DialogContent size="md" lang={locale}>
+        <DialogHeader>
           <DialogTitle>{t({ en: "Save to collection", km: "រក្សាទុកក្នុងបណ្តុំ" })}</DialogTitle>
-          <DialogDescription className="text-caption text-faint">
+          <DialogDescription>
             {t({ en: "Only you can see your collections", km: "មានតែអ្នកទេដែលឃើញបណ្តុំរបស់អ្នក" })}
           </DialogDescription>
-        </div>
+        </DialogHeader>
 
-        <div className="max-h-[min(50dvh,360px)] overflow-y-auto p-2">
+        <div className="-mx-2 min-h-[120px]">
           {isLoading && !data ? (
             <div className="flex flex-col gap-2 p-2" aria-busy="true">
               {[0, 1, 2].map((i) => (
@@ -171,7 +178,7 @@ export function SaveToCollectionDialog({
           )}
         </div>
 
-        <div className="border-t border-line p-3">
+        <DialogFooter className="sm:flex-col sm:items-stretch">
           {creating ? (
             <form
               className="flex animate-fade-in gap-2"
@@ -205,7 +212,7 @@ export function SaveToCollectionDialog({
               </Button>
             </div>
           )}
-        </div>
+        </DialogFooter>
       </DialogContent>
     </Dialog>
   )

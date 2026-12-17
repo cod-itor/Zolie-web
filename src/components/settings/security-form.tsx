@@ -210,7 +210,7 @@ export function RevokeSessions() {
           }
         }}
       >
-        <DialogContent className="sm:max-w-[440px]" lang={locale}>
+        <DialogContent size="sm" lang={locale}>
           <DialogTitle>{t({ en: "Log out of other devices?", km: "ចាកចេញពីឧបករណ៍ផ្សេង?" })}</DialogTitle>
           <DialogDescription className="text-body-m text-muted-foreground">
             {account?.email

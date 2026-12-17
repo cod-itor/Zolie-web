@@ -218,7 +218,11 @@ function ProfileSheet({
   const { t, locale } = useLocale()
   return (
     <Dialog open={!!item} onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="max-h-[calc(100dvh-2rem)] gap-3 overflow-y-auto border-0 bg-transparent p-0 shadow-none sm:max-w-[460px]">
+      <DialogContent
+        size="md"
+        frameClassName="border-0 bg-transparent shadow-none sm:max-w-[460px] [&>[data-slot=dialog-handle]>span]:bg-white/70"
+        className="gap-3 px-3 sm:px-0"
+      >
         <DialogTitle className="sr-only">{item ? nameAge(item.profile) : ""}</DialogTitle>
         <DialogDescription className="sr-only">
           {t({ en: "This person liked you", km: "មនុស្សនេះចូលចិត្តអ្នក" })}

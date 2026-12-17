@@ -1,11 +1,17 @@
 "use client"
 
+/**
+ * Side / bottom sheets (Radix Dialog). Same overlay, close button, radius and motion as <Dialog>:
+ * right/left slide in full height; bottom sheets get the drag handle (drag down to close) and safe-area padding.
+ */
 import * as React from "react"
-import { cn } from "@/lib/utils"
 import { Dialog as SheetPrimitive } from "radix-ui"
-
-import { Button } from "@/components/ui/button"
 import { XIcon } from "lucide-react"
+
+import { cn } from "@/lib/utils"
+import { useLocale } from "@/lib/i18n/locale"
+
+import { DragHandle, overlayClass } from "./dialog"
 
 function Sheet({ ...props }: React.ComponentProps<typeof SheetPrimitive.Root>) {
   return <SheetPrimitive.Root data-slot="sheet" {...props} />
@@ -24,17 +30,17 @@ function SheetPortal({ ...props }: React.ComponentProps<typeof SheetPrimitive.Po
 }
 
 function SheetOverlay({ className, ...props }: React.ComponentProps<typeof SheetPrimitive.Overlay>) {
-  return (
-    <SheetPrimitive.Overlay
-      data-slot="sheet-overlay"
-      className={cn(
-        "fixed inset-0 z-50 bg-black/10 duration-100 supports-backdrop-filter:backdrop-blur-xs data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0",
-        className,
-      )}
-      {...props}
-    />
-  )
+  return <SheetPrimitive.Overlay data-slot="sheet-overlay" className={cn(overlayClass, className)} {...props} />
 }
+
+const sides = {
+  right:
+    "inset-y-0 right-0 h-full w-[min(380px,calc(100vw-2.5rem))] rounded-l-[24px] border-l data-open:slide-in-from-right data-closed:slide-out-to-right",
+  left: "inset-y-0 left-0 h-full w-[min(380px,calc(100vw-2.5rem))] rounded-r-[24px] border-r data-open:slide-in-from-left data-closed:slide-out-to-left",
+  bottom:
+    "inset-x-0 bottom-0 mx-auto max-h-[85dvh] w-full max-w-[560px] rounded-t-[28px] border border-b-0 pb-[env(safe-area-inset-bottom)] data-open:slide-in-from-bottom data-closed:slide-out-to-bottom",
+  top: "inset-x-0 top-0 rounded-b-[28px] border-b data-open:slide-in-from-top data-closed:slide-out-to-top",
+} as const
 
 function SheetContent({
   className,
@@ -43,48 +49,66 @@ function SheetContent({
   showCloseButton = true,
   ...props
 }: React.ComponentProps<typeof SheetPrimitive.Content> & {
-  side?: "top" | "right" | "bottom" | "left"
+  side?: keyof typeof sides
   showCloseButton?: boolean
 }) {
+  const { t } = useLocale()
+  const frameRef = React.useRef<HTMLDivElement>(null)
+  const closeRef = React.useRef<HTMLButtonElement>(null)
   return (
     <SheetPortal>
       <SheetOverlay />
       <SheetPrimitive.Content
+        ref={frameRef}
         data-slot="sheet-content"
         data-side={side}
         className={cn(
-          "fixed z-50 flex flex-col gap-4 bg-popover bg-clip-padding text-sm text-popover-foreground shadow-lg transition duration-200 ease-in-out data-[side=bottom]:inset-x-0 data-[side=bottom]:bottom-0 data-[side=bottom]:h-auto data-[side=bottom]:border-t data-[side=left]:inset-y-0 data-[side=left]:left-0 data-[side=left]:h-full data-[side=left]:w-3/4 data-[side=left]:border-r data-[side=right]:inset-y-0 data-[side=right]:right-0 data-[side=right]:h-full data-[side=right]:w-3/4 data-[side=right]:border-l data-[side=top]:inset-x-0 data-[side=top]:top-0 data-[side=top]:h-auto data-[side=top]:border-b data-[side=left]:sm:max-w-sm data-[side=right]:sm:max-w-sm data-open:animate-in data-open:fade-in-0 data-[side=bottom]:data-open:slide-in-from-bottom-10 data-[side=left]:data-open:slide-in-from-left-10 data-[side=right]:data-open:slide-in-from-right-10 data-[side=top]:data-open:slide-in-from-top-10 data-closed:animate-out data-closed:fade-out-0 data-[side=bottom]:data-closed:slide-out-to-bottom-10 data-[side=left]:data-closed:slide-out-to-left-10 data-[side=right]:data-closed:slide-out-to-right-10 data-[side=top]:data-closed:slide-out-to-top-10",
+          "fixed z-50 flex flex-col gap-4 border-line bg-popover text-body-m text-popover-foreground shadow-xl outline-none",
+          "duration-300 ease-enter data-open:animate-in data-closed:animate-out data-closed:duration-200 data-closed:ease-exit",
+          "motion-reduce:[--tw-enter-opacity:0] motion-reduce:[--tw-enter-translate-x:0] motion-reduce:[--tw-enter-translate-y:0] motion-reduce:[--tw-exit-opacity:0] motion-reduce:[--tw-exit-translate-x:0] motion-reduce:[--tw-exit-translate-y:0] motion-reduce:[animation-duration:150ms]!",
+          sides[side],
           className,
         )}
         {...props}
       >
+        {side === "bottom" && <DragHandle frameRef={frameRef} closeRef={closeRef} className="-mb-4 sm:flex" />}
         {children}
-        {showCloseButton && (
-          <SheetPrimitive.Close data-slot="sheet-close" asChild>
-            <Button variant="ghost" className="absolute top-3 right-3" size="icon-sm">
-              <XIcon />
-              <span className="sr-only">Close</span>
-            </Button>
-          </SheetPrimitive.Close>
-        )}
+        <SheetPrimitive.Close
+          ref={closeRef}
+          data-slot="sheet-close"
+          tabIndex={showCloseButton ? undefined : -1}
+          className={cn(
+            "absolute top-4 right-4 z-20 flex size-9 items-center justify-center rounded-full bg-current/8 opacity-80 transition-[opacity,background-color] duration-micro outline-none hover:bg-current/14 hover:opacity-100 focus-visible:shadow-focus [&_svg]:size-[18px]",
+            !showCloseButton && "sr-only",
+          )}
+        >
+          <XIcon />
+          <span className="sr-only">{t({ en: "Close", km: "បិទ" })}</span>
+        </SheetPrimitive.Close>
       </SheetPrimitive.Content>
     </SheetPortal>
   )
 }
 
 function SheetHeader({ className, ...props }: React.ComponentProps<"div">) {
-  return <div data-slot="sheet-header" className={cn("flex flex-col gap-0.5 p-4", className)} {...props} />
+  return <div data-slot="sheet-header" className={cn("flex flex-col gap-1 px-6 pt-6 pr-16", className)} {...props} />
 }
 
 function SheetFooter({ className, ...props }: React.ComponentProps<"div">) {
-  return <div data-slot="sheet-footer" className={cn("mt-auto flex flex-col gap-2 p-4", className)} {...props} />
+  return (
+    <div
+      data-slot="sheet-footer"
+      className={cn("mt-auto flex flex-col-reverse gap-2 px-6 pb-6 sm:flex-row sm:justify-end", className)}
+      {...props}
+    />
+  )
 }
 
 function SheetTitle({ className, ...props }: React.ComponentProps<typeof SheetPrimitive.Title>) {
   return (
     <SheetPrimitive.Title
       data-slot="sheet-title"
-      className={cn("font-heading text-base font-medium text-foreground", className)}
+      className={cn("text-title-l text-foreground", className)}
       {...props}
     />
   )
@@ -94,10 +118,10 @@ function SheetDescription({ className, ...props }: React.ComponentProps<typeof S
   return (
     <SheetPrimitive.Description
       data-slot="sheet-description"
-      className={cn("text-sm text-muted-foreground", className)}
+      className={cn("text-body-s text-muted-foreground", className)}
       {...props}
     />
   )
 }
 
-export { Sheet, SheetTrigger, SheetClose, SheetContent, SheetHeader, SheetFooter, SheetTitle, SheetDescription }
+export { Sheet, SheetClose, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle, SheetTrigger }

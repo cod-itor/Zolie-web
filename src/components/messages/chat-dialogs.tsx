@@ -9,7 +9,14 @@ import { useSWRConfig } from "swr"
 
 import { UserAvatar } from "@/components/shared/user-avatar"
 import { Button } from "@/components/ui/button"
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog"
 import { api } from "@/lib/api"
 import { errorMessage } from "@/lib/api/errors"
 import { keys } from "@/lib/api/keys"
@@ -47,7 +54,7 @@ export function NewChatDialog({ open, onOpenChange }: { open: boolean; onOpenCha
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-[440px]">
+      <DialogContent size="md">
         <DialogHeader>
           <DialogTitle>{t({ en: "New message", km: "សារថ្មី" })}</DialogTitle>
           <DialogDescription>
@@ -114,7 +121,7 @@ export function NewGroupDialog({ open, onOpenChange }: { open: boolean; onOpenCh
 
   return (
     <Dialog open={open} onOpenChange={reset}>
-      <DialogContent className="max-w-[460px]">
+      <DialogContent size="md">
         <DialogHeader>
           <DialogTitle>{t({ en: "New group", km: "ក្រុមថ្មី" })}</DialogTitle>
           <DialogDescription>
@@ -135,9 +142,11 @@ export function NewGroupDialog({ open, onOpenChange }: { open: boolean; onOpenCh
                 setPeople((p) => (p.some((x) => x.id === u.id) ? p.filter((x) => x.id !== u.id) : [...p, u]))
               }
             />
-            <Button className="press" disabled={people.length === 0} onClick={() => setStep("details")}>
-              {t({ en: `Next · ${people.length}`, km: `បន្ទាប់ · ${people.length}` })}
-            </Button>
+            <DialogFooter>
+              <Button className="press" disabled={people.length === 0} onClick={() => setStep("details")}>
+                {t({ en: `Next · ${people.length}`, km: `បន្ទាប់ · ${people.length}` })}
+              </Button>
+            </DialogFooter>
           </div>
         ) : (
           <form key="details" onSubmit={create} className="flex animate-fade-in flex-col items-center gap-4">
@@ -183,7 +192,7 @@ export function NewGroupDialog({ open, onOpenChange }: { open: boolean; onOpenCh
                 </li>
               ))}
             </ul>
-            <div className="grid w-full grid-cols-2 gap-2">
+            <DialogFooter className="self-stretch">
               <Button type="button" variant="outline" onClick={() => setStep("people")}>
                 {t({ en: "Back", km: "ថយក្រោយ" })}
               </Button>
@@ -191,7 +200,7 @@ export function NewGroupDialog({ open, onOpenChange }: { open: boolean; onOpenCh
                 {busy && <Loader2 className="animate-spin" />}
                 {t({ en: "Create", km: "បង្កើត" })}
               </Button>
-            </div>
+            </DialogFooter>
           </form>
         )}
       </DialogContent>

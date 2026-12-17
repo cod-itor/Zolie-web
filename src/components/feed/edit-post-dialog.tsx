@@ -6,7 +6,14 @@ import { Loader2 } from "lucide-react"
 import { toast } from "sonner"
 
 import { Button } from "@/components/ui/button"
-import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog"
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog"
 import { Switch } from "@/components/ui/switch"
 import { Textarea } from "@/components/ui/textarea"
 import { api, errorMessage } from "@/lib/api"
@@ -72,16 +79,14 @@ export function EditPostDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="gap-0 p-0 sm:max-w-[520px]">
-        <div className="border-b border-line px-6 py-5">
-          <DialogTitle lang={locale} className="text-title-l">
-            {t({ en: "Edit post", km: "កែការបង្ហោះ" })}
-          </DialogTitle>
+      <DialogContent size="md">
+        <DialogHeader>
+          <DialogTitle lang={locale}>{t({ en: "Edit post", km: "កែការបង្ហោះ" })}</DialogTitle>
           <DialogDescription className="sr-only">
             {t({ en: "Change the caption and who can see it", km: "ប្តូរចំណងជើង និងអ្នកដែលអាចមើលឃើញ" })}
           </DialogDescription>
-        </div>
-        <div className="flex flex-col gap-5 p-6">
+        </DialogHeader>
+        <div className="flex flex-col gap-5 pt-1">
           <label className="flex flex-col gap-2">
             <span lang={locale} className="text-label-m">
               {post.type === "text" ? t({ en: "Text", km: "អត្ថបទ" }) : t({ en: "Caption", km: "ចំណងជើង" })}
@@ -115,7 +120,7 @@ export function EditPostDialog({
             </span>
             <Switch checked={hideLikes} onCheckedChange={setHideLikes} />
           </label>
-          <div className="flex justify-end gap-2">
+          <DialogFooter>
             <Button variant="outline" onClick={() => onOpenChange(false)}>
               {t({ en: "Cancel", km: "បោះបង់" })}
             </Button>
@@ -123,7 +128,7 @@ export function EditPostDialog({
               {saving && <Loader2 className="animate-spin" />}
               {t({ en: "Save", km: "រក្សាទុក" })}
             </Button>
-          </div>
+          </DialogFooter>
         </div>
       </DialogContent>
     </Dialog>

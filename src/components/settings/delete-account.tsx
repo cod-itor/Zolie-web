@@ -14,6 +14,7 @@ import {
   DialogContent,
   DialogDescription,
   DialogFooter,
+  DialogHeader,
   DialogTitle,
   DialogTrigger,
 } from "@/components/ui/dialog"
@@ -130,37 +131,48 @@ export function DeleteAccount() {
                   {t({ en: "Delete my account", km: "លុបគណនីរបស់ខ្ញុំ" })}
                 </Button>
               </DialogTrigger>
-              <DialogContent lang={locale}>
-                <DialogTitle>{t({ en: "Delete your account?", km: "លុបគណនីរបស់អ្នក?" })}</DialogTitle>
-                <DialogDescription className="text-body-m text-muted-foreground">
-                  {t({ en: "Type", km: "វាយ" })} <strong className="text-foreground">{word}</strong>{" "}
-                  {t({
-                    en: "to confirm. You have 30 days to change your mind.",
-                    km: "ដើម្បីបញ្ជាក់។ អ្នកមាន ៣០ ថ្ងៃដើម្បីប្តូរចិត្ត។",
-                  })}
-                </DialogDescription>
-                <label htmlFor="delete-reason" className="text-label-m">
-                  {t({ en: "Why are you leaving? (optional)", km: "ហេតុអ្វីអ្នកចាកចេញ? (ស្រេចចិត្ត)" })}
-                </label>
-                <Textarea
-                  id="delete-reason"
-                  value={reason}
-                  maxLength={200}
-                  onChange={(e) => setReason(e.target.value)}
-                  className="min-h-[80px]"
-                />
-                <label htmlFor="confirm-delete" className="sr-only">
-                  {t({ en: `Type ${word} to confirm`, km: `វាយ ${word} ដើម្បីបញ្ជាក់` })}
-                </label>
-                <input
-                  id="confirm-delete"
-                  value={confirm}
-                  onChange={(e) => setConfirm(e.target.value)}
-                  className="h-12 rounded-md border border-line-default bg-surface px-4 text-body-l outline-none focus-visible:border-danger"
-                  autoComplete="off"
-                  placeholder={word}
-                />
+              <DialogContent size="sm" lang={locale}>
+                <DialogHeader>
+                  <DialogTitle>{t({ en: "Delete your account?", km: "លុបគណនីរបស់អ្នក?" })}</DialogTitle>
+                  <DialogDescription>
+                    {t({
+                      en: "You have 30 days to change your mind.",
+                      km: "អ្នកមាន ៣០ ថ្ងៃដើម្បីប្តូរចិត្ត។",
+                    })}
+                  </DialogDescription>
+                </DialogHeader>
+                <div className="flex flex-col gap-2">
+                  <label htmlFor="confirm-delete" className="text-label-m">
+                    {t({ en: "Type", km: "វាយ" })} <strong className="text-danger">{word}</strong>{" "}
+                    {t({ en: "to confirm", km: "ដើម្បីបញ្ជាក់" })}
+                  </label>
+                  <input
+                    id="confirm-delete"
+                    value={confirm}
+                    onChange={(e) => setConfirm(e.target.value)}
+                    className="h-12 rounded-md border border-line bg-subtle px-4 text-body-l outline-none placeholder:text-faint focus-visible:border-danger focus-visible:bg-surface focus-visible:shadow-[0_0_0_4px_rgb(220_38_38/0.15)]"
+                    autoComplete="off"
+                    autoCapitalize="characters"
+                    spellCheck={false}
+                    placeholder={word}
+                  />
+                </div>
+                <div className="flex flex-col gap-2">
+                  <label htmlFor="delete-reason" className="text-label-m">
+                    {t({ en: "Why are you leaving? (optional)", km: "ហេតុអ្វីអ្នកចាកចេញ? (ស្រេចចិត្ត)" })}
+                  </label>
+                  <Textarea
+                    id="delete-reason"
+                    value={reason}
+                    maxLength={200}
+                    onChange={(e) => setReason(e.target.value)}
+                    className="min-h-[80px]"
+                  />
+                </div>
                 <DialogFooter>
+                  <Button variant="outline" className="press" disabled={busy} onClick={() => setOpen(false)}>
+                    {t({ en: "Cancel", km: "បោះបង់" })}
+                  </Button>
                   <Button
                     variant="destructive"
                     className="press"
