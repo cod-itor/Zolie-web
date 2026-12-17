@@ -1,3 +1,5 @@
+"use client"
+
 import Link from "next/link"
 import { CalendarDays, Heart, House, Play, Search } from "lucide-react"
 
@@ -17,7 +19,7 @@ export function GuestSidebar() {
   return (
     <aside
       aria-label="Main"
-      className="sticky top-0 hidden h-dvh shrink-0 flex-col border-r border-line bg-surface px-3 pt-6 pb-5 md:flex md:w-[84px] md:items-center xl:w-[264px] xl:items-stretch xl:px-4"
+      className="sticky top-0 hidden h-dvh shrink-0 flex-col border-r border-line bg-surface px-3 pt-6 pb-5 md:flex md:w-[76px] md:items-center xl:w-[256px] xl:items-stretch xl:px-4"
     >
       <Logo className="hidden xl:inline-flex" href="/" />
       <Link href="/" aria-label="Zolie" className="rounded-md xl:hidden">

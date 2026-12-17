@@ -34,7 +34,15 @@ import { UserAvatar } from "@/components/shared/user-avatar"
 import { SnehCard } from "@/components/sneh/sneh-card"
 import { StorySticker } from "@/components/stories/story-sticker"
 import { Button } from "@/components/ui/button"
-import { datingCards, events, messages, posts, reels, stories } from "@/mocks"
+
+import {
+  showcaseClips,
+  showcaseDatingCard,
+  showcaseEvent,
+  showcaseMessages,
+  showcasePost,
+  showcaseStoryRings,
+} from "./showcase-data"
 
 import { Glow } from "./hero"
 
@@ -126,14 +134,13 @@ function BentoCard({
 }
 
 export function Features() {
-  const post = {
-    ...posts[4],
-    type: "PHOTO" as const,
-    media: [{ ...posts[4].media[0], type: "IMAGE" as const }],
-    caption: "Golden hour on the Preaek Tuek Chhu 🛶",
+  const post = showcasePost
+  const sticker = {
+    type: "emoji_slider" as const,
+    prompt: "How spicy was the crab? 🦀",
+    emoji: "🌶️",
+    endsAt: null,
   }
-  const story = stories[2].items[0].sticker!
-  const thread = messages.c_sophea
   return (
     <section id="features" aria-labelledby="features-h" className="bg-canvas px-5 py-[72px] md:px-10 md:py-[120px]">
       <div className="mx-auto max-w-[1280px]">
@@ -162,13 +169,14 @@ export function Features() {
             desc="Photos, carousels, polls, audio and colourful text posts, with seven reactions, including 🙏 for a proper sampeah."
           >
             <div className="pointer-events-none absolute -top-2 right-0 hidden w-[640px] origin-top-right scale-[0.52] -rotate-3 shadow-lg md:block xl:-top-40 xl:scale-[0.6] [&_article]:shadow-lg">
-              <PostCard post={post} />
+              <PostCard post={post} interactive={false} />
             </div>
             <div className="pointer-events-none mx-auto w-[640px] origin-top-left scale-[0.47] md:hidden">
-              <PostCard post={post} />
+              {/* separate id: two cards with one id would share a view-transition name */}
+              <PostCard post={{ ...post, id: `${post.id}-mobile` }} interactive={false} />
             </div>
             <div className="pointer-events-none absolute bottom-0 left-0 origin-bottom-left scale-[0.8] md:scale-100">
-              <ReactionPicker value="ADORE" className="animate-none" />
+              <ReactionPicker value="😍" className="animate-none" />
             </div>
           </BentoCard>
 
@@ -180,7 +188,7 @@ export function Features() {
             desc="Swipe through what’s happening in your city and reuse sounds you love."
           >
             <div className="absolute inset-x-0 bottom-[-40px] flex justify-center">
-              {[reels[0], reels[1]].map((r, i) => (
+              {showcaseClips.map((r, i) => (
                 <div
                   key={r.id}
                   className={cn(
@@ -188,9 +196,9 @@ export function Features() {
                     i === 0 ? "-rotate-6" : "mt-6 -ml-3 rotate-[5deg]",
                   )}
                 >
-                  <Image src={r.coverUrl} alt="" fill sizes="150px" className="object-cover" />
+                  <Image src={r.thumb} alt="" fill sizes="150px" className="object-cover" />
                   <span className="absolute bottom-2 left-2 rounded-full bg-black/50 px-2 py-0.5 text-label-s">
-                    ▶ {i ? "48.9K" : "12.4K"}
+                    ▶ {r.views}
                   </span>
                 </div>
               ))}
@@ -205,21 +213,14 @@ export function Features() {
             desc="Ask a question, add an emoji slider or count down to the boat races."
           >
             <ul className="flex gap-1.5">
-              {stories.slice(0, 4).map((s, i) => (
-                <li key={s.id} className="flex w-[64px] flex-col items-center gap-1">
-                  <UserAvatar
-                    src={s.author.avatarUrl}
-                    alt=""
-                    size={60}
-                    ring={i === 0 ? "none" : s.closeFriends ? "close-friends" : "story"}
-                  />
-                  <span className="w-full truncate text-center text-caption">
-                    {i === 0 ? "You" : s.author.username.split(".")[0]}
-                  </span>
+              {showcaseStoryRings.map((r) => (
+                <li key={r.user.id} className="flex w-[64px] flex-col items-center gap-1">
+                  <UserAvatar src={r.user.avatarUrl} alt="" size={60} ring={r.ring} />
+                  <span className="w-full truncate text-center text-caption">{r.label}</span>
                 </li>
               ))}
             </ul>
-            <StorySticker sticker={story} preview className="absolute -bottom-10 left-0 scale-90 -rotate-3" />
+            <StorySticker sticker={sticker} preview className="absolute -bottom-10 left-0 scale-90 -rotate-3" />
           </BentoCard>
 
           <BentoCard
@@ -230,9 +231,9 @@ export function Features() {
             desc="Voice notes, photos, shared posts and group chats for the whole family."
           >
             <div className="flex flex-col gap-2">
-              <ChatBubble message={{ ...thread[0], text: "ញ៉ាំបាយហើយឬនៅ? 😄" }} mine={false} showMeta={false} />
-              <ChatBubble message={{ ...thread[5], text: "Not yet! Banh chok? 🍜" }} mine showMeta={false} />
-              <ChatBubble message={{ ...thread[0], type: "VOICE", durationMs: 24_000 }} mine={false} showMeta={false} />
+              <ChatBubble message={showcaseMessages.hello} mine={false} showMeta={false} />
+              <ChatBubble message={showcaseMessages.reply} mine showMeta={false} />
+              <ChatBubble message={showcaseMessages.voice} mine={false} showMeta={false} />
             </div>
           </BentoCard>
 
@@ -244,7 +245,7 @@ export function Features() {
             desc="Festivals, night markets and gigs near you. See which friends are going."
           >
             <EventCard
-              event={events[0]}
+              event={showcaseEvent}
               interactive={false}
               className="absolute -bottom-20 left-0 w-full max-w-[300px] rotate-2 shadow-md"
             />
@@ -272,7 +273,7 @@ export function Features() {
             </ul>
             <div className="mt-6 flex justify-center md:absolute md:-top-[150px] md:right-6 md:mt-0">
               <div className="w-[460px] origin-top scale-[0.62] md:rotate-3">
-                <SnehCard card={datingCards[0]} static />
+                <SnehCard card={showcaseDatingCard} static />
               </div>
             </div>
           </BentoCard>

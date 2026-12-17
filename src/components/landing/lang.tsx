@@ -1,15 +1,18 @@
 "use client"
 
-import { createContext, useContext, useState } from "react"
+import { createContext, useContext } from "react"
 import { cn } from "@/lib/utils"
+
+import { useLocale } from "@/lib/i18n/locale"
 
 export type Lang = "en" | "km"
 
 const LangContext = createContext<{ lang: Lang; setLang: (l: Lang) => void }>({ lang: "en", setLang: () => {} })
 
+/** The landing's EN / ខ្មែរ switch is the app-wide language, so the choice carries into login, signup and the app. */
 export function LangProvider({ children }: { children: React.ReactNode }) {
-  const [lang, setLang] = useState<Lang>("en")
-  return <LangContext.Provider value={{ lang, setLang }}>{children}</LangContext.Provider>
+  const { locale, setLocale } = useLocale()
+  return <LangContext.Provider value={{ lang: locale, setLang: setLocale }}>{children}</LangContext.Provider>
 }
 
 export const useLang = () => useContext(LangContext)

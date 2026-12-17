@@ -9,7 +9,7 @@ import { lotusPattern } from "@/components/brand/lotus"
 import { AvatarStack } from "@/components/shared/user-avatar"
 import { Button } from "@/components/ui/button"
 import { REACTIONS } from "@/lib/reactions"
-import { av, photo } from "@/mocks/users"
+import { av, photo } from "./assets"
 
 import { AnnouncementBar, SiteNav } from "./site-nav"
 import { useCopy, useLang } from "./lang"
@@ -135,7 +135,8 @@ function ProductShot() {
               src="/images/landing/home-desktop.webp"
               alt="The Zolie home feed with stories, suggested people and trending hashtags"
               fill
-              priority
+              preload
+              loading="eager"
               sizes="(min-width: 1280px) 1040px, 90vw"
               className="object-cover object-top"
             />
@@ -166,7 +167,7 @@ function ProductShot() {
           className="absolute top-[340px] left-[60px] hidden items-center gap-0.5 rounded-full border border-line bg-white p-1.5 shadow-lg md:flex xl:top-[540px]"
         >
           {REACTIONS.map((r) => (
-            <span key={r.type} className="flex w-11 justify-center text-[28px] leading-9">
+            <span key={r.emoji} className="flex w-11 justify-center text-[28px] leading-9">
               {r.emoji}
             </span>
           ))}
