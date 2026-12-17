@@ -48,6 +48,9 @@ import { isActive, navItems } from "./nav-config"
 import { useSidebar } from "./sidebar-state"
 import { useNavBadges } from "./use-nav-badges"
 
+/** Tab navigations skip shared-element morphs (see route-fade.tsx) */
+const TAB = ["tab"]
+
 const row =
   "group/row relative flex h-12 w-full items-center gap-3.5 overflow-hidden rounded-[14px] px-3.5 outline-none transition-colors duration-micro focus-visible:shadow-focus"
 // Labels fade out fast (before the width shrinks) and fade in after it has grown — never "H…" mid-animation
@@ -89,40 +92,50 @@ export function AppSidebar({ pathname }: { pathname: string }) {
             "transition-[width,box-shadow] duration-standard ease-enter max-xl:sb-open:shadow-xl",
           )}
         >
-          <div className="flex h-12 items-center gap-2">
+          {/* Expanded: logo + collapse button in one row. Collapsed (76px rail): logo, then a clearly
+              styled expand button in its own row — always visible, 40×40, with tooltip + Ctrl/⌘+B. */}
+          <div className="flex h-12 items-center gap-2 sb-closed:h-auto sb-closed:flex-col sb-closed:gap-3">
             <Link
+              transitionTypes={TAB}
               href={signedIn ? "/home" : "/guest"}
               aria-label="Zolie home"
-              className="flex min-w-0 flex-1 items-center gap-2.5 rounded-[14px] px-1.5 outline-none focus-visible:shadow-focus"
+              className="flex min-w-0 flex-1 items-center gap-2.5 rounded-[14px] px-1.5 outline-none focus-visible:shadow-focus sb-closed:flex-none sb-closed:px-0"
             >
               <LogoMark className="size-9 shrink-0" />
               <span
                 className={cn(
-                  "text-[26px] leading-9 font-bold tracking-[-0.04em] text-foreground",
+                  "text-[26px] leading-9 font-bold tracking-[-0.04em] text-foreground sb-closed:hidden",
                   "opacity-0 transition-opacity duration-[120ms] sb-open:opacity-100 sb-open:delay-100 sb-open:duration-standard",
                 )}
               >
                 zolie
               </span>
             </Link>
-            <button
-              type="button"
-              onClick={toggle}
-              aria-label={toggleLabel}
-              title={toggleLabel}
-              aria-expanded={expanded}
-              aria-controls="app-sidebar"
-              className={cn(
-                "flex size-9 shrink-0 press items-center justify-center rounded-full text-muted-foreground outline-none hover:bg-subtle hover:text-foreground focus-visible:shadow-focus",
-                // collapsed: the toggle sits under the logo so the rail stays 76px wide
-                "sb-closed:absolute sb-closed:top-[74px] sb-closed:left-[20px]",
-              )}
-            >
-              {expanded ? <PanelLeftClose className="size-5" /> : <PanelLeftOpen className="size-5" />}
-            </button>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <button
+                  type="button"
+                  onClick={toggle}
+                  aria-label={toggleLabel}
+                  aria-keyshortcuts="Control+B Meta+B"
+                  aria-expanded={expanded}
+                  aria-controls="app-sidebar"
+                  className={cn(
+                    "flex shrink-0 press items-center justify-center rounded-full outline-none focus-visible:shadow-focus",
+                    "size-9 text-muted-foreground hover:bg-subtle hover:text-foreground",
+                    "sb-closed:size-10 sb-closed:border sb-closed:border-line-default sb-closed:bg-subtle sb-closed:text-foreground sb-closed:hover:border-primary/40 sb-closed:hover:bg-brand-soft sb-closed:hover:text-on-soft",
+                  )}
+                >
+                  {expanded ? <PanelLeftClose className="size-5" /> : <PanelLeftOpen className="size-5" />}
+                </button>
+              </TooltipTrigger>
+              <TooltipContent side="right">
+                {toggleLabel} <kbd className="ml-1 rounded border border-current/30 px-1 text-[11px]">Ctrl B</kbd>
+              </TooltipContent>
+            </Tooltip>
           </div>
 
-          <nav className="mt-3 flex flex-col gap-1 sb-closed:mt-14" aria-label="Primary">
+          <nav className="mt-3 flex flex-col gap-1" aria-label="Primary">
             {items.map((item) => {
               const active = isActive(pathname, item)
               const badge = item.badgeKey && signedIn ? badges[item.badgeKey] : 0
@@ -130,6 +143,7 @@ export function AppSidebar({ pathname }: { pathname: string }) {
               return (
                 <RailTip key={item.href} text={text}>
                   <Link
+                    transitionTypes={TAB}
                     href={item.href}
                     onClick={closeOverlay}
                     aria-current={active ? "page" : undefined}
@@ -186,6 +200,7 @@ export function AppSidebar({ pathname }: { pathname: string }) {
               <>
                 <RailTip text={t({ en: "Settings", km: "ការកំណត់" })}>
                   <Link
+                    transitionTypes={TAB}
                     href="/settings"
                     onClick={closeOverlay}
                     aria-current={pathname.startsWith("/settings") ? "page" : undefined}
@@ -205,13 +220,21 @@ export function AppSidebar({ pathname }: { pathname: string }) {
             ) : (
               <>
                 <RailTip text={t({ en: "Log in", km: "ចូល" })}>
-                  <Link href={`/login?next=${encodeURIComponent(pathname)}`} className={cn(row, "hover:bg-subtle")}>
+                  <Link
+                    transitionTypes={TAB}
+                    href={`/login?next=${encodeURIComponent(pathname)}`}
+                    className={cn(row, "hover:bg-subtle")}
+                  >
                     <LogIn className="size-6 shrink-0" strokeWidth={1.8} />
                     <span className={cn(label, "text-title-m font-medium")}>{t({ en: "Log in", km: "ចូល" })}</span>
                   </Link>
                 </RailTip>
                 <RailTip text={t({ en: "Create account", km: "បង្កើតគណនី" })}>
-                  <Link href="/signup" className={cn(row, "bg-primary text-primary-foreground hover:bg-primary/90")}>
+                  <Link
+                    transitionTypes={TAB}
+                    href="/signup"
+                    className={cn(row, "bg-primary text-primary-foreground hover:bg-primary/90")}
+                  >
                     <UserPlus className="size-6 shrink-0" strokeWidth={1.8} />
                     <span className={cn(label, "text-label-l")}>{t({ en: "Create account", km: "បង្កើតគណនី" })}</span>
                   </Link>
@@ -265,18 +288,18 @@ function AccountMenu() {
           {t({ en: "Signed in as", km: "បានចូលជា" })} @{me.username}
         </DropdownMenuLabel>
         <DropdownMenuItem asChild>
-          <Link href={`/u/${me.username}`}>
+          <Link transitionTypes={TAB} href={`/u/${me.username}`}>
             <User /> {t({ en: "View profile", km: "មើលប្រវត្តិរូប" })}
           </Link>
         </DropdownMenuItem>
         <DropdownMenuItem asChild>
-          <Link href="/insights">
+          <Link transitionTypes={TAB} href="/insights">
             <ChartNoAxesColumn /> {t({ en: "Insights", km: "ស្ថិតិ" })}
           </Link>
         </DropdownMenuItem>
         {isAdmin && (
           <DropdownMenuItem asChild>
-            <Link href="/admin/reports">
+            <Link transitionTypes={TAB} href="/admin/reports">
               <Shield /> {t({ en: "Moderation", km: "ការត្រួតពិនិត្យ" })}
             </Link>
           </DropdownMenuItem>

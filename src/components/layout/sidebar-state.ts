@@ -33,6 +33,37 @@ const apply = (s: State) => {
   listeners.forEach((l) => l())
 }
 
+/** Ctrl/⌘+B or "[" (outside text fields) toggles the sidebar on desktop and tablet */
+let keysBound = false
+function bindKeys() {
+  if (keysBound) return
+  keysBound = true
+  window.addEventListener("keydown", (e) => {
+    if (window.innerWidth < 768 || e.altKey || e.defaultPrevented) return
+    const target = e.target as HTMLElement | null
+    const typing = !!target && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName))
+    const combo = (e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === "b"
+    const bracket = e.key === "[" && !e.ctrlKey && !e.metaKey && !typing
+    if (!combo && !bracket) return
+    if (combo && typing) return
+    e.preventDefault()
+    toggleSidebar()
+  })
+}
+
+function persist(next: State) {
+  if (window.innerWidth >= XL) {
+    try {
+      localStorage.setItem(KEY_XL, next)
+    } catch {}
+  }
+  apply(next)
+}
+
+function toggleSidebar() {
+  persist(getSnapshot() === "expanded" ? "collapsed" : "expanded")
+}
+
 let resizeBound = false
 let lastXl: boolean | null = null
 function bindResize() {
@@ -50,6 +81,7 @@ function bindResize() {
 
 function subscribe(cb: () => void) {
   bindResize()
+  bindKeys()
   listeners.add(cb)
   return () => void listeners.delete(cb)
 }
@@ -59,14 +91,7 @@ const getSnapshot = (): State =>
 
 export function useSidebar() {
   const state = useSyncExternalStore(subscribe, getSnapshot, () => "expanded" as State)
-  const set = (next: State) => {
-    if (window.innerWidth >= XL) {
-      try {
-        localStorage.setItem(KEY_XL, next)
-      } catch {}
-    }
-    apply(next)
-  }
+  const set = persist
   return {
     expanded: state === "expanded",
     toggle: () => set(state === "expanded" ? "collapsed" : "expanded"),
