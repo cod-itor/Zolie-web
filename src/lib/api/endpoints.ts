@@ -34,7 +34,12 @@ import type {
   EventCategory,
   EventRequest,
   EventResponse,
+  BulkFollowResponse,
+  ExploreItem,
+  FeedTab,
   FollowResponse,
+  SuggestedFollowsResponse,
+  SuggestedUsersResponse,
   GroupMemberResponse,
   HashtagResponse,
   HelpArticleResponse,
@@ -135,6 +140,8 @@ export const me = {
   acceptFollowRequest: (userId: ID) => post<void>(`/me/follow-requests/${userId}/accept`),
   declineFollowRequest: (userId: ID) => del<void>(`/me/follow-requests/${userId}`),
   removeFollower: (userId: ID) => del<void>(`/me/followers/${userId}`),
+  /** Follow several people at once (onboarding), max 30 */
+  followMany: (userIds: ID[]) => post<BulkFollowResponse>("/me/follows/bulk", { userIds }),
   reports: (page: Page = {}) => get<CursorPage<ReportResponse>>("/me/reports", page),
   setNote: (text: string) => put<NoteResponse>("/me/note", { text }),
   deleteNote: () => del<void>("/me/note"),
@@ -157,12 +164,27 @@ export const users = {
   unfollow: (userId: ID) => del<FollowResponse>(`/users/${userId}/follow`),
   block: (userId: ID) => put<void>(`/users/${userId}/block`),
   unblock: (userId: ID) => del<void>(`/users/${userId}/block`),
+  /** People you might like (rail card, in-feed row); hidden when the API isn't there or returns none */
+  suggested: (limit = 12) => get<SuggestedUsersResponse>("/users/suggested", { limit }),
+}
+
+// ── Onboarding ─────────────────────────────────────────────────────
+export const onboarding = {
+  /** Sign-up "People to follow" step, grouped by the interests just picked */
+  suggestedFollows: () => get<SuggestedFollowsResponse>("/onboarding/suggested-follows"),
 }
 
 // ── Feed, posts, comments ──────────────────────────────────────────
 export const feed = {
-  home: (page: Page = {}) => get<CursorPage<PostResponse>>("/feed/home", page),
+  /** `tab` needs the discovery release (older servers ignore it — detect with explore.interests()) */
+  home: (page: Page & { tab?: FeedTab } = {}) => get<CursorPage<PostResponse>>("/feed/home", page),
   public: (page: Page = {}) => get<CursorPage<PostResponse>>("/feed/public", page),
+}
+
+// ── Explore (discovery release; 404 on older servers) ────────────────
+export const explore = {
+  feed: (page: Page & { interest?: number } = {}) => get<CursorPage<ExploreItem>>("/explore", page),
+  interests: () => get<InterestResponse[]>("/explore/interests"),
 }
 
 export const posts = {

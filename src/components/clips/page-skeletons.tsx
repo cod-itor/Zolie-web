@@ -9,7 +9,6 @@
  *   StoryViewerSkeleton  /stories/[username]
  *   UploadClipSkeleton   /clips/upload · CreateStorySkeleton /stories/create
  */
-import { DARK_SCOPE } from "@/components/stories/dark-scope"
 import { Skeleton } from "@/components/ui/skeleton"
 import { cn } from "@/lib/utils"
 
@@ -272,7 +271,7 @@ export function StoryViewerSkeleton() {
 export function CreateStorySkeleton() {
   const dim = "bg-white/10 dark:bg-white/10"
   return (
-    <main className="dark min-h-dvh bg-ink" style={DARK_SCOPE} aria-busy="true">
+    <main className="dark min-h-dvh bg-ink" aria-busy="true">
       <div className="absolute top-6 left-8 hidden items-center gap-2.5 md:flex">
         <Skeleton className={cn("size-9 rounded-[10px]", dim)} />
         <Skeleton className={cn("h-7 w-20 rounded-full", dim)} />

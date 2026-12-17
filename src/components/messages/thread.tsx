@@ -19,9 +19,10 @@ import {
   Info,
   Loader2,
   Mic,
+  Minus,
   Send,
   ShieldCheck,
-  Minus,
+  Smile,
   X,
 } from "lucide-react"
 import { toast } from "sonner"
@@ -32,6 +33,7 @@ import { InlineError, useFirstLoad } from "@/components/shared/data-states"
 import { UserAvatar } from "@/components/shared/user-avatar"
 import { Button } from "@/components/ui/button"
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet"
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { api } from "@/lib/api"
@@ -75,6 +77,11 @@ import {
   upsertMessage,
 } from "./chat-utils"
 import { ConversationAvatar, MESSAGE_PAGE, TypingDots } from "./conversation-list"
+
+const EmojiPicker = dynamic(() => import("./emoji-picker"), {
+  ssr: false,
+  loading: () => <div className="h-[290px] w-[300px] animate-pulse rounded-[14px] bg-subtle" />,
+})
 
 const VoiceRecorder = dynamic(() => import("./voice-recorder"), {
   ssr: false,
@@ -190,6 +197,13 @@ export function Thread({ id, dock }: { id: string; dock?: DockControls }) {
     if (!el) return
     const p = prev.current
     if (!p.newest && newest) {
+      // Wait (hidden, so nothing visibly jumps) until the unread count is known — the conversation
+      // request runs in parallel with the messages, so this is at most a few ms after a cold load
+      if (unreadAtOpen === null && !conv.error) {
+        el.style.visibility = "hidden"
+        return
+      }
+      el.style.visibility = ""
       // First paint: open at the first unread message when there is one, else at the bottom
       const unread = firstUnreadId ? document.getElementById("unread-divider") : null
       if (unread && unread.offsetTop > el.clientHeight * 0.6) {
@@ -211,7 +225,7 @@ export function Thread({ id, dock }: { id: string; dock?: DockControls }) {
       setUnseen((n) => n + 1)
     }
     prev.current = { oldest, newest, height: el.scrollHeight }
-  }, [oldest, newest, newestRow, me.id, firstUnreadId])
+  }, [oldest, newest, newestRow, me.id, firstUnreadId, unreadAtOpen, conv.error])
 
   // Content that grows after layout (typing row, status lines, images decoding) keeps the view
   // pinned to the bottom — only while the reader is at the bottom
@@ -233,7 +247,7 @@ export function Thread({ id, dock }: { id: string; dock?: DockControls }) {
     const fromBottom = el.scrollHeight - el.scrollTop - el.clientHeight
     atBottom.current = fromBottom < 120
     if (atBottom.current) setUnseen(0)
-    const far = fromBottom > 400
+    const far = fromBottom > 160 // just past the "at bottom" zone, so short screens get the pill too
     setFarUp((f) => (f === far ? f : far))
   }, [])
 
@@ -829,6 +843,20 @@ function Composer({
     el.style.height = `${Math.min(el.scrollHeight, 140)}px`
   }, [text])
 
+  const [emojiOpen, setEmojiOpen] = useState(false)
+  /** Insert at the caret (keeps the picker open for a few in a row) */
+  function insertEmoji(emoji: string) {
+    const el = area.current
+    const start = el?.selectionStart ?? text.length
+    const end = el?.selectionEnd ?? text.length
+    setText(text.slice(0, start) + emoji + text.slice(end))
+    typing.ping()
+    requestAnimationFrame(() => {
+      el?.focus()
+      el?.setSelectionRange(start + emoji.length, start + emoji.length)
+    })
+  }
+
   function submit(e?: React.FormEvent) {
     e?.preventDefault()
     const value = text.trim()
@@ -923,6 +951,26 @@ function Composer({
                 km ? "font-khmer text-km-body" : "text-body-m",
               )}
             />
+            <Popover open={emojiOpen} onOpenChange={setEmojiOpen}>
+              <PopoverTrigger asChild>
+                <button
+                  type="button"
+                  aria-label={t({ en: "Emoji", km: "អារម្មណ៍" })}
+                  className="-mr-1 ml-1 flex size-9 shrink-0 items-center justify-center self-end rounded-full text-muted-foreground outline-none hover:bg-pressed hover:text-foreground focus-visible:shadow-focus aria-expanded:text-brand-text max-md:size-11"
+                >
+                  <Smile className="size-5" />
+                </button>
+              </PopoverTrigger>
+              <PopoverContent
+                side="top"
+                align="end"
+                className="w-auto p-0"
+                // Picking returns focus to the input (caret); that must not close the picker
+                onFocusOutside={(e) => e.preventDefault()}
+              >
+                {emojiOpen && <EmojiPicker onPick={insertEmoji} />}
+              </PopoverContent>
+            </Popover>
           </label>
         </>
       )}

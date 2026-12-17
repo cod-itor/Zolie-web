@@ -1,15 +1,15 @@
 "use client"
 
 /**
- * Search: GET /search?q=&type=users|posts|reels|hashtags|places with cursor paging (debounced input,
- * state kept in the URL so back/forward and shared links work). With no query it shows trending
- * hashtags (GET /hashtags/trending) and popular places (GET /places/popular).
+ * Search = Explore. An empty query shows Explore (chips, people, mosaic of posts and Clips).
+ * Typing shows results tabs Top · People · Tags · Places over GET /search (cursor paging, debounced
+ * input, state kept in the URL so back/forward and shared links work). Top = the first people + posts.
  */
-import { ChipsSkeleton, RowSkeleton, RowsSkeleton } from "@/components/feed/page-skeletons"
+import { RowSkeleton, RowsSkeleton } from "@/components/feed/page-skeletons"
 import { useEffect, useRef, useState } from "react"
 import Link from "next/link"
 import { usePathname, useRouter, useSearchParams } from "next/navigation"
-import { ChevronRight, Hash, Loader2, MapPin, Search, SearchX, TrendingUp, X } from "lucide-react"
+import { ChevronRight, Hash, Loader2, MapPin, Search, SearchX, X } from "lucide-react"
 
 import { PostCard } from "@/components/feed/post-card"
 import { replaceById } from "@/components/feed/post-utils"
@@ -27,16 +27,20 @@ import { useLocale, type Copy } from "@/lib/i18n/locale"
 import type { HashtagResponse, PlaceResponse, PostResponse, ReelResponse, UserSummaryResponse } from "@/types/api"
 
 import { GridSkeleton, ReelGrid } from "./collection-header"
+import { Explore } from "./explore"
 
-const TYPES: { id: SearchType; label: Copy }[] = [
+type Tab = "top" | "users" | "hashtags" | "places"
+
+const TABS: { id: Tab; label: Copy }[] = [
+  { id: "top", label: { en: "Top", km: "កំពូល" } },
   { id: "users", label: { en: "People", km: "មនុស្ស" } },
-  { id: "posts", label: { en: "Posts", km: "ការបង្ហោះ" } },
-  { id: "reels", label: { en: "Clips", km: "ក្លីប" } },
-  { id: "hashtags", label: { en: "Hashtags", km: "ហាសថេក" } },
+  { id: "hashtags", label: { en: "Tags", km: "ស្លាក" } },
   { id: "places", label: { en: "Places", km: "ទីកន្លែង" } },
 ]
 
-const isType = (v: string | null): v is SearchType => TYPES.some((x) => x.id === v)
+const isTab = (v: string | null): v is Tab => TABS.some((x) => x.id === v)
+/** Old links (?type=posts / reels) land on Top */
+const tabFromUrl = (v: string | null): Tab => (isTab(v) ? v : "top")
 
 export function SearchView() {
   const { t, locale } = useLocale()
@@ -44,14 +48,14 @@ export function SearchView() {
   const pathname = usePathname()
   const params = useSearchParams()
   const urlType = params.get("type")
-  const [type, setType] = useState<SearchType>(isType(urlType) ? urlType : "users")
+  const [type, setType] = useState<Tab>(tabFromUrl(urlType))
   const [query, setQuery] = useState(params.get("q") ?? "")
   const q = useDebounced(query.trim(), 350)
 
-  function syncUrl(nextQ: string, nextType: SearchType) {
+  function syncUrl(nextQ: string, nextType: Tab) {
     const sp = new URLSearchParams()
     if (nextQ) sp.set("q", nextQ)
-    if (nextType !== "users") sp.set("type", nextType)
+    if (nextType !== "top") sp.set("type", nextType)
     const qs = sp.toString()
     router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false })
   }
@@ -70,7 +74,7 @@ export function SearchView() {
     latest.current.syncUrl(q, latest.current.type)
   }, [q])
 
-  function pickType(next: SearchType) {
+  function pickType(next: Tab) {
     setType(next)
     syncUrl(q, next)
   }
@@ -109,20 +113,21 @@ export function SearchView() {
       {q ? (
         <>
           <div className="-mx-4 mt-4 scrollbar-none overflow-x-auto px-4">
-            <SegmentedTabs<SearchType>
+            <SegmentedTabs<Tab>
               ariaLabel={t({ en: "Result type", km: "ប្រភេទលទ្ធផល" })}
               value={type}
               onChange={pickType}
               controls="search-results"
-              items={TYPES.map((x) => ({ id: x.id, label: t(x.label), lang: locale }))}
+              items={TABS.map((x) => ({ id: x.id, label: t(x.label), lang: locale }))}
             />
           </div>
           <div id="search-results" role="tabpanel" className="mt-4">
-            <Results key={`${type}:${q}`} q={q} type={type} />
+            {type === "top" && <TopPeople q={q} />}
+            <Results key={`${type}:${q}`} q={q} type={type === "top" ? "posts" : type} />
           </div>
         </>
       ) : (
-        <Discover />
+        <Explore />
       )}
     </>
   )
@@ -281,65 +286,20 @@ function PlaceRow({ place: p, style }: { place: PlaceResponse; style?: React.CSS
   )
 }
 
-function Discover() {
-  const { t, locale } = useLocale()
-  const trending = useApi(keys.trendingHashtags, () => api.hashtags.trending())
-  const places = useApi(keys.popularPlaces, () => api.places.popular())
-  const firstLoad = useFirstLoad(!!trending.data)
+/** Top tab: the first few people matching, above the posts. */
+function TopPeople({ q }: { q: string }) {
+  const { t } = useLocale()
+  const res = useApi(["search", "users", q, "top"], () => api.search(q, "users", { limit: 3 }))
+  const people = res.data?.items ?? []
+  if (res.isLoading) return <RowsSkeleton count={2} />
+  if (people.length === 0) return null
   return (
-    <div className="mt-6 grid gap-6 lg:grid-cols-2">
-      <section aria-labelledby="trending-h" className="rounded-[24px] border border-line bg-surface p-2">
-        <h2 id="trending-h" lang={locale} className="flex items-center gap-2 px-3 pt-3 pb-2 text-title-l">
-          <TrendingUp className="size-5 text-brand-text" /> {t({ en: "Trending", km: "កំពុងពេញនិយម" })}
-        </h2>
-        {trending.isLoading ? (
-          <RowsSkeleton bare count={3} />
-        ) : trending.error && !trending.data ? (
-          <InlineError compact error={trending.error} onRetry={() => void trending.mutate()} className="m-2" />
-        ) : (trending.data ?? []).length === 0 ? (
-          <p lang={locale} className="px-3 pb-4 text-body-s text-muted-foreground">
-            {t({ en: "Nothing trending right now.", km: "មិនមានអ្វីកំពុងពេញនិយមនៅពេលនេះទេ។" })}
-          </p>
-        ) : (
-          <ul className="flex flex-col gap-1">
-            {trending.data!.map((h, i) => (
-              <HashtagRow key={h.tag} tag={h} style={staggerStyle(i, firstLoad)} />
-            ))}
-          </ul>
-        )}
-      </section>
-      <section aria-labelledby="places-h" className="rounded-[24px] border border-line bg-surface p-2">
-        <h2 id="places-h" lang={locale} className="flex items-center gap-2 px-3 pt-3 pb-2 text-title-l">
-          <MapPin className="size-5 text-brand-text" /> {t({ en: "Popular places", km: "ទីកន្លែងពេញនិយម" })}
-        </h2>
-        {places.isLoading ? (
-          <ChipsSkeleton />
-        ) : places.error && !places.data ? (
-          <InlineError compact error={places.error} onRetry={() => void places.mutate()} className="m-2" />
-        ) : (
-          <ul className="flex flex-wrap gap-2 px-3 pb-3">
-            {(places.data ?? []).map((p, i) => (
-              <li
-                key={p.id}
-                style={staggerStyle(i, firstLoad)}
-                className={firstLoad ? "animate-scale-in stagger" : undefined}
-              >
-                <Link
-                  href={`/place/${p.id}?name=${encodeURIComponent(p.nameEn)}`}
-                  className="inline-flex h-9 press items-center gap-1.5 rounded-full bg-subtle px-3.5 text-label-m outline-none hover:bg-pressed focus-visible:shadow-focus"
-                >
-                  {p.nameEn}
-                  {p.nameKm && (
-                    <span lang="km" className="font-khmer text-faint">
-                      {p.nameKm}
-                    </span>
-                  )}
-                </Link>
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
-    </div>
+    <section aria-label={t({ en: "People", km: "មនុស្ស" })} className="mb-5">
+      <ul className="flex flex-col gap-1 rounded-[24px] border border-line bg-surface p-2">
+        {people.map((u) => (
+          <UserRow key={u.id} user={u} />
+        ))}
+      </ul>
+    </section>
   )
 }

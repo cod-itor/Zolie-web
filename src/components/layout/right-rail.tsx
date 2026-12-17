@@ -12,6 +12,7 @@ import {
   FooterLinks,
   SearchField,
   StoriesPanel,
+  SuggestedPanel,
   TrendingPanel,
   UpcomingEventsPanel,
 } from "@/components/feed/side-panels"
@@ -41,6 +42,7 @@ export function RightRail({ stories = true }: { stories?: boolean }) {
         </div>
       )}
       {stories && <StoriesPanel />}
+      <SuggestedPanel />
       <ContactsPanel />
       {/* Search shows trending in its own column */}
       {!pathname.startsWith("/search") && <TrendingPanel />}

@@ -9,7 +9,10 @@ import { useCallback, useEffect, useMemo, useState } from "react"
 import { useSWRConfig } from "swr"
 import { unstable_serialize } from "swr/infinite"
 
+import { api } from "@/lib/api"
+import { useApi } from "@/lib/api/hooks"
 import { keys } from "@/lib/api/keys"
+import { useSession } from "@/lib/auth/session"
 import type { CursorPage, PostResponse } from "@/types/api"
 
 import { prependUnique } from "./post-utils"
@@ -25,14 +28,20 @@ export function prependToPages<T extends { id: string }>(pages: CursorPage<T>[] 
 /** Returns a function that adds a just-created post to the home feed and the author's profile grid. */
 export function useInsertNewPost() {
   const { mutate } = useSWRConfig()
+  const { refreshMe } = useSession()
   return useCallback(
     (post: PostResponse) => {
       const add = (pages?: CursorPage<PostResponse>[]) => prependToPages(pages, post)
       void mutate(listKey(keys.feedHome), add, { revalidate: false })
+      // With feed tabs: your own post shows at the top of both
+      void mutate(listKey([...keys.feedHome, "for_you"]), add, { revalidate: false })
+      void mutate(listKey([...keys.feedHome, "following"]), add, { revalidate: false })
+      // postCount moves on (the Welcome card's "Share your first post")
+      void refreshMe()
       void mutate(listKey(keys.userPosts(post.author.id)), add, { revalidate: false })
       void mutate(keys.post(post.id), post, { revalidate: false })
     },
-    [mutate],
+    [mutate, refreshMe],
   )
 }
 
@@ -95,4 +104,18 @@ export function usePostCache() {
       remove: (id: string) => each(id, () => null),
     }
   }, [cache, mutate])
+}
+
+/**
+ * Is the discovery release deployed (feed tabs, /explore, suggestions)? A 200 from GET /explore/interests
+ * means yes; any error (404 on older servers) means no. Fetched once per session and shared.
+ */
+export function useDiscovery() {
+  const res = useApi(["explore-interests"], () => api.explore.interests(), {
+    shouldRetryOnError: false,
+    revalidateOnFocus: false,
+    revalidateIfStale: false,
+    dedupingInterval: 600_000,
+  })
+  return { available: !!res.data && !res.error, interests: res.data ?? [], checking: res.isLoading }
 }

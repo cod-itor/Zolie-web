@@ -55,8 +55,9 @@ import {
   useNextPath,
   useSignedInRedirect,
 } from "./use-auth-flow"
+import { hasSuggestedFollows } from "./suggested-follows"
 
-function Heading({ title, sub }: { title: string; km?: string; sub: string }) {
+export function Heading({ title, sub }: { title: string; km?: string; sub: string }) {
   const { locale } = useLocale()
   return (
     <div className="mb-6">
@@ -79,7 +80,7 @@ function Heading({ title, sub }: { title: string; km?: string; sub: string }) {
 }
 
 /** Localized error line (role=alert). */
-function FormError({ error, className }: { error: unknown; className?: string }) {
+export function FormError({ error, className }: { error: unknown; className?: string }) {
   const { locale } = useLocale()
   if (!error) return null
   return (
@@ -573,16 +574,10 @@ export function SignupForm() {
           {busy ? <Loader2 className="animate-spin" /> : null}
           {t({ en: "Create account", km: "បង្កើតគណនី" })}
         </SubmitButton>
+        {/* One agreement only: the explicit Terms checkbox on the profile step (every path, Google included,
+            passes through it and it's what the API records as termsAccepted). */}
         <p className="text-center text-caption text-faint">
-          {t({ en: "By continuing you agree to our", km: "ដោយបន្ត អ្នកយល់ព្រមនឹង" })}{" "}
-          <Link href="/settings/help" className="underline">
-            {t({ en: "Terms", km: "លក្ខខណ្ឌ" })}
-          </Link>{" "}
-          &{" "}
-          <Link href="/settings/help" className="underline">
-            {t({ en: "Privacy Policy", km: "គោលការណ៍ឯកជនភាព" })}
-          </Link>
-          . {t({ en: "You must be 13 or older.", km: "អ្នកត្រូវមានអាយុ ១៣ ឆ្នាំឡើងទៅ។" })}
+          {t({ en: "You must be 13 or older.", km: "អ្នកត្រូវមានអាយុ ១៣ ឆ្នាំឡើងទៅ។" })}
         </p>
       </form>
       <p className="mt-4 text-center text-body-m text-muted-foreground">
@@ -1200,6 +1195,11 @@ export function InterestsForm({ onChange }: { onChange?: (picked: string[]) => v
           setError(null)
           try {
             await api.me.setInterests(chosen)
+            // Next: "People to follow" when the server has suggestions for these interests, else straight home
+            if (await hasSuggestedFollows()) {
+              router.replace("/signup/people")
+              return
+            }
             toast.success(t({ en: "Welcome to Zolie 🎉", km: "សូមស្វាគមន៍មកកាន់ Zolie 🎉" }))
             try {
               sessionStorage.removeItem("zolie-signup")

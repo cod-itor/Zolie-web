@@ -234,6 +234,8 @@ export interface MediaItemResponse {
   width: number | null
   height: number | null
   durationMs: number | null
+  /** Author-written alt text (≤ 300 chars), null when none — use as the img alt (V10) */
+  altText?: string | null
 }
 
 export interface MediaResponse {
@@ -829,6 +831,8 @@ export interface CreatePostRequest {
   textBackground?: string
   textStyle?: string
   commentsEnabled?: boolean
+  /** mediaId → alt text (≤ 300 chars, this post's media only). Send only non-empty entries (V10). */
+  altTexts?: Record<ID, string>
 }
 
 export interface UpdatePostRequest {
@@ -839,6 +843,8 @@ export interface UpdatePostRequest {
   commentsEnabled?: boolean
   hideLikeCount?: boolean
   pinned?: boolean
+  /** mediaId → alt text (V10) */
+  altTexts?: Record<ID, string>
 }
 
 export interface CreateReelRequest {
@@ -975,3 +981,39 @@ export type MediaEvent = { type: "reel_status"; reelId: ID; status: "ready" | "f
 
 /** /user/queue/presence (optional on the server) */
 export type PresenceEvent = { type: "presence"; userId: ID; online: boolean }
+
+// ── Suggestions & onboarding (discovery server agent; UI hides these until the API answers) ─────
+export type SuggestionReason = "interest" | "nearby" | "mutual" | "follows_you" | "popular"
+
+export interface SuggestedUserResponse {
+  user: UserSummaryResponse & { followStatus?: FollowStatus; isVerified?: boolean; verified?: boolean }
+  reason: SuggestionReason
+  /** Ready-made one-line reason, e.g. "Into Food · Phnom Penh" */
+  reasonLabel: string
+  mutualName?: string | null
+  mutualCount?: number | null
+}
+
+/** GET /users/suggested?limit= */
+export interface SuggestedUsersResponse {
+  items: SuggestedUserResponse[]
+}
+
+/** GET /onboarding/suggested-follows */
+export interface SuggestedFollowsResponse {
+  groups: { interest: { id: number; nameEn: string; nameKm: string | null }; items: SuggestedUserResponse[] }[]
+}
+
+/** POST /me/follows/bulk { userIds } (max 30) → per-user follow status */
+export interface BulkFollowResponse {
+  results?: { userId: ID; followStatus: FollowStatus }[]
+}
+
+/** GET /feed/home?tab= */
+export type FeedTab = "for_you" | "following" | "nearby"
+
+/**
+ * GET /explore items. PROVISIONAL: shape assumed until the discovery agent publishes it —
+ * keep all reads of it in one adapter so the switch is a one-line change.
+ */
+export type ExploreItem = { type: "post"; post: PostResponse } | { type: "reel"; reel: ReelResponse }

@@ -8,6 +8,7 @@ import { useLocale } from "@/lib/i18n/locale"
 
 import { AuthShell, StepBar } from "./auth-shell"
 import { InterestsForm, ProfileForm } from "./forms"
+import { PeopleToFollowForm } from "./people-step"
 
 export function ProfileSetup() {
   const { t } = useLocale()
@@ -86,6 +87,22 @@ export function InterestsSetup() {
       <StepBar step={4} label={{ en: "Interests", km: "ចំណាប់អារម្មណ៍" }} />
       <Suspense>
         <InterestsForm onChange={onChange} />
+      </Suspense>
+    </AuthShell>
+  )
+}
+
+/** Step 5 (shown only when the server has suggestions for the picked interests) */
+export function PeopleSetup() {
+  const { t } = useLocale()
+  return (
+    <AuthShell
+      topPrompt={t({ en: "Already have an account?", km: "មានគណនីរួចហើយ?" })}
+      topLink={{ label: t({ en: "Log in", km: "ចូល" }), href: "/login" }}
+    >
+      <StepBar step={5} total={5} label={{ en: "People to follow", km: "មនុស្សដែលត្រូវតាមដាន" }} />
+      <Suspense>
+        <PeopleToFollowForm />
       </Suspense>
     </AuthShell>
   )

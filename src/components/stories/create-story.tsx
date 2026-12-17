@@ -6,10 +6,11 @@
  * audience everyone | close friends. POST /stories with an Idempotency-Key, then the rings refresh.
  */
 import { useEffect, useRef, useState } from "react"
+import dynamic from "next/dynamic"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { useSWRConfig } from "swr"
-import { Check, Globe, ImagePlus, Loader2, RotateCcw, Star, Type, X } from "lucide-react"
+import { Check, Globe, ImagePlus, Loader2, RotateCcw, SlidersHorizontal, Star, Type, X } from "lucide-react"
 import { toast } from "sonner"
 
 import { SegmentedTabs } from "@/components/shared/segmented-tabs"
@@ -26,9 +27,9 @@ import { cn } from "@/lib/utils"
 import type { StickerType } from "@/types/api"
 
 import type { PenStyle, Tool } from "./story-editor"
-import { DARK_SCOPE } from "./dark-scope"
 import { StorySticker } from "./story-sticker"
 import { useNow } from "./use-now"
+import { DEFAULT_EDITS, hasPixelEdits, type PhotoEdits } from "@/lib/media-edit/types"
 import {
   clampUnit,
   DEFAULT_COUNTDOWN_MS,
@@ -46,6 +47,12 @@ import {
 } from "./story-utils"
 
 type EditorModule = typeof import("./story-editor")
+
+const PHOTO_ID = "story-photo"
+// Crop / filters / adjust — A's shared editor, loaded only when opened
+const PhotoEditor = dynamic(() => import("@/components/media-editor/photo-editor").then((m) => m.PhotoEditor), {
+  ssr: false,
+})
 
 type Mode = "media" | "text"
 const TEXT_MAX = 500
@@ -94,6 +101,12 @@ export function CreateStory() {
 
   // Photo editor (text + pen), loaded with import() when a photo is picked
   const [editor, setEditor] = useState<EditorModule | null>(null)
+  // A's photo editor (crop / filters / adjust); the rendered result is what text + drawing go on
+  const [photoEdits, setPhotoEdits] = useState<PhotoEdits>(DEFAULT_EDITS)
+  const [photoEditorOpen, setPhotoEditorOpen] = useState(false)
+  const [edited, setEdited] = useState<{ file: File; url: string } | null>(null)
+  const [rendering, setRendering] = useState(false)
+  useEffect(() => () => void (edited && URL.revokeObjectURL(edited.url)), [edited])
   const [overlays, setOverlays] = useState<TextOverlay[]>([])
   const [strokes, setStrokes] = useState<PenStroke[]>([])
   const [selected, setSelected] = useState<string | null>(null)
@@ -117,6 +130,8 @@ export function CreateStory() {
     setMediaId(null)
     setUploadError(null)
     setProgress(0)
+    setPhotoEdits(DEFAULT_EDITS)
+    setEdited(null)
     if (k === "image") {
       // Photos are edited locally and uploaded on Share (baked with text + drawing)
       if (!editor) void import("./story-editor").then((m) => setEditor(m))
@@ -138,8 +153,29 @@ export function CreateStory() {
     }
   }
 
+  // Render A's edits (crop / filter / adjust, EXIF stripped) once on Done; text + drawing go on top
+  async function applyPhotoEdits() {
+    setPhotoEditorOpen(false)
+    if (!file) return
+    if (!hasPixelEdits(photoEdits)) return setEdited(null)
+    setRendering(true)
+    try {
+      const { renderEdited } = await import("@/lib/media-edit")
+      const out = await renderEdited(file, photoEdits)
+      setEdited({ file: out, url: URL.createObjectURL(out) })
+    } catch (e) {
+      toast.error(t({ en: "Couldn’t apply the edits", km: "មិនអាចអនុវត្តការកែបានទេ" }), {
+        description: errorMessage(e, locale),
+      })
+    } finally {
+      setRendering(false)
+    }
+  }
+
   function clearMedia() {
     abort.current?.abort()
+    setPhotoEdits(DEFAULT_EDITS)
+    setEdited(null)
     setOverlays([])
     setStrokes([])
     setSelected(null)
@@ -195,7 +231,7 @@ export function CreateStory() {
       if (mode === "media" && isPhoto && file && editor) {
         // A's photo editor (crop / filters → renderEdited) plugs in here once it ships; then bake text + drawing
         setSelected(null)
-        const baked = await editor.bakeStory(file, overlays, strokes, stage.current)
+        const baked = await editor.bakeStory(edited?.file ?? file, overlays, strokes, stage.current)
         setProgress(0)
         const up = await uploadMedia(baked, "story", { onProgress: setProgress })
         storyMediaId = up.mediaId
@@ -232,7 +268,7 @@ export function CreateStory() {
 
   return (
     // Immersive: the same ink stage as the story viewer (dark tokens for everything inside)
-    <div lang={locale} className="dark min-h-dvh bg-ink text-foreground" style={DARK_SCOPE}>
+    <div lang={locale} className="dark min-h-dvh bg-ink text-foreground">
       <Link
         href="/home"
         className="absolute top-6 left-8 hidden items-center gap-2.5 text-white md:flex"
@@ -288,7 +324,8 @@ export function CreateStory() {
               ) : (
                 // eslint-disable-next-line @next/next/no-img-element -- local blob preview
                 <img
-                  src={preview}
+                  key={edited?.url ?? preview}
+                  src={edited?.url ?? preview}
                   alt={t({ en: "Story preview", km: "មើលរឿងជាមុន" })}
                   className="absolute inset-0 size-full animate-fade-in object-cover"
                 />
@@ -437,13 +474,37 @@ export function CreateStory() {
           />
 
           {mode === "media" ? (
-            <Button variant="outline" className="press self-start" onClick={() => fileRef.current?.click()}>
-              <ImagePlus />{" "}
-              {preview
-                ? t({ en: "Change photo or video", km: "ប្តូររូបថត ឬវីដេអូ" })
-                : t({ en: "Choose photo or video", km: "ជ្រើសរូបថត ឬវីដេអូ" })}
-            </Button>
+            <div className="flex flex-wrap gap-2">
+              <Button variant="outline" className="press" onClick={() => fileRef.current?.click()}>
+                <ImagePlus />{" "}
+                {preview
+                  ? t({ en: "Change photo or video", km: "ប្តូររូបថត ឬវីដេអូ" })
+                  : t({ en: "Choose photo or video", km: "ជ្រើសរូបថត ឬវីដេអូ" })}
+              </Button>
+              {isPhoto && (
+                <Button
+                  variant="outline"
+                  className="press"
+                  disabled={rendering}
+                  onClick={() => setPhotoEditorOpen(true)}
+                >
+                  {rendering ? <Loader2 className="animate-spin" /> : <SlidersHorizontal />}{" "}
+                  {t({ en: "Edit photo", km: "កែរូបថត" })}
+                </Button>
+              )}
+            </div>
           ) : null}
+          {file && isPhoto && photoEditorOpen && (
+            <PhotoEditor
+              open
+              items={[{ id: PHOTO_ID, file }]}
+              edits={{ [PHOTO_ID]: photoEdits }}
+              onEditsChange={(r) => r[PHOTO_ID] && setPhotoEdits(r[PHOTO_ID])}
+              title={t({ en: "Edit photo", km: "កែរូបថត" })}
+              onCancel={() => setPhotoEditorOpen(false)}
+              onDone={() => void applyPhotoEdits()}
+            />
+          )}
           {mode === "media" && isPhoto && editor ? (
             <editor.OverlayToolbar
               overlays={overlays}

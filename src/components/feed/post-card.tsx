@@ -68,6 +68,7 @@ import {
   applyLiveStats,
   applyReaction,
   failSlowly,
+  isPoster,
   postPath,
   reconcileLike,
   VISIBILITY_LABEL,
@@ -154,6 +155,7 @@ export const PostCard = memo(function PostCard({
   const visibility = VISIBILITY_LABEL[p.visibility] ? p.visibility : "public"
   const VisIcon = VISIBILITY_ICON[visibility]
   const media = p.media ?? []
+  const poster = isPoster(p)
   const topReactions = p.topReactions ?? []
   const anyCounts = p.likeCount > 0 || p.commentCount > 0 || p.shareCount > 0 || (p.isMine && !!p.reachCount)
   const showCounts = !p.hideLikeCount || p.isMine
@@ -358,6 +360,17 @@ export const PostCard = memo(function PostCard({
                       <RelativeTime iso={p.createdAt} />
                     </Link>
                   )}
+                  {visibility !== "public" && (
+                    <>
+                      <span aria-hidden="true">·</span>
+                      <span className="inline-flex shrink-0" title={t(VISIBILITY_LABEL[visibility])}>
+                        <VisIcon className="size-[13px]" aria-hidden="true" />
+                        <span lang={locale} className="sr-only">
+                          {t(VISIBILITY_LABEL[visibility])}
+                        </span>
+                      </span>
+                    </>
+                  )}
                   {p.place && (
                     <>
                       <span aria-hidden="true">·</span>
@@ -373,15 +386,6 @@ export const PostCard = memo(function PostCard({
                   )}
                 </p>
               </div>
-              <span
-                className="inline-flex size-7 shrink-0 items-center justify-center rounded-full bg-subtle sm:w-auto sm:gap-1 sm:px-2"
-                title={t(VISIBILITY_LABEL[visibility])}
-              >
-                <VisIcon className="size-3.5 text-muted-foreground" aria-hidden="true" />
-                <span lang={locale} className="sr-only text-label-s text-muted-foreground sm:not-sr-only">
-                  {t(VISIBILITY_LABEL[visibility])}
-                </span>
-              </span>
               {interactive && (
                 <PostMenu
                   post={p}
@@ -395,8 +399,8 @@ export const PostCard = memo(function PostCard({
               )}
             </header>
 
-            {/* Caption (text posts put the text on the background instead) */}
-            {p.type !== "text" && p.caption && (
+            {/* Caption (text posters put the text on the background instead) */}
+            {!poster && p.caption && (
               <div className="px-4">
                 <RichText
                   text={p.caption}
@@ -415,36 +419,38 @@ export const PostCard = memo(function PostCard({
             )}
 
             {/* Media */}
-            <div className={cn(p.type === "poll" ? "" : "px-3")}>
-              <ViewTransition name={`post-media-${p.id}`} share={{ tab: "none", default: "morph" }} default="none">
-                <div>
-                  {p.type === "text" && (
-                    <TextPostCard text={p.caption ?? ""} background={p.textBackground} textStyle={p.textStyle} />
-                  )}
-                  {p.type === "photo" && media[0] && (
-                    <SinglePhoto item={media[0]} priority={priority} onExpired={refreshMedia} />
-                  )}
-                  {p.type === "carousel" && media.length > 0 && (
-                    <Carousel items={media} onExpired={refreshMedia} priority={priority} />
-                  )}
-                  {p.type === "video" && media[0] && <PostVideo item={media[0]} onExpired={refreshMedia} />}
-                  {p.type === "poll" && p.poll && (
-                    <PollView post={p} onChange={(poll) => update({ ...latest.current, poll })} />
-                  )}
-                  {p.type === "audio" && (
-                    <AudioPlayer
-                      src={media[0]?.url ?? p.sound?.audioUrl ?? null}
-                      title={p.sound?.title ?? t({ en: "Audio", km: "សំឡេង" })}
-                      subtitle={p.sound?.artistName ?? null}
-                      seed={p.id}
-                      durationMs={media[0]?.durationMs ?? p.sound?.durationMs}
-                      onExpired={refreshMedia}
-                    />
-                  )}
-                </div>
-              </ViewTransition>
-              {p.sound && p.type !== "audio" && <SoundChip sound={p.sound} className="mt-2.5 ml-1" />}
-            </div>
+            {(p.type !== "text" || poster) && (
+              <div className={cn(p.type === "poll" ? "" : "px-3")}>
+                <ViewTransition name={`post-media-${p.id}`} share={{ tab: "none", default: "morph" }} default="none">
+                  <div>
+                    {poster && (
+                      <TextPostCard text={p.caption ?? ""} background={p.textBackground} textStyle={p.textStyle} />
+                    )}
+                    {p.type === "photo" && media[0] && (
+                      <SinglePhoto item={media[0]} priority={priority} onExpired={refreshMedia} />
+                    )}
+                    {p.type === "carousel" && media.length > 0 && (
+                      <Carousel items={media} onExpired={refreshMedia} priority={priority} />
+                    )}
+                    {p.type === "video" && media[0] && <PostVideo item={media[0]} onExpired={refreshMedia} />}
+                    {p.type === "poll" && p.poll && (
+                      <PollView post={p} onChange={(poll) => update({ ...latest.current, poll })} />
+                    )}
+                    {p.type === "audio" && (
+                      <AudioPlayer
+                        src={media[0]?.url ?? p.sound?.audioUrl ?? null}
+                        title={p.sound?.title ?? t({ en: "Audio", km: "សំឡេង" })}
+                        subtitle={p.sound?.artistName ?? null}
+                        seed={p.id}
+                        durationMs={media[0]?.durationMs ?? p.sound?.durationMs}
+                        onExpired={refreshMedia}
+                      />
+                    )}
+                  </div>
+                </ViewTransition>
+                {p.sound && p.type !== "audio" && <SoundChip sound={p.sound} className="mt-2.5 ml-1" />}
+              </div>
+            )}
 
             {/* Reaction summary (only when there is something to count) */}
             {anyCounts && (
@@ -590,7 +596,6 @@ export const PostCard = memo(function PostCard({
                   ) : (
                     <Heart className="size-[22px]" strokeWidth={1.8} />
                   )}
-                  {showCounts && p.likeCount > 0 && <span className="tabular-nums">{compactNumber(p.likeCount)}</span>}
                 </button>
               </div>
               {variant === "detail" ? (
@@ -603,7 +608,6 @@ export const PostCard = memo(function PostCard({
                   className="flex h-10 press items-center gap-1.5 rounded-full px-3 text-label-m text-muted-foreground transition-colors outline-none hover:bg-subtle focus-visible:shadow-focus"
                 >
                   <MessageCircle className="size-[22px]" strokeWidth={1.8} />
-                  {p.commentCount > 0 && <span className="tabular-nums">{compactNumber(p.commentCount)}</span>}
                 </a>
               ) : (
                 <Link
@@ -618,7 +622,6 @@ export const PostCard = memo(function PostCard({
                   className="flex h-10 press items-center gap-1.5 rounded-full px-3 text-label-m text-muted-foreground transition-colors outline-none hover:bg-subtle focus-visible:shadow-focus"
                 >
                   <MessageCircle className="size-[22px]" strokeWidth={1.8} />
-                  {p.commentCount > 0 && <span className="tabular-nums">{compactNumber(p.commentCount)}</span>}
                 </Link>
               )}
               <ShareDialog url={href} title={p.author.displayName} onShared={recordShare} disabled={!interactive}>
@@ -631,7 +634,6 @@ export const PostCard = memo(function PostCard({
                   className="flex h-10 press items-center gap-1.5 rounded-full px-3 text-label-m text-muted-foreground transition-colors outline-none hover:bg-subtle focus-visible:shadow-focus"
                 >
                   <Send className="size-[22px]" strokeWidth={1.8} />
-                  {p.shareCount > 0 && <span className="tabular-nums">{compactNumber(p.shareCount)}</span>}
                 </button>
               </ShareDialog>
               <div className="flex-1" />

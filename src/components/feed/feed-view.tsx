@@ -8,11 +8,12 @@
  * One like re-renders only that card: items are memoized and callbacks are stable.
  * The backend has one feed per viewer, so there are no Following / Nearby tabs.
  */
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
 import Link from "next/link"
 import { ArrowUp, Compass, Search, UserPlus } from "lucide-react"
 
 import { EmptyState } from "@/components/shared/bits"
+import { SegmentedTabs } from "@/components/shared/segmented-tabs"
 import { InlineError, ListFooter, staggerStyle, useFirstLoad } from "@/components/shared/data-states"
 import { Button } from "@/components/ui/button"
 import { api } from "@/lib/api"
@@ -21,10 +22,11 @@ import { keys } from "@/lib/api/keys"
 import { useMaybeMe } from "@/lib/auth/session"
 import { useLocale } from "@/lib/i18n/locale"
 import { useLiveEvents, useRealtime } from "@/lib/realtime/realtime"
-import type { PostResponse } from "@/types/api"
+import type { FeedTab, PostResponse } from "@/types/api"
 
 import { PostCard } from "./post-card"
-import { usePostCache } from "./feed-cache"
+import { useDiscovery, usePostCache } from "./feed-cache"
+import { LOW_FOLLOW, SuggestedRow } from "./first-run"
 import { newHeadIds, replaceById } from "./post-utils"
 import { PostCardSkeleton, PostCardSkeletonItem } from "./skeletons"
 
@@ -63,11 +65,49 @@ function useFeedScrollRestore(mode: "home" | "public", ready: boolean) {
   }, [mode, ready])
 }
 
+// Remembered feed tab, per user (tolerant of blocked storage)
+const tabListeners = new Set<() => void>()
+const tabKey = (userId: string) => `zolie-feed-tab:${userId}`
+function useStoredTab(userId: string | undefined): FeedTab | null {
+  return useSyncExternalStore(
+    (cb) => {
+      tabListeners.add(cb)
+      return () => tabListeners.delete(cb)
+    },
+    () => {
+      if (!userId) return null
+      try {
+        const v = localStorage.getItem(tabKey(userId))
+        return v === "for_you" || v === "following" ? v : null
+      } catch {
+        return null
+      }
+    },
+    () => null,
+  )
+}
+function storeTab(userId: string, tab: FeedTab) {
+  try {
+    localStorage.setItem(tabKey(userId), tab)
+  } catch {}
+  tabListeners.forEach((l) => l())
+}
+
 export function HomeFeed({ mode }: { mode: "home" | "public" }) {
   const { t, locale } = useLocale()
-  const key = mode === "home" ? keys.feedHome : keys.feedPublic
+  const me = useMaybeMe()
+  // Tabs only when the discovery release answers; until then today's feed is "For you" with no tab bar
+  const discovery = useDiscovery()
+  const stored = useStoredTab(me?.id)
+  const tab: FeedTab | null =
+    mode === "home" && discovery.available
+      ? (stored ?? ((me?.followingCount ?? 0) < LOW_FOLLOW ? "for_you" : "following"))
+      : null
+  const key = tab ? ([...keys.feedHome, tab] as const) : mode === "home" ? keys.feedHome : keys.feedPublic
   const fetchPage = (cursor: string | null) =>
-    mode === "home" ? api.feed.home({ cursor, limit: PAGE }) : api.feed.public({ cursor, limit: PAGE })
+    mode === "home"
+      ? api.feed.home({ cursor, limit: PAGE, ...(tab ? { tab } : {}) })
+      : api.feed.public({ cursor, limit: PAGE })
   const list = useCursorList<PostResponse>(key, fetchPage)
   const firstLoad = useFirstLoad(!list.isLoading && list.items.length > 0)
   useFeedScrollRestore(mode, !list.isLoading && list.items.length > 0)
@@ -88,7 +128,6 @@ export function HomeFeed({ mode }: { mode: "home" | "public" }) {
 
   // Live: new posts are fetched once and wait behind the pill; removed posts leave every cached list
   const live = useLiveEvents()
-  const me = useMaybeMe()
   const postCache = usePostCache()
   const [incoming, setIncoming] = useState<PostResponse[]>([])
   const asked = useRef(new Set<string>())
@@ -116,8 +155,9 @@ export function HomeFeed({ mode }: { mode: "home" | "public" }) {
 
   // Fallback without live events: compare a fresh first page with what's on screen
   const head = useApi(
-    !live && list.items.length > 0 ? [`${key[0]}-head`] : null,
-    () => (mode === "home" ? api.feed.home({ limit: PAGE }) : api.feed.public({ limit: PAGE })),
+    !live && list.items.length > 0 ? [`${key[0]}-head`, tab] : null,
+    () =>
+      mode === "home" ? api.feed.home({ limit: PAGE, ...(tab ? { tab } : {}) }) : api.feed.public({ limit: PAGE }),
     { refreshInterval: 20_000, revalidateOnFocus: true, revalidateOnMount: false, dedupingInterval: 5_000 },
   )
   const polled = useMemo(() => {
@@ -141,6 +181,18 @@ export function HomeFeed({ mode }: { mode: "home" | "public" }) {
 
   return (
     <section aria-label={t({ en: "Feed", km: "ព័ត៌មាន" })} className="relative flex flex-col gap-5">
+      {tab && me && (
+        <SegmentedTabs<FeedTab>
+          ariaLabel={t({ en: "Feed", km: "ព័ត៌មាន" })}
+          value={tab}
+          onChange={(next) => storeTab(me.id, next)}
+          controls="feed-list"
+          items={[
+            { id: "for_you", label: t({ en: "For you", km: "សម្រាប់អ្នក" }), lang: locale },
+            { id: "following", label: t({ en: "Following", km: "កំពុងតាមដាន" }), lang: locale },
+          ]}
+        />
+      )}
       {showPill && (
         <div className="pointer-events-none sticky top-[72px] z-20 -mb-14 flex justify-center md:top-4">
           <button
@@ -169,8 +221,13 @@ export function HomeFeed({ mode }: { mode: "home" | "public" }) {
       ) : (
         <>
           {posts.map((p, i) => (
-            <FeedItem key={p.id} post={p} index={i} firstLoad={firstLoad} onChange={onChange} onRemove={onRemove} />
+            <Fragment key={p.id}>
+              <FeedItem post={p} index={i} firstLoad={firstLoad} onChange={onChange} onRemove={onRemove} />
+              {/* First run: suggestions after post 3 for low-follow accounts (renders nothing otherwise) */}
+              {mode === "home" && i === 2 && <SuggestedRow />}
+            </Fragment>
           ))}
+          {mode === "home" && posts.length < 3 && <SuggestedRow />}
           <ListFooter
             list={list}
             skeleton={<PostCardSkeletonItem />}

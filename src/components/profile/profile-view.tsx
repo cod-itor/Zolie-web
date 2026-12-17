@@ -39,6 +39,7 @@ import {
 } from "lucide-react"
 
 import { ShareDialog } from "@/components/feed/share-dialog"
+import { StoryHighlightsRow } from "@/components/stories/story-highlights"
 import { useAuthGate } from "@/components/guest/auth-gate"
 import { MobileHeader } from "@/components/layout/mobile-header"
 import { ReportDialog } from "@/components/report/report-flow"
@@ -297,7 +298,12 @@ export function ProfileHeader({
           />
         )}
         {profile.isMe && (
-          <Button variant="glass" size="sm" className="absolute right-3 bottom-3 press bg-black/45" asChild>
+          <Button
+            variant="glass"
+            size="sm"
+            className="absolute right-3 bottom-3 press bg-black/45 max-md:h-11 max-md:px-4"
+            asChild
+          >
             <Link href="/settings/profile">
               <Pencil /> {t({ en: "Edit cover", km: "កែក្របខាងលើ" })}
             </Link>
@@ -377,8 +383,8 @@ export function ProfileHeader({
         {visible && profile.bio && (
           <p className="mt-3 max-w-[560px] text-body-m whitespace-pre-line text-foreground">{profile.bio}</p>
         )}
-        {/* Story highlights (B's circles) — behind a capability check until the backend has highlights */}
-        {visible && ACCOUNT_FEATURES.highlights && <div className="mt-4" data-slot="profile-highlights" />}
+        {/* Story highlights (B's row; renders nothing until the highlights API exists) */}
+        {visible && <StoryHighlightsRow userId={profile.id} isMe={profile.isMe} />}
 
         <dl className="mt-3 flex flex-wrap gap-x-6 gap-y-1 text-body-m" lang={locale}>
           <Stat n={profile.postCount} label={t({ en: profile.postCount === 1 ? "post" : "posts", km: "ការបង្ហោះ" })} />
@@ -528,7 +534,10 @@ function Stat({ n, label, href }: { n: number; label: string; href?: string }) {
       <dt className="sr-only">{label}</dt>
       <dd>
         {href ? (
-          <Link href={href} className="rounded-sm outline-none hover:underline focus-visible:shadow-focus">
+          <Link
+            href={href}
+            className="rounded-sm outline-none hover:underline focus-visible:shadow-focus max-md:-my-3 max-md:inline-flex max-md:min-h-11 max-md:items-center"
+          >
             {body}
           </Link>
         ) : (

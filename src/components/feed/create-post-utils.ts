@@ -19,7 +19,8 @@ export const MEDIA_RULES: Record<PostType, { kinds: MediaKind[]; min: number; ma
   photo: { kinds: ["image"], min: 1, max: 1 },
   video: { kinds: ["video"], min: 1, max: 1 },
   audio: { kinds: ["audio"], min: 1, max: 1 },
-  carousel: { kinds: ["image", "video"], min: 2, max: MAX_CAROUSEL },
+  // "Photos" in the UI: 1–10 photos/videos (posted as photo, video or carousel)
+  carousel: { kinds: ["image", "video"], min: 1, max: MAX_CAROUSEL },
 }
 
 export const acceptFor = (type: PostType) =>
@@ -52,6 +53,8 @@ export interface Draft {
   placeId: string | null
   soundId: string | null
   taggedUserIds: string[]
+  /** mediaId → alt text (only this post's media) */
+  altTexts?: Record<string, string>
 }
 
 /** The first problem with the draft, or null when it can be posted. */
@@ -75,7 +78,7 @@ export function draftProblem(d: Draft): Copy | null {
       return { en: "This file type doesn’t fit this post.", km: "ប្រភេទឯកសារនេះមិនត្រូវនឹងការបង្ហោះនេះទេ។" }
     if (d.media.length < rule.min)
       return d.type === "carousel"
-        ? { en: "Add at least 2 photos or videos.", km: "បន្ថែមរូបថត ឬវីដេអូយ៉ាងហោចណាស់ ២។" }
+        ? { en: "Add a photo or video.", km: "បន្ថែមរូបថត ឬវីដេអូ។" }
         : d.type === "audio"
           ? { en: "Add an audio file.", km: "បន្ថែមឯកសារសំឡេង។" }
           : d.type === "video"
@@ -86,11 +89,17 @@ export function draftProblem(d: Draft): Copy | null {
   return null
 }
 
+/** "Photos" posts as photo (1 image), video (1 video) or carousel (2–10). */
+export function postTypeFor(d: Pick<Draft, "type" | "media">): Draft["type"] {
+  if (d.type !== "carousel" || d.media.length !== 1) return d.type
+  return d.media[0].kind === "video" ? "video" : "photo"
+}
+
 /** Body for POST /posts. `now` is injected for tests. */
 export function buildCreateRequest(d: Draft, now = Date.now()): CreatePostRequest {
   const caption = d.caption.trim()
   const body: CreatePostRequest = {
-    type: d.type,
+    type: postTypeFor(d),
     visibility: d.visibility,
     commentsEnabled: d.commentsEnabled,
   }
@@ -105,13 +114,23 @@ export function buildCreateRequest(d: Draft, now = Date.now()): CreatePostReques
       ...(hours ? { endsAt: new Date(now + hours * 3_600_000).toISOString() } : {}),
     }
   }
-  if (d.type === "text") {
+  // Background only when picked and the text is short enough to be a poster
+  if (d.type === "text" && d.textBackground !== "none" && caption.length <= 150) {
     body.textBackground = d.textBackground
     body.textStyle = d.textStyle
   }
   if (d.placeId) body.placeId = d.placeId
   if (d.soundId) body.soundId = d.soundId
   if (d.taggedUserIds.length) body.taggedUserIds = d.taggedUserIds
+  if (d.altTexts) {
+    const mine = new Set(d.media.map((m) => m.mediaId))
+    const alt = Object.fromEntries(
+      Object.entries(d.altTexts)
+        .map(([id, text]) => [id, text.trim().slice(0, 300)] as const)
+        .filter(([id, text]) => mine.has(id) && text.length > 0),
+    )
+    if (Object.keys(alt).length) body.altTexts = alt
+  }
   return body
 }
 

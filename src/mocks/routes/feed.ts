@@ -109,10 +109,10 @@ export const routes: MockRoute[] = [
       visibility: body.visibility ?? "public",
       author: me(),
       // Demo uploads have no server copy; show demo photos in their place
-      media: (body.mediaIds ?? []).map((_, i) =>
+      media: (body.mediaIds ?? []).map((mediaId, i) =>
         body.type === "audio"
           ? { id: newId("a300"), kind: "audio", url: null, width: null, height: null, durationMs: 30_000 }
-          : img(demoPhotos[i % demoPhotos.length]),
+          : { ...img(demoPhotos[i % demoPhotos.length]), altText: body.altTexts?.[mediaId] ?? null },
       ),
       poll:
         body.type === "poll" && body.poll

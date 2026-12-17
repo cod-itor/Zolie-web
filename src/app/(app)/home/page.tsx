@@ -2,6 +2,7 @@ import type { Metadata } from "next"
 
 import { Composer } from "@/components/feed/composer"
 import { HomeFeed } from "@/components/feed/feed-view"
+import { WelcomeCard } from "@/components/feed/first-run"
 import { Greeting } from "@/components/feed/greeting"
 import { StoriesStrip } from "@/components/feed/stories-strip"
 import { MobileHomeHeader } from "@/components/layout/mobile-header"
@@ -18,6 +19,7 @@ export default function HomePage() {
           <div className="hidden md:block">
             <Greeting />
           </div>
+          <WelcomeCard />
           {/* Stories sit in the right rail on wide screens */}
           <StoriesStrip className="xl:hidden" />
           <div className="hidden md:block">

@@ -160,9 +160,9 @@ export function ComposerSkeleton() {
         <Skeleton className="h-12 flex-1 rounded-full" />
       </div>
       <div className="flex gap-1.5 overflow-hidden">
-        {Array.from({ length: 5 }, (_, i) => (
-          <Skeleton key={i} className="h-9 w-20 shrink-0 rounded-full" />
-        ))}
+        <Skeleton className="h-9 w-32 shrink-0 rounded-full" />
+        <Skeleton className="h-9 w-20 shrink-0 rounded-full" />
+        <Skeleton className="h-9 w-20 shrink-0 rounded-full" />
       </div>
     </div>
   )
@@ -255,21 +255,30 @@ export function PostDetailSkeleton() {
 
 // ── Search ─────────────────────────────────────────────────────────
 
+/** Explore (empty search): chip row, people row, mosaic — as components/search/explore.tsx lays it out. */
 export function DiscoverSkeleton() {
   return (
-    <div className="mt-6 grid gap-6 lg:grid-cols-2" aria-hidden="true">
-      <section className="rounded-[24px] border border-line bg-surface p-2">
-        <div className="flex h-[46px] items-center px-3 pt-3 pb-2">
-          <Skeleton className="h-5 w-28 rounded-full" />
-        </div>
-        <RowsSkeleton bare count={3} />
-      </section>
-      <section className="rounded-[24px] border border-line bg-surface p-2">
-        <div className="flex h-[46px] items-center px-3 pt-3 pb-2">
-          <Skeleton className="h-5 w-36 rounded-full" />
-        </div>
-        <ChipsSkeleton />
-      </section>
+    <div className="mt-4 flex flex-col gap-5" aria-hidden="true">
+      <div className="-mx-4 flex gap-2 overflow-hidden px-4 py-0.5">
+        {["w-24", "w-24", "w-28", "w-24", "w-20", "w-28"].map((w, i) => (
+          <Skeleton key={i} className={cn("h-9 shrink-0 rounded-full", w)} />
+        ))}
+      </div>
+      <div className="-mx-4 flex gap-3 overflow-hidden px-4">
+        {Array.from({ length: 7 }, (_, i) => (
+          <div key={i} className="flex w-[72px] shrink-0 flex-col items-center gap-1.5 p-1">
+            <Skeleton className="size-[60px] rounded-full" />
+            <Skeleton className="h-3 w-12 rounded-full" />
+          </div>
+        ))}
+      </div>
+      <div className="grid grid-flow-dense grid-cols-3 gap-1 sm:gap-2">
+        {Array.from({ length: 12 }, (_, i) => (
+          <div key={i} className={i === 4 ? "row-span-2" : "aspect-square"}>
+            <Skeleton className="size-full rounded-[6px] sm:rounded-[12px]" />
+          </div>
+        ))}
+      </div>
     </div>
   )
 }

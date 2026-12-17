@@ -6,10 +6,11 @@
  */
 import { useState } from "react"
 import dynamic from "next/dynamic"
-import { AudioLines, ChartColumn, Image as ImageIcon, Loader2, SquarePlay, Type } from "lucide-react"
+import { AudioLines, ChartColumn, Ellipsis, Image as ImageIcon, Loader2, Palette } from "lucide-react"
 
 import { UserAvatar } from "@/components/shared/user-avatar"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { useMaybeMe } from "@/lib/auth/session"
 import { useLocale, type Copy } from "@/lib/i18n/locale"
 import type { PostType } from "@/types/api"
@@ -22,12 +23,10 @@ const CreatePostForm = dynamic(() => import("./create-post-form").then((m) => m.
   ),
 })
 
-const QUICK: { type: PostType; label: Copy; icon: typeof Type; tone: string }[] = [
-  { type: "photo", label: { en: "Photo", km: "រូបថត" }, icon: ImageIcon, tone: "text-mekong" },
-  { type: "video", label: { en: "Video", km: "វីដេអូ" }, icon: SquarePlay, tone: "text-pink" },
+// The input itself starts a text post; quick actions cover the rest (Audio and backgrounds under More)
+const QUICK: { type: PostType; label: Copy; icon: typeof ImageIcon; tone: string }[] = [
+  { type: "photo", label: { en: "Photo/video", km: "រូបថត/វីដេអូ" }, icon: ImageIcon, tone: "text-mekong" },
   { type: "poll", label: { en: "Poll", km: "ស្ទង់មតិ" }, icon: ChartColumn, tone: "text-sun" },
-  { type: "audio", label: { en: "Audio", km: "សំឡេង" }, icon: AudioLines, tone: "text-brand-text" },
-  { type: "text", label: { en: "Text", km: "អត្ថបទ" }, icon: Type, tone: "text-foreground" },
 ]
 
 export function Composer() {
@@ -35,9 +34,11 @@ export function Composer() {
   const { t, locale } = useLocale()
   const [open, setOpen] = useState(false)
   const [type, setType] = useState<PostType>("text")
+  const [background, setBackground] = useState<string | undefined>(undefined)
   if (!me) return null
-  const start = (next: PostType) => {
+  const start = (next: PostType, bg?: string) => {
     setType(next)
+    setBackground(bg)
     setOpen(true)
   }
   const firstName = me.displayName.split(" ")[0]
@@ -70,6 +71,26 @@ export function Composer() {
             {t(q.label)}
           </button>
         ))}
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <button
+              type="button"
+              lang={locale}
+              className="flex h-9 shrink-0 press items-center gap-1.5 rounded-full px-3 text-label-m text-muted-foreground transition-colors outline-none hover:bg-subtle focus-visible:shadow-focus"
+            >
+              <Ellipsis className="size-5" strokeWidth={1.8} />
+              {t({ en: "More", km: "ច្រើនទៀត" })}
+            </button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="start" lang={locale}>
+            <DropdownMenuItem onSelect={() => start("audio")}>
+              <AudioLines className="text-brand-text" /> {t({ en: "Audio", km: "សំឡេង" })}
+            </DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => start("text", "sunrise")}>
+              <Palette className="text-pink" /> {t({ en: "Text on a background", km: "អត្ថបទលើផ្ទៃខាងក្រោយ" })}
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
       </div>
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent size="lg" className="gap-0">
@@ -82,7 +103,15 @@ export function Composer() {
               })}
             </DialogDescription>
           </DialogHeader>
-          {open && <CreatePostForm key={type} initialType={type} onDone={() => setOpen(false)} className="pt-2" />}
+          {open && (
+            <CreatePostForm
+              key={`${type}-${background ?? ""}`}
+              initialType={type}
+              initialBackground={background}
+              onDone={() => setOpen(false)}
+              className="pt-2"
+            />
+          )}
         </DialogContent>
       </Dialog>
     </section>

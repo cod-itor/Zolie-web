@@ -213,3 +213,8 @@ export function applyLivePoll(
     }),
   }
 }
+
+/** Text posts are posters (text on a background) only when the author picked a background and the text is short. */
+export const POSTER_MAX = 150
+export const isPoster = (p: Pick<PostResponse, "type" | "textBackground" | "caption">) =>
+  p.type === "text" && !!p.textBackground?.trim() && (p.caption?.trim().length ?? 0) <= POSTER_MAX

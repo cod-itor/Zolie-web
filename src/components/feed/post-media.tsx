@@ -83,7 +83,7 @@ export function SinglePhoto({
     >
       <RemoteImage
         src={item.url}
-        alt={alt}
+        alt={item.altText || alt}
         fill
         priority={priority}
         sizes={SIZES}
@@ -140,7 +140,7 @@ export function Carousel({
               ) : (
                 <RemoteImage
                   src={m.url}
-                  alt=""
+                  alt={m.altText ?? ""}
                   fill
                   sizes={SIZES}
                   className="object-cover"

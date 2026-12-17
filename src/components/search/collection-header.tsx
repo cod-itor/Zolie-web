@@ -61,7 +61,9 @@ export function PostTile({
   const { mutate } = useSWRConfig()
   const first = post.media[0]
   const warm = () => void mutate(keys.post(post.id), post, { revalidate: false })
-  const bg = textBackground(post.textBackground)
+  const bg = post.textBackground?.trim()
+    ? textBackground(post.textBackground)
+    : { className: "bg-subtle", color: undefined }
   return (
     <li style={style} className={style ? "animate-enter stagger" : undefined}>
       <Link
@@ -90,7 +92,7 @@ export function PostTile({
               ) : (
                 <RemoteImage
                   src={first.url}
-                  alt=""
+                  alt={first.altText ?? ""}
                   fill
                   priority={priority}
                   sizes="(min-width: 768px) 280px, 50vw"
@@ -104,7 +106,10 @@ export function PostTile({
               >
                 <span
                   lang={/[ក-៿]/.test(post.caption ?? "") ? "km" : undefined}
-                  className="line-clamp-5 text-label-m break-words text-white drop-shadow-sm"
+                  className={cn(
+                    "line-clamp-5 text-label-m break-words",
+                    post.textBackground?.trim() ? "text-white drop-shadow-sm" : "text-foreground",
+                  )}
                 >
                   {post.caption}
                 </span>

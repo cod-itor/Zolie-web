@@ -9,10 +9,11 @@ import Link from "next/link"
 import { Check, ChevronRight, Flame, Hash, Search } from "lucide-react"
 
 import { openChatWindow } from "@/components/messages/chat-dock"
-import { PanelHeader } from "@/components/shared/bits"
+import { FollowButton } from "@/components/profile/follow-button"
+import { PanelHeader, VerifiedBadge } from "@/components/shared/bits"
 import { UserAvatar } from "@/components/shared/user-avatar"
 import { Skeleton } from "@/components/ui/skeleton"
-import { api } from "@/lib/api"
+import { api, isApiError } from "@/lib/api"
 import { prefetch, useApi } from "@/lib/api/hooks"
 import { keys } from "@/lib/api/keys"
 import { useSession } from "@/lib/auth/session"
@@ -146,7 +147,66 @@ export function StoriesPanel() {
   )
 }
 
-/** People you chat with (first page of the inbox), online first. No "suggested users" endpoint exists. */
+/**
+ * People you might like (GET /users/suggested): 5 rows with a one-line reason and a Follow button.
+ * Hidden while loading fails, when the API isn't there yet, or when there's nobody to suggest.
+ */
+// Older servers answer 404: remember that for this page session instead of asking on every page
+let suggestedMissing = false
+
+export function SuggestedPanel() {
+  const { t } = useLocale()
+  const { data, isLoading, error } = useApi(
+    suggestedMissing ? null : ["users-suggested", 5],
+    () =>
+      api.users.suggested(5).catch((e: unknown) => {
+        if (isApiError(e) && e.status === 404) suggestedMissing = true
+        throw e
+      }),
+    { revalidateOnFocus: false, shouldRetryOnError: false },
+  )
+  if (isLoading) return <PanelSkeleton rows={3} round />
+  const people = (data?.items ?? []).filter((it) => it.user.followStatus !== "following").slice(0, 5)
+  if (error || people.length === 0) return null
+  return (
+    <section aria-labelledby="suggested-h" className="flex flex-col gap-3">
+      <PanelHeader title={<span id="suggested-h">{t({ en: "Suggested for you", km: "ណែនាំសម្រាប់អ្នក" })}</span>} />
+      <ul className="flex flex-col gap-1">
+        {people.map((it) => (
+          <li key={it.user.id} className="flex items-center gap-3 rounded-[14px] px-2 py-1.5">
+            <Link
+              href={`/u/${it.user.username}`}
+              onPointerEnter={() => prefetch(keys.profile(it.user.username), () => api.users.profile(it.user.username))}
+              className="flex min-w-0 flex-1 items-center gap-3 rounded-[10px] outline-none focus-visible:shadow-focus"
+            >
+              <UserAvatar src={it.user.avatarUrl} alt="" size={36} />
+              <span className="min-w-0 flex-1">
+                <span className="flex items-center gap-1">
+                  <span className="truncate text-title-s">{it.user.displayName}</span>
+                  {(it.user.isVerified || it.user.verified) && <VerifiedBadge className="size-3.5" />}
+                </span>
+                <span className="block truncate text-caption text-muted-foreground">
+                  {it.reason === "mutual" && it.mutualName
+                    ? t({ en: `Followed by ${it.mutualName}`, km: `តាមដានដោយ ${it.mutualName}` })
+                    : it.reasonLabel}
+                </span>
+              </span>
+            </Link>
+            <FollowButton
+              size="sm"
+              userId={it.user.id}
+              name={it.user.displayName}
+              status={it.user.followStatus ?? "none"}
+              followsMe={it.reason === "follows_you"}
+            />
+          </li>
+        ))}
+      </ul>
+    </section>
+  )
+}
+
+/** People you chat with (first page of the inbox), online first. */
 export function ContactsPanel() {
   const { t } = useLocale()
   const { data, isLoading, error } = useApi(["rail-contacts"], () => api.conversations.list("inbox", { limit: 12 }))

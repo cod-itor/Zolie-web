@@ -17,7 +17,7 @@ import {
   AudioLines,
   ChartColumn,
   Image as ImageIcon,
-  LayoutGrid,
+  ChevronDown,
   Loader2,
   SlidersHorizontal,
   Music,
@@ -59,13 +59,13 @@ import {
   type PollDuration,
 } from "./create-post-utils"
 import { useInsertNewPost } from "./feed-cache"
-import { TEXT_BACKGROUNDS, TEXT_STYLES, textBackground, textStyleClass } from "./post-utils"
+import { POSTER_MAX, TEXT_BACKGROUNDS, TEXT_STYLES, textBackground, textStyleClass } from "./post-utils"
 import { VisibilityPicker } from "./visibility-picker"
 
 const TYPES: { type: PostType; label: Copy; icon: typeof Type }[] = [
   { type: "text", label: { en: "Text", km: "អត្ថបទ" }, icon: Type },
-  { type: "photo", label: { en: "Photo", km: "រូបថត" }, icon: ImageIcon },
-  { type: "carousel", label: { en: "Carousel", km: "រូបច្រើន" }, icon: LayoutGrid },
+  // "Photos" takes 1–10 photos/videos; it posts as photo, video or carousel depending on what was added
+  { type: "carousel", label: { en: "Photos", km: "រូបថត" }, icon: ImageIcon },
   { type: "video", label: { en: "Video", km: "វីដេអូ" }, icon: Video },
   { type: "poll", label: { en: "Poll", km: "ស្ទង់មតិ" }, icon: ChartColumn },
   { type: "audio", label: { en: "Audio", km: "សំឡេង" }, icon: AudioLines },
@@ -113,10 +113,13 @@ interface Upload {
 
 export function CreatePostForm({
   initialType = "photo",
+  initialBackground,
   onDone,
   className,
 }: {
   initialType?: PostType
+  /** Start a text post on a background (composer "More → Background") */
+  initialBackground?: string
   onDone?: () => void
   className?: string
 }) {
@@ -125,10 +128,12 @@ export function CreatePostForm({
   const { t, locale } = useLocale()
   const insertNewPost = useInsertNewPost()
 
-  const [type, setType] = useState<PostType>(initialType)
+  const [type, setType] = useState<PostType>(initialType === "photo" ? "carousel" : initialType)
+  const [moreOpen, setMoreOpen] = useState(!!initialBackground)
   const [visibility, setVisibility] = useState<Visibility>("public")
   const [caption, setCaption] = useState("")
-  const [bg, setBg] = useState<string>(TEXT_BACKGROUNDS[0].id)
+  // Plain text by default; a background is opt-in and only for short text
+  const [bg, setBg] = useState<string>(initialBackground ?? "none")
   const [style, setStyle] = useState<string>(TEXT_STYLES[0].id)
   const [uploads, setUploads] = useState<Upload[]>([])
   const [options, setOptions] = useState(["", ""])
@@ -177,6 +182,12 @@ export function CreatePostForm({
     placeId: place?.id ?? null,
     soundId: sound?.id ?? null,
     taggedUserIds: tagged.map((u) => u.id),
+    // Alt text from the photo editor, keyed by the uploaded media id (non-empty, trimmed, ≤ 300)
+    altTexts: Object.fromEntries(
+      ready
+        .filter((u) => u.kind === "image" && u.edits?.altText.trim())
+        .map((u) => [u.mediaId!, u.edits!.altText.trim().slice(0, 300)]),
+    ),
   }
   const problem = draftProblem(draft)
 
@@ -368,6 +379,39 @@ export function CreatePostForm({
         ? t({ en: "What’s on your mind?", km: "តើអ្នកកំពុងគិតអ្វី?" })
         : t({ en: "Write a caption…", km: "សរសេរចំណងជើង…" })
 
+  const posterMode = bg !== "none" && caption.trim().length <= POSTER_MAX
+  const poster = type === "text" && posterMode
+  // One textarea for every type, so switching a text post between plain and poster keeps the caret
+  const captionBlock = (
+    <div
+      className={cn(
+        "transition-[background,padding] duration-standard",
+        poster && "flex min-h-[220px] items-center justify-center rounded-lg px-6 py-8",
+        poster && textBackground(bg).className,
+      )}
+    >
+      <textarea
+        value={caption}
+        maxLength={MAX_CAPTION}
+        rows={type === "poll" ? 2 : 3}
+        onChange={(e) => setCaption(e.target.value)}
+        aria-label={captionLabel}
+        placeholder={captionLabel}
+        autoFocus={type === "text"}
+        lang={/[\u1780-\u17FF]/.test(caption) ? "km" : undefined}
+        className={cn(
+          "field-sizing-content w-full resize-none outline-none",
+          poster
+            ? cn(
+                "max-h-80 max-w-[540px] bg-transparent text-center text-[22px]/[30px] text-white caret-white drop-shadow-sm placeholder:text-white/70",
+                textStyleClass(style),
+              )
+            : "min-h-20 rounded-[18px] border border-line bg-surface px-4 py-3 text-body-l placeholder:text-faint focus:border-primary focus:shadow-focus",
+        )}
+      />
+    </div>
+  )
+
   return (
     <div className={cn("flex flex-col gap-4", className)}>
       {editorOpen && (
@@ -417,91 +461,24 @@ export function CreatePostForm({
         />
       </div>
 
-      {/* Text post: live preview on the background */}
-      {type === "text" ? (
-        <div className="flex animate-fade-in flex-col gap-3">
-          <div
-            className={cn(
-              "flex min-h-[220px] items-center justify-center rounded-lg px-6 py-8 transition-[background] duration-standard",
-              textBackground(bg).className,
-            )}
-          >
-            <textarea
-              value={caption}
-              maxLength={MAX_CAPTION}
-              onChange={(e) => setCaption(e.target.value)}
-              aria-label={captionLabel}
-              placeholder={captionLabel}
-              autoFocus
-              rows={2}
-              lang={/[ក-៿]/.test(caption) ? "km" : undefined}
-              className={cn(
-                "field-sizing-content max-h-80 w-full max-w-[540px] resize-none bg-transparent text-center text-[22px]/[30px] text-white caret-white drop-shadow-sm outline-none placeholder:text-white/70",
-                textStyleClass(style),
-              )}
-            />
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            {TEXT_BACKGROUNDS.map((b) => (
-              <button
-                key={b.id}
-                type="button"
-                aria-label={b.label}
-                aria-pressed={bg === b.id}
-                onClick={() => setBg(b.id)}
-                className={cn(
-                  "size-8 press rounded-full outline-none focus-visible:shadow-focus",
-                  b.className,
-                  bg === b.id && "ring-2 ring-primary ring-offset-2 ring-offset-surface",
-                )}
-              />
-            ))}
-            <span className="mx-1 h-6 w-px bg-line" aria-hidden="true" />
-            {TEXT_STYLES.map((s) => (
-              <button
-                key={s.id}
-                type="button"
-                aria-pressed={style === s.id}
-                onClick={() => setStyle(s.id)}
-                lang={locale}
-                className={cn(
-                  "h-8 press rounded-full border px-3 text-label-m outline-none focus-visible:shadow-focus",
-                  style === s.id
-                    ? "border-primary bg-brand-soft text-on-soft"
-                    : "border-line-default text-muted-foreground",
-                )}
-              >
-                {t(s.label)}
-              </button>
-            ))}
-          </div>
-        </div>
-      ) : (
-        <label className="flex flex-col gap-1.5">
-          <span className="sr-only">{captionLabel}</span>
-          <textarea
-            value={caption}
-            maxLength={MAX_CAPTION}
-            rows={type === "poll" ? 2 : 3}
-            onChange={(e) => setCaption(e.target.value)}
-            placeholder={captionLabel}
-            lang={/[ក-៿]/.test(caption) ? "km" : undefined}
-            className="field-sizing-content min-h-20 resize-none rounded-[18px] border border-line bg-surface px-4 py-3 text-body-l outline-none placeholder:text-faint focus:border-primary focus:shadow-focus"
-          />
-        </label>
-      )}
+      {rule.max === 0 && captionBlock}
 
       {/* Uploads */}
       {rule.max > 0 && (
         <div className="flex animate-fade-in flex-col gap-3">
           {uploads.length > 0 && (
-            <ul className={cn("grid gap-2", type === "carousel" ? "grid-cols-3 sm:grid-cols-4" : "grid-cols-1")}>
+            <ul
+              className={cn(
+                "grid gap-2",
+                type === "carousel" && uploads.length > 1 ? "grid-cols-3 sm:grid-cols-4" : "grid-cols-1",
+              )}
+            >
               {uploads.map((u, i) => (
                 <UploadTile
                   key={u.key}
                   upload={u}
                   index={i}
-                  wide={type !== "carousel"}
+                  wide={type !== "carousel" || uploads.length === 1}
                   onRemove={discard}
                   onRetry={retry}
                   onEdit={() => openEditor(i)}
@@ -584,6 +561,8 @@ export function CreatePostForm({
           />
         </div>
       )}
+
+      {rule.max > 0 && captionBlock}
 
       {/* Poll */}
       {type === "poll" && (
@@ -688,12 +667,98 @@ export function CreatePostForm({
         </p>
       )}
 
-      <label className="flex items-center justify-between gap-3 border-t border-line pt-4">
-        <span lang={locale} className="text-label-m">
-          {t({ en: "Allow comments", km: "អនុញ្ញាតមតិ" })}
-        </span>
-        <Switch checked={commentsEnabled} onCheckedChange={setCommentsEnabled} />
-      </label>
+      {/* More options */}
+      <div className="border-t border-line pt-3">
+        <button
+          type="button"
+          aria-expanded={moreOpen}
+          onClick={() => setMoreOpen((o) => !o)}
+          lang={locale}
+          className="flex h-9 w-full items-center justify-between rounded-full px-1 text-label-m text-muted-foreground outline-none hover:text-foreground focus-visible:shadow-focus"
+        >
+          {t({ en: "More options", km: "ជម្រើសបន្ថែម" })}
+          <ChevronDown
+            className={cn("size-4 transition-transform duration-standard ease-enter", moreOpen && "rotate-180")}
+            aria-hidden="true"
+          />
+        </button>
+        <div className="collapsible" data-collapsed={!moreOpen}>
+          <div className="flex min-h-0 flex-col gap-4 overflow-hidden">
+            {type === "text" && (
+              <div className="flex flex-col gap-2 pt-2">
+                <span lang={locale} className="text-label-m">
+                  {t({ en: "Background", km: "ផ្ទៃខាងក្រោយ" })}
+                </span>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    aria-pressed={bg === "none"}
+                    onClick={() => setBg("none")}
+                    lang={locale}
+                    className={cn(
+                      "h-8 press rounded-full border px-3 text-label-m outline-none focus-visible:shadow-focus",
+                      bg === "none"
+                        ? "border-primary bg-brand-soft text-on-soft"
+                        : "border-line-default text-muted-foreground",
+                    )}
+                  >
+                    {t({ en: "None", km: "គ្មាន" })}
+                  </button>
+                  {TEXT_BACKGROUNDS.map((b) => (
+                    <button
+                      key={b.id}
+                      type="button"
+                      aria-label={b.label}
+                      aria-pressed={bg === b.id}
+                      onClick={() => setBg(b.id)}
+                      className={cn(
+                        "size-8 press rounded-full outline-none focus-visible:shadow-focus",
+                        b.className,
+                        bg === b.id && "ring-2 ring-primary ring-offset-2 ring-offset-surface",
+                      )}
+                    />
+                  ))}
+                </div>
+                {bg !== "none" && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    {TEXT_STYLES.map((st) => (
+                      <button
+                        key={st.id}
+                        type="button"
+                        aria-pressed={style === st.id}
+                        onClick={() => setStyle(st.id)}
+                        lang={locale}
+                        className={cn(
+                          "h-8 press rounded-full border px-3 text-label-m outline-none focus-visible:shadow-focus",
+                          style === st.id
+                            ? "border-primary bg-brand-soft text-on-soft"
+                            : "border-line-default text-muted-foreground",
+                        )}
+                      >
+                        {t(st.label)}
+                      </button>
+                    ))}
+                  </div>
+                )}
+                {bg !== "none" && !posterMode && (
+                  <p lang={locale} className="text-caption text-faint">
+                    {t({
+                      en: `Backgrounds are for short text (up to ${POSTER_MAX} characters). Longer posts show as plain text.`,
+                      km: `ផ្ទៃខាងក្រោយសម្រាប់អត្ថបទខ្លី (រហូតដល់ ${POSTER_MAX} តួអក្សរ)។`,
+                    })}
+                  </p>
+                )}
+              </div>
+            )}
+            <label className="flex items-center justify-between gap-3 pt-2 pb-1">
+              <span lang={locale} className="text-label-m">
+                {t({ en: "Allow comments", km: "អនុញ្ញាតមតិ" })}
+              </span>
+              <Switch checked={commentsEnabled} onCheckedChange={setCommentsEnabled} />
+            </label>
+          </div>
+        </div>
+      </div>
 
       <div className="flex items-center justify-between gap-3">
         <p

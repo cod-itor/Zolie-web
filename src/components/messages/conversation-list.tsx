@@ -105,7 +105,8 @@ export function ConversationList({ activeId }: { activeId?: string }) {
   const register = useFlip(items.map((c) => c.id).join())
 
   const counts: Partial<Record<ConversationFolder, number>> = {
-    unread: unread.items.length,
+    // The open chat is being read right now: never counted as unread
+    unread: unread.items.filter((c) => c.id !== activeId).length,
     requests: requests.items.length,
   }
 
