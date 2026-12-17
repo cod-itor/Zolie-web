@@ -1,9 +1,8 @@
 import type { Metadata } from "next"
-import Link from "next/link"
 
 import { Logo } from "@/components/brand/logo"
 import { LotusBand } from "@/components/brand/lotus"
-import { Button } from "@/components/ui/button"
+import { NotFoundActions } from "@/components/layout/not-found-actions"
 
 export const metadata: Metadata = { title: "Page not found" }
 
@@ -25,12 +24,7 @@ export default function NotFound() {
           It may have moved, or the link has a typo. Let’s get you back somewhere familiar.
         </p>
         <div className="mt-7 flex flex-wrap justify-center gap-3">
-          <Button size="lg" asChild>
-            <Link href="/home">Go to your feed</Link>
-          </Button>
-          <Button size="lg" variant="outline" asChild>
-            <Link href="/">Zolie home</Link>
-          </Button>
+          <NotFoundActions />
         </div>
       </main>
       <LotusBand />

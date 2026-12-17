@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next"
 import localFont from "next/font/local"
 
+import { SIDEBAR_BOOT_SCRIPT } from "@/components/layout/sidebar-boot"
 import { Providers } from "@/components/providers"
 import "./globals.css"
 
@@ -47,6 +48,10 @@ export const viewport: Viewport = {
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html lang="en" suppressHydrationWarning className={`${jakarta.variable} ${kantumruy.variable} ${koulen.variable}`}>
+      <head>
+        {/* Restores the sidebar's expanded/collapsed state before the first paint (no layout jump) */}
+        <script dangerouslySetInnerHTML={{ __html: SIDEBAR_BOOT_SCRIPT }} />
+      </head>
       <body className="min-h-dvh">
         <Providers>{children}</Providers>
       </body>

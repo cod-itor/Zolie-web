@@ -2,6 +2,8 @@ import Image from "next/image"
 import { UserRound } from "lucide-react"
 import { cn } from "@/lib/utils"
 
+import { isRemote } from "@/lib/media"
+
 type Ring = "none" | "story" | "close-friends" | "seen"
 
 const ringClass: Record<Ring, string> = {
@@ -24,7 +26,8 @@ export function UserAvatar({
   className,
   priority,
 }: {
-  src: string
+  /** API avatarUrl (may be null) or a local path */
+  src: string | null | undefined
   alt: string
   size?: number
   ring?: Ring
@@ -35,7 +38,8 @@ export function UserAvatar({
   const hasRing = ring !== "none"
   const pad = hasRing ? Math.max(2, Math.round(size * 0.04)) : 0
   const gap = hasRing ? Math.max(2, Math.round(size * 0.04)) : 0
-  const dot = Math.max(10, Math.round(size * 0.26))
+  // Presence dot: proportional on small avatars, capped at 18px on big profile photos
+  const dot = Math.min(18, Math.max(10, Math.round(size * 0.26)))
   return (
     <span
       className={cn("relative inline-flex shrink-0 rounded-full", hasRing && ringClass[ring], className)}
@@ -46,7 +50,16 @@ export function UserAvatar({
         style={hasRing ? { boxShadow: `0 0 0 ${gap}px var(--zo-bg-surface)` } : undefined}
       >
         {src ? (
-          <Image src={src} alt={alt} fill sizes={`${size * 2}px`} priority={priority} className="object-cover" />
+          <Image
+            src={src}
+            alt={alt}
+            fill
+            sizes={`${size * 2}px`}
+            loading={priority ? "eager" : "lazy"}
+            fetchPriority={priority ? "high" : undefined}
+            unoptimized={isRemote(src)}
+            className="object-cover"
+          />
         ) : (
           // No photo yet: neutral placeholder instead of a broken image
           <span
@@ -61,7 +74,12 @@ export function UserAvatar({
       {online && (
         <span
           aria-label="Online"
-          className="absolute right-[2%] bottom-[2%] rounded-full border-2 border-surface bg-online"
+          className={cn(
+            "absolute rounded-full bg-online",
+            size >= 96
+              ? "right-[9%] bottom-[9%] border-[3px] border-surface"
+              : "right-[2%] bottom-[2%] border-2 border-surface",
+          )}
           style={{ width: dot, height: dot }}
         />
       )}
@@ -69,16 +87,28 @@ export function UserAvatar({
   )
 }
 
-export function AvatarStack({ srcs, size = 24, className }: { srcs: string[]; size?: number; className?: string }) {
+export function AvatarStack({
+  srcs,
+  size = 24,
+  className,
+}: {
+  srcs: (string | null | undefined)[]
+  size?: number
+  className?: string
+}) {
   return (
     <span className={cn("flex items-center", className)} aria-hidden="true">
       {srcs.map((s, i) => (
         <span
-          key={s + i}
+          key={(s ?? "none") + i}
           className="relative overflow-hidden rounded-full border-2 border-surface bg-subtle"
           style={{ width: size, height: size, marginLeft: i === 0 ? 0 : -size * 0.3 }}
         >
-          <Image src={s} alt="" fill sizes={`${size * 2}px`} className="object-cover" />
+          {s ? (
+            <Image src={s} alt="" fill sizes={`${size * 2}px`} unoptimized={isRemote(s)} className="object-cover" />
+          ) : (
+            <UserRound className="size-full p-[18%] text-faint" strokeWidth={1.6} />
+          )}
         </span>
       ))}
     </span>

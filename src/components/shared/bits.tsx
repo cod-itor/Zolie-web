@@ -91,16 +91,19 @@ export function ErrorState({
   description = "We couldn’t load this. Check your connection and try again — anything you wrote is saved.",
   onRetry,
   className,
+  icon = <WifiOff />,
 }: {
   title?: string
   description?: string
   onRetry?: () => void
   className?: string
+  /** Defaults to the offline icon; pass a neutral one for other errors */
+  icon?: React.ReactNode
 }) {
   return (
     <EmptyState
       className={className}
-      icon={<WifiOff />}
+      icon={icon}
       title={title}
       description={description}
       action={

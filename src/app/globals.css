@@ -336,6 +336,122 @@
   --text-km-label--font-weight: 500;
 
   --animate-progress: progress linear forwards;
+
+  /* ── Motion system ───────────────────────────────────────────────
+     Durations: micro 150ms (presses, toggles) · standard 220ms (enter, tabs) · large 320ms (sheets, pages)
+     Easings:   enter = ease-out · exit = ease-in · spring = gentle overshoot for interactive things
+     Everything animates transform/opacity only and collapses to instant under prefers-reduced-motion. */
+  --ease-enter: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-exit: cubic-bezier(0.4, 0, 1, 1);
+  --ease-spring: linear(
+    0,
+    0.21 6.3%,
+    0.66 15%,
+    1.02 25.1%,
+    1.12 31.4%,
+    1.13 35.3%,
+    1.09 42.3%,
+    0.99 57.4%,
+    0.98 66.6%,
+    1 87.8%,
+    1
+  );
+  --animate-enter: enter var(--motion-standard) var(--ease-enter) both;
+  --animate-enter-stagger: enter var(--motion-standard) var(--ease-enter) both;
+  --animate-fade-in: fade-in var(--motion-standard) var(--ease-enter) both;
+  --animate-scale-in: scale-in var(--motion-standard) var(--ease-enter) both;
+  --animate-pop: pop var(--motion-large) var(--ease-spring) both;
+  --animate-burst: burst 520ms var(--ease-enter) both;
+  --animate-bubble-in: bubble-in var(--motion-standard) var(--ease-spring) both;
+  --animate-shimmer: shimmer 1.4s linear infinite;
+  --animate-typing: typing 1.1s ease-in-out infinite;
+  --animate-slide-up: slide-up var(--motion-large) var(--ease-enter) both;
+  @keyframes enter {
+    from {
+      opacity: 0;
+      transform: translateY(8px);
+    }
+    to {
+      opacity: 1;
+      transform: none;
+    }
+  }
+  @keyframes fade-in {
+    from {
+      opacity: 0;
+    }
+    to {
+      opacity: 1;
+    }
+  }
+  @keyframes scale-in {
+    from {
+      opacity: 0;
+      transform: scale(0.96);
+    }
+    to {
+      opacity: 1;
+      transform: none;
+    }
+  }
+  @keyframes pop {
+    0% {
+      transform: scale(0.6);
+    }
+    100% {
+      transform: scale(1);
+    }
+  }
+  @keyframes burst {
+    0% {
+      opacity: 0.9;
+      transform: scale(0.4);
+    }
+    100% {
+      opacity: 0;
+      transform: scale(2.2);
+    }
+  }
+  @keyframes bubble-in {
+    from {
+      opacity: 0;
+      transform: translateY(6px) scale(0.92);
+    }
+    to {
+      opacity: 1;
+      transform: none;
+    }
+  }
+  @keyframes shimmer {
+    from {
+      transform: translateX(-100%);
+    }
+    to {
+      transform: translateX(100%);
+    }
+  }
+  @keyframes typing {
+    0%,
+    60%,
+    100% {
+      transform: translateY(0);
+      opacity: 0.45;
+    }
+    30% {
+      transform: translateY(-4px);
+      opacity: 1;
+    }
+  }
+  @keyframes slide-up {
+    from {
+      opacity: 0;
+      transform: translateY(24px);
+    }
+    to {
+      opacity: 1;
+      transform: none;
+    }
+  }
   @keyframes marquee {
     from {
       transform: translateX(0);
@@ -375,6 +491,76 @@
   background-clip: text;
   color: transparent;
 }
+/* Motion helpers */
+@utility duration-micro {
+  transition-duration: var(--motion-micro);
+}
+@utility duration-standard {
+  transition-duration: var(--motion-standard);
+}
+@utility duration-large {
+  transition-duration: var(--motion-large);
+}
+/* Stagger: put style={{ "--i": index }} on each item of the FIRST load only (cap the index ~8) */
+@utility stagger {
+  animation-delay: calc(min(var(--i, 0), 8) * 40ms);
+}
+/* Button/press feedback */
+@utility press {
+  transition: transform var(--motion-micro) var(--ease-spring);
+  &:active {
+    transform: scale(0.96);
+  }
+}
+/* Height collapse without measuring: wrap content in a single child with min-h-0 overflow-hidden */
+@utility collapsible {
+  display: grid;
+  grid-template-rows: 1fr;
+  transition:
+    grid-template-rows var(--motion-standard) var(--ease-enter),
+    opacity var(--motion-standard) var(--ease-enter);
+  &[data-collapsed="true"] {
+    grid-template-rows: 0fr;
+    opacity: 0;
+  }
+}
+/* Skeleton shimmer overlay (used by <Skeleton>)
+   shadcn/tailwind.css also defines a *text* `shimmer` utility (gradient + background-clip: text +
+   transparent text fill). Both merge into `.shimmer`, which clipped the skeleton's solid base to its
+   (empty) text and made every skeleton/image placeholder invisible — so reset those properties here.
+   shadcn's rules are emitted after ours, hence the extra specificity of :not(.shimmer-text). */
+@utility shimmer {
+  position: relative;
+  overflow: hidden;
+  &:not(.shimmer-text) {
+    background-image: none;
+    background-clip: border-box;
+    -webkit-background-clip: border-box;
+    -webkit-text-fill-color: currentColor;
+    animation: none;
+  }
+  &::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(
+      90deg,
+      transparent,
+      color-mix(in oklch, var(--zo-bg-surface) 55%, transparent),
+      transparent
+    );
+    animation: var(--animate-shimmer);
+  }
+}
+
+/* ── App shell: collapsible left sidebar ─────────────────────────
+   <html data-sidebar="expanded|collapsed"> is set before first paint by the inline script in
+   app/layout.tsx (from localStorage, per breakpoint) and kept in sync by components/layout/sidebar-state.ts.
+   --sb      visual width of the sidebar
+   --sb-flow width it takes in the page flow (on tablets the expanded sidebar floats over the content) */
+@custom-variant sb-open (:root[data-sidebar="expanded"] &);
+@custom-variant sb-closed (:root:not([data-sidebar="expanded"]) &);
+
 @utility scrollbar-none {
   scrollbar-width: none;
   &::-webkit-scrollbar {
@@ -401,14 +587,81 @@
   ::selection {
     background: color-mix(in oklch, var(--zo-brand-primary) 25%, transparent);
   }
+  :root {
+    --sb: 76px;
+    --sb-flow: 76px;
+  }
+  :root[data-sidebar="expanded"] {
+    --sb: 256px;
+  }
+  @media (min-width: 1280px) {
+    :root[data-sidebar="expanded"] {
+      --sb-flow: 256px;
+    }
+    /* No JS yet / no preference: expanded on desktop */
+    :root:not([data-sidebar]) {
+      --sb: 256px;
+      --sb-flow: 256px;
+    }
+  }
+  :root {
+    --motion-micro: 150ms;
+    --motion-standard: 220ms;
+    --motion-large: 320ms;
+  }
   @media (prefers-reduced-motion: reduce) {
+    :root {
+      --motion-micro: 0ms;
+      --motion-standard: 0ms;
+      --motion-large: 0ms;
+    }
     *,
     *::before,
     *::after {
       animation-duration: 0.01ms !important;
+      animation-delay: 0ms !important;
       animation-iteration-count: 1 !important;
       transition-duration: 0.01ms !important;
       scroll-behavior: auto !important;
     }
+    ::view-transition-group(*),
+    ::view-transition-old(*),
+    ::view-transition-new(*) {
+      animation: none !important;
+    }
+  }
+}
+
+/* Route transitions (React <ViewTransition> in the app shell): quick crossfade + small lift */
+::view-transition-old(root) {
+  animation: 140ms var(--ease-exit) both vt-fade-out;
+}
+::view-transition-new(root) {
+  animation: 220ms var(--ease-enter) both vt-fade-in;
+}
+::view-transition-old(.page) {
+  animation: 140ms var(--ease-exit) both vt-fade-out;
+}
+::view-transition-new(.page) {
+  animation: 240ms var(--ease-enter) both vt-rise;
+}
+::view-transition-group(.morph) {
+  animation-duration: var(--motion-large);
+  animation-timing-function: var(--ease-enter);
+}
+@keyframes vt-fade-out {
+  to {
+    opacity: 0;
+  }
+}
+@keyframes vt-fade-in {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes vt-rise {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
   }
 }
