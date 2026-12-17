@@ -3,7 +3,7 @@
 import Link from "next/link"
 import { ShieldCheck } from "lucide-react"
 
-import { RemoteImage } from "@/components/shared/remote-image"
+import { UserAvatar } from "@/components/shared/user-avatar"
 import { useLocale } from "@/lib/i18n/locale"
 
 import { useEligibility } from "./sneh-gate"
@@ -63,8 +63,8 @@ function RailMatches() {
               prefetch={false}
               className="flex w-[68px] flex-col items-center gap-1.5 text-caption"
             >
-              <span className="relative size-16 overflow-hidden rounded-full bg-subtle ring-2 ring-pink ring-offset-2 ring-offset-background">
-                <RemoteImage src={m.profile.photos[0]?.url} alt="" fill sizes="64px" className="object-cover" />
+              <span className="rounded-full ring-2 ring-pink ring-offset-2 ring-offset-background">
+                <UserAvatar src={m.profile.photos[0]?.url} name={m.profile.displayName} alt="" size={64} />
               </span>
               <span className="w-full truncate text-center">{m.profile.displayName}</span>
             </Link>

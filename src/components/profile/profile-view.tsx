@@ -274,12 +274,13 @@ export function ProfileHeader({
     <ViewTransition name={`avatar-${profile.id}`} share={{ tab: "none", default: "morph" }} default="none">
       <UserAvatar
         src={profile.avatarUrl}
+        name={profile.displayName}
         alt={t({ en: `${profile.displayName}’s photo`, km: `រូបរបស់ ${profile.displayName}` })}
         size={128}
         ring={ring}
         online={!profile.isMe && profile.isOnline}
         priority
-        className="border-4 border-background bg-background max-md:!size-24"
+        className="border-4 border-background bg-background max-md:!size-24 max-md:border-[3px] max-md:border-surface"
       />
     </ViewTransition>
   )
@@ -328,7 +329,7 @@ export function ProfileHeader({
               avatar
             )}
           </div>
-          <div className="min-w-0 flex-1 pb-1">
+          <div className="min-w-0 flex-1 pb-1 max-md:basis-full max-md:pb-0">
             <h1 className="flex items-center gap-2 text-h2 break-words md:text-[36px] md:leading-[44px] md:font-bold md:tracking-[-0.015em]">
               <span className="min-w-0">{profile.displayName}</span>
               {isVerified(profile) && <VerifiedBadge className="size-4" />}
@@ -391,12 +392,6 @@ export function ProfileHeader({
             </li>
           )}
         </ul>
-        {visible && profile.bio && (
-          <p className="mt-3 max-w-[560px] text-body-m whitespace-pre-line text-foreground">{profile.bio}</p>
-        )}
-        {/* Story highlights (B's row; renders nothing until the highlights API exists) */}
-        {visible && <StoryHighlightsRow userId={profile.id} isMe={profile.isMe} />}
-
         <dl className="mt-3 flex flex-wrap gap-x-6 gap-y-1 text-body-m" lang={locale}>
           <Stat n={profile.postCount} label={t({ en: profile.postCount === 1 ? "post" : "posts", km: "ការបង្ហោះ" })} />
           <Stat
@@ -417,6 +412,13 @@ export function ProfileHeader({
             {t(mutual)}
           </p>
         )}
+
+        {/* Order (design review): name → stats → bio → highlights → tabs */}
+        {visible && profile.bio && (
+          <p className="mt-3 max-w-[560px] text-body-m whitespace-pre-line text-foreground">{profile.bio}</p>
+        )}
+        {/* Story highlights (B's row; renders nothing until the highlights API exists) */}
+        {visible && <StoryHighlightsRow userId={profile.id} isMe={profile.isMe} />}
 
         <div className="mt-4 flex gap-2 md:hidden">
           <ProfileActions profile={profile} onChanged={onChanged} mobile />
@@ -534,11 +536,12 @@ function ProfileTabs({
 }
 
 function Stat({ n, label, href }: { n: number; label: string; href?: string }) {
+  // Explicit gap (a " " text node collapses inside the phone-sized inline-flex link)
   const body = (
-    <>
-      <strong className="font-bold tabular-nums">{fullNumber(n)}</strong>{" "}
+    <span className="inline-flex items-baseline gap-1">
+      <strong className="font-bold tabular-nums">{fullNumber(n)}</strong>
       <span className="text-muted-foreground">{label}</span>
-    </>
+    </span>
   )
   return (
     <div className="flex gap-1.5">
@@ -702,7 +705,7 @@ function ProfileMenu({
   const [restrictOpen, setRestrictOpen] = useState(false)
   // Mute / restrict state comes from the viewer's own lists; fetched the first time the menu opens
   const [wantRelation, setWantRelation] = useState(false)
-  const relation = useRelation(profile.id, wantRelation && !profile.isMe)
+  const relation = useRelation(profile.id, wantRelation && !profile.isMe, profile)
   const { mutate } = useSWRConfig()
   const name = firstName(profile.displayName)
 

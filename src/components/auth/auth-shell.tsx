@@ -41,11 +41,15 @@ export function AuthShell({
   aside,
   topPrompt,
   topLink,
+  compact = false,
 }: {
   children: React.ReactNode
   aside?: React.ReactNode
   topPrompt: Text
   topLink: { label: Text; href: string }
+  /** Phones: a slim logo + language bar instead of the photo collage (sign-up steps after the first),
+   *  so the form and its main button stay in the thumb zone */
+  compact?: boolean
 }) {
   const { t, locale } = useLocale()
   const session = useSession()
@@ -56,14 +60,14 @@ export function AuthShell({
     <div className="flex min-h-dvh bg-background">
       <BrandPanel />
       <div className="flex min-w-0 flex-1 flex-col">
-        <MobileBrandHeader />
+        <MobileBrandHeader compact={compact} />
         <header className="hidden h-[84px] items-center gap-4 px-9 lg:flex">
           <Link
             href="/"
             className="group flex items-center gap-2 rounded-full text-label-l font-medium text-muted-foreground outline-none hover:text-foreground focus-visible:shadow-focus"
           >
             <ArrowLeft className="size-5 transition-transform duration-standard group-hover:-translate-x-0.5" />{" "}
-            {t({ en: "Back to zolie.app", km: "ត្រឡប់ទៅ zolie.app" })}
+            {t({ en: "Back to Zolie", km: "ត្រឡប់ទៅ Zolie" })}
           </Link>
           <div className="ml-auto flex items-center gap-4">
             <LangToggle />
@@ -362,10 +366,17 @@ function BrandPanel() {
   )
 }
 
-function MobileBrandHeader() {
+function MobileBrandHeader({ compact = false }: { compact?: boolean }) {
   const { t, locale } = useLocale()
   const ref = useAuthMotion<HTMLDivElement>()
   const imgs = ["angkor-sunset", "kuyteav", "kohrong-tree", "floating-village"]
+  if (compact)
+    return (
+      <div className="relative isolate flex items-center justify-between overflow-hidden bg-[linear-gradient(160deg,#1c0a45_0%,#4c1d95_55%,#be185d_100%)] px-5 pt-4 pb-10 text-white lg:hidden">
+        <Logo href="/" markClassName="size-8" wordmarkClassName="text-[24px] text-white" />
+        <MobileLang />
+      </div>
+    )
   return (
     <div
       ref={ref}

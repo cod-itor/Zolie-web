@@ -136,7 +136,7 @@ function Detail({ event, onExpired }: { event: EventResponse; onExpired: () => v
             )}
             <li className="flex items-center gap-3">
               <Link href={`/u/${event.host.username}`} className="shrink-0" data-guest-ok>
-                <UserAvatar src={event.host.avatarUrl} alt="" size={44} />
+                <UserAvatar src={event.host.avatarUrl} name={event.host.displayName} alt="" size={44} />
               </Link>
               <span className="min-w-0">
                 <span lang={locale} className="block text-title-s">
@@ -255,7 +255,7 @@ function RsvpPanel({ event }: { event: EventResponse }) {
             <ul className="mt-2 flex flex-col gap-2">
               {friends.map((f) => (
                 <li key={f.id} className="flex items-center gap-2.5 text-body-m">
-                  <UserAvatar src={f.avatarUrl} alt="" size={32} />
+                  <UserAvatar src={f.avatarUrl} name={f.displayName} alt="" size={32} />
                   <Link href={`/u/${f.username}`} className="hover:underline">
                     {f.displayName}
                   </Link>
@@ -413,7 +413,7 @@ function GuestList({ event }: { event: EventResponse }) {
           : faces.map((u) => (
               <li key={u.id} className="animate-scale-in">
                 <Link href={`/u/${u.username}`} title={u.displayName}>
-                  <UserAvatar src={u.avatarUrl} alt={u.displayName} size={40} />
+                  <UserAvatar src={u.avatarUrl} name={u.displayName} alt={u.displayName} size={40} />
                 </Link>
               </li>
             ))}
@@ -493,7 +493,7 @@ function AttendeeList({ eventId, status }: { eventId: string; status: RsvpStatus
               href={`/u/${u.username}`}
               className="flex items-center gap-3 rounded-[14px] px-3 py-2 outline-none hover:bg-subtle focus-visible:shadow-focus"
             >
-              <UserAvatar src={u.avatarUrl} alt="" size={40} />
+              <UserAvatar src={u.avatarUrl} name={u.displayName} alt="" size={40} />
               <span className="min-w-0">
                 <span className="block truncate text-title-s">{u.displayName}</span>
                 <span className="block truncate text-caption text-faint">@{u.username}</span>

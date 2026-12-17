@@ -69,6 +69,7 @@ export function StoryBubble({
         <UserAvatar
           src={src}
           alt=""
+          name={label}
           size={size}
           ring={isMe ? "none" : ring}
           className="transition-transform duration-standard ease-spring group-hover:scale-[1.04] group-active:scale-95"
@@ -181,7 +182,7 @@ export function SuggestedPanel() {
               onPointerEnter={() => prefetch(keys.profile(it.user.username), () => api.users.profile(it.user.username))}
               className="flex min-w-0 flex-1 items-center gap-3 rounded-[10px] outline-none focus-visible:shadow-focus"
             >
-              <UserAvatar src={it.user.avatarUrl} alt="" size={36} />
+              <UserAvatar src={it.user.avatarUrl} alt="" name={it.user.displayName} size={36} />
               <span className="min-w-0 flex-1">
                 <span className="flex items-center gap-1">
                   <span className="truncate text-title-s">{it.user.displayName}</span>
@@ -192,6 +193,7 @@ export function SuggestedPanel() {
             </Link>
             <FollowButton
               size="sm"
+              tone="soft"
               userId={it.user.id}
               name={it.user.displayName}
               status={it.user.followStatus ?? "none"}
@@ -235,7 +237,13 @@ export function ContactsPanel() {
               onPointerEnter={() => prefetch(keys.conversation(c.id), () => api.conversations.get(c.id))}
               className="flex items-center gap-3 rounded-[14px] px-2 py-1.5 transition-colors duration-micro outline-none hover:bg-subtle focus-visible:shadow-focus"
             >
-              <UserAvatar src={c.otherUser!.avatarUrl} alt="" size={36} online={c.otherUserOnline} />
+              <UserAvatar
+                src={c.otherUser!.avatarUrl}
+                alt=""
+                name={c.otherUser!.displayName}
+                size={36}
+                online={c.otherUserOnline}
+              />
               <span className="min-w-0 flex-1 truncate text-title-s">{c.otherUser!.displayName}</span>
               {c.unreadCount > 0 && <span className="size-2 animate-pop rounded-full bg-primary" aria-label="Unread" />}
             </Link>

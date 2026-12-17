@@ -25,7 +25,6 @@ import {
   RotateCcw,
   Type,
   Upload,
-  Video,
   X,
 } from "lucide-react"
 import { toast } from "sonner"
@@ -66,7 +65,6 @@ const TYPES: { type: PostType; label: Copy; icon: typeof Type }[] = [
   { type: "text", label: { en: "Text", km: "អត្ថបទ" }, icon: Type },
   // "Photos" takes 1–10 photos/videos; it posts as photo, video or carousel depending on what was added
   { type: "carousel", label: { en: "Photos", km: "រូបថត" }, icon: ImageIcon },
-  { type: "video", label: { en: "Video", km: "វីដេអូ" }, icon: Video },
   { type: "poll", label: { en: "Poll", km: "ស្ទង់មតិ" }, icon: ChartColumn },
   { type: "audio", label: { en: "Audio", km: "សំឡេង" }, icon: AudioLines },
 ]
@@ -128,7 +126,10 @@ export function CreatePostForm({
   const { t, locale } = useLocale()
   const insertNewPost = useInsertNewPost()
 
-  const [type, setType] = useState<PostType>(initialType === "photo" ? "carousel" : initialType)
+  // "Photos" takes photos and videos (1–10), so photo / video / carousel all open it
+  const [type, setType] = useState<PostType>(
+    initialType === "photo" || initialType === "video" ? "carousel" : initialType,
+  )
   const [moreOpen, setMoreOpen] = useState(!!initialBackground)
   const [visibility, setVisibility] = useState<Visibility>("public")
   const [caption, setCaption] = useState("")
@@ -429,7 +430,7 @@ export function CreatePostForm({
       )}
       {/* Author + audience */}
       <div className="flex items-center gap-3">
-        <UserAvatar src={me?.avatarUrl} alt="" size={40} />
+        <UserAvatar src={me?.avatarUrl} name={me?.displayName} alt="" size={40} />
         <div className="min-w-0 flex-1">
           <p className="truncate text-title-s">{me?.displayName}</p>
           <p className="truncate text-caption text-faint">@{me?.username}</p>
@@ -522,7 +523,7 @@ export function CreatePostForm({
               </span>
               <span lang={locale} className="text-title-s">
                 {type === "carousel"
-                  ? t({ en: "Add 2–10 photos or videos", km: "បន្ថែមរូបថត ឬវីដេអូ ២–១០" })
+                  ? t({ en: "Add up to 10 photos or videos", km: "បន្ថែមរូបថត ឬវីដេអូរហូតដល់ ១០" })
                   : type === "video"
                     ? t({ en: "Add a video", km: "បន្ថែមវីដេអូ" })
                     : type === "audio"
@@ -646,7 +647,7 @@ export function CreatePostForm({
         <ul className="flex flex-wrap gap-1.5">
           {tagged.map((u) => (
             <li key={u.id} className="flex animate-scale-in items-center gap-1 rounded-full bg-subtle py-1 pr-1 pl-1">
-              <UserAvatar src={u.avatarUrl} alt="" size={22} />
+              <UserAvatar src={u.avatarUrl} name={u.displayName} alt="" size={22} />
               <span className="text-label-s">@{u.username}</span>
               <button
                 type="button"

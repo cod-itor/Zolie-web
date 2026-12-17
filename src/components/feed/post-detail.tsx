@@ -87,7 +87,7 @@ export function PostDetail() {
         {!profile.data && profile.isLoading && <AuthorRowSkeleton />}
         {profile.data && !profile.data.isMe && (
           <div className="mb-4 flex animate-fade-in items-center gap-3 border-b border-line pb-4">
-            <UserAvatar src={profile.data.avatarUrl} alt="" size={40} />
+            <UserAvatar src={profile.data.avatarUrl} name={profile.data.displayName} alt="" size={40} />
             <div className="min-w-0 flex-1">
               <Link href={`/u/${profile.data.username}`} className="block truncate text-title-s hover:underline">
                 {profile.data.displayName}

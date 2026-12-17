@@ -48,7 +48,7 @@ export function NotesRow() {
       aria-label={t({ en: "Notes", km: "កំណត់ចំណាំ" })}
     >
       <li className="shrink-0">
-        <MyNote note={mine} avatarUrl={me?.avatarUrl ?? null} />
+        <MyNote note={mine} avatarUrl={me?.avatarUrl ?? null} myName={me?.displayName} />
       </li>
       {others.map((n, i) => (
         <li
@@ -96,13 +96,13 @@ function NoteItem({ note }: { note: NoteResponse }) {
           })}
         >
           <NoteBubble text={note.text} />
-          <UserAvatar src={note.user.avatarUrl} alt="" size={60} />
+          <UserAvatar src={note.user.avatarUrl} name={note.user.displayName} alt="" size={60} />
           <span className="mt-1 w-full truncate text-center text-caption">{firstName(note.user.displayName)}</span>
         </button>
       </PopoverTrigger>
       <PopoverContent className="w-[280px]" align="start">
         <div className="flex items-center gap-2.5">
-          <UserAvatar src={note.user.avatarUrl} alt="" size={36} />
+          <UserAvatar src={note.user.avatarUrl} name={note.user.displayName} alt="" size={36} />
           <div className="min-w-0">
             <p className="truncate text-title-s">{note.user.displayName}</p>
             <p className="text-caption text-faint">
@@ -254,7 +254,15 @@ export function ShareNoteDialog({ open, onOpenChange }: { open: boolean; onOpenC
   )
 }
 
-function MyNote({ note, avatarUrl }: { note: NoteResponse | undefined; avatarUrl: string | null }) {
+function MyNote({
+  note,
+  avatarUrl,
+  myName,
+}: {
+  note: NoteResponse | undefined
+  avatarUrl: string | null
+  myName?: string
+}) {
   const { t } = useLocale()
   const [open, setOpen] = useState(false)
   return (
@@ -276,7 +284,7 @@ function MyNote({ note, avatarUrl }: { note: NoteResponse | undefined; avatarUrl
             className={note ? undefined : "line-clamp-1"}
           />
           <span className="relative">
-            <UserAvatar src={avatarUrl} alt="" size={60} />
+            <UserAvatar src={avatarUrl} name={myName} alt="" size={60} />
             {!note && (
               <span className="absolute -right-0.5 -bottom-0.5 flex size-5 items-center justify-center rounded-full border-2 border-surface bg-primary text-white">
                 <Plus className="size-3" strokeWidth={3} />

@@ -362,7 +362,12 @@ export function ReportQueue() {
                         )}
                       >
                         <span className="flex min-w-0 items-center gap-3">
-                          <UserAvatar src={r.targetOwner?.avatarUrl} alt="" size={40} />
+                          <UserAvatar
+                            src={r.targetOwner?.avatarUrl}
+                            name={r.targetOwner?.displayName}
+                            alt=""
+                            size={40}
+                          />
                           <span className="min-w-0">
                             <span
                               lang={locale}
@@ -495,7 +500,7 @@ function ReviewPanel({
             href={`/admin/users/${r.targetOwner.id}`}
             className="flex items-center gap-2 rounded-full text-label-m text-foreground outline-none hover:underline focus-visible:shadow-focus"
           >
-            <UserAvatar src={r.targetOwner.avatarUrl} alt="" size={28} />
+            <UserAvatar src={r.targetOwner.avatarUrl} name={r.targetOwner.displayName} alt="" size={28} />
             <span className="min-w-0 truncate">
               @{r.targetOwner.username} · {r.targetOwner.displayName}
             </span>

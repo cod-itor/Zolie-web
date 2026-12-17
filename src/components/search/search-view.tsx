@@ -239,7 +239,7 @@ function UserRow({ user: u, style }: { user: UserSummaryResponse; style?: React.
         onFocus={() => prefetch(keys.profile(u.username), () => api.users.profile(u.username))}
         className={rowClass}
       >
-        <UserAvatar src={u.avatarUrl} alt="" size={48} />
+        <UserAvatar src={u.avatarUrl} name={u.displayName} alt="" size={48} />
         <span className="min-w-0 flex-1">
           <span className="block truncate text-title-s">{u.displayName}</span>
           <span className="block truncate text-body-s text-faint">@{u.username}</span>

@@ -73,7 +73,7 @@
 }
 .emoji {
   display: inline-block;
-  animation: emoji 4.2s var(--ease-out) infinite;
+  animation: emoji 4.2s var(--ease-out) 3; /* a few waves, then rest */
   animation-delay: calc(var(--i, 0) * 120ms);
   animation-play-state: var(--loop);
 }

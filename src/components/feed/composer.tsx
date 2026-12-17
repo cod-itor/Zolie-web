@@ -48,7 +48,7 @@ export function Composer() {
       className="flex flex-col gap-3.5 rounded-[24px] border border-line bg-surface p-4"
     >
       <div className="flex items-center gap-3">
-        <UserAvatar src={me.avatarUrl} alt="" size={40} />
+        <UserAvatar src={me.avatarUrl} name={me.displayName} alt="" size={40} />
         <button
           type="button"
           onClick={() => start("text")}

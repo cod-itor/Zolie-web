@@ -142,13 +142,13 @@ function MobileNavRestoring({ pathname }: { pathname: string }) {
   )
 }
 
-/** Phones, signed out: Explore, Search, Join, Clips, Log in (Events: Explore page + Search chips) */
+/** Phones, signed out: Explore, Clips, Join, Search, Log in — Clips in slot 2 like the member bar (Events: Explore page + Search chips) */
 export function GuestMobileNav({ pathname }: { pathname: string }) {
   const { t } = useLocale()
   const items = [
     { label: t({ en: "Explore", km: "រុករក" }), href: "/guest", icon: Compass },
-    { label: t({ en: "Search", km: "ស្វែងរក" }), href: "/search", icon: Search },
     { label: t({ en: "Clips", km: "ក្លីប" }), href: "/clips", icon: SquarePlay },
+    { label: t({ en: "Search", km: "ស្វែងរក" }), href: "/search", icon: Search },
     { label: t({ en: "Log in", km: "ចូល" }), href: `/login?next=${encodeURIComponent(pathname)}`, icon: LogIn },
   ]
   const link = (it: (typeof items)[number]) => {

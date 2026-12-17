@@ -709,6 +709,10 @@ export function Thread({ id, dock }: { id: string; dock?: DockControls }) {
                               c.otherUser?.avatarUrl ??
                               confirmed.find((m) => m.senderId === typing[0])?.sender?.avatarUrl
                             }
+                            name={
+                              c.otherUser?.displayName ??
+                              confirmed.find((m) => m.senderId === typing[0])?.sender?.displayName
+                            }
                             alt=""
                             size={28}
                           />
@@ -1262,7 +1266,13 @@ const MessageRow = memo(function MessageRow({
       className={cn("flex items-end gap-2", mine && "justify-end", joinedAbove ? "mt-0.5" : "mt-3")}
     >
       {!mine && isGroup && (
-        <UserAvatar src={m.sender?.avatarUrl} alt="" size={28} className={cn(joinedBelow && "invisible")} />
+        <UserAvatar
+          src={m.sender?.avatarUrl}
+          name={m.sender?.displayName}
+          alt=""
+          size={28}
+          className={cn(joinedBelow && "invisible")}
+        />
       )}
       <div className={cn("flex min-w-0 flex-1 flex-col", mine ? "items-end" : "items-start")}>
         {isGroup && !mine && !joinedAbove && (

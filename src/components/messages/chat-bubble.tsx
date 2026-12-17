@@ -340,6 +340,7 @@ export function ChatBubble({
                       <UserAvatar
                         key={u.id}
                         src={u.avatarUrl}
+                        name={u.name}
                         alt=""
                         size={14}
                         className={cn("ring-1 ring-surface", i > 0 && "-ml-1")}
@@ -690,7 +691,7 @@ function SharedCard({
       className="block w-[260px] overflow-hidden rounded-[20px] border border-line bg-surface p-1.5 text-foreground outline-none hover:bg-hover focus-visible:shadow-focus"
     >
       <span className="flex items-center gap-2 px-2 py-2 text-label-m">
-        <UserAvatar src={author?.avatarUrl} alt="" size={24} />
+        <UserAvatar src={author?.avatarUrl} name={author?.displayName} alt="" size={24} />
         <span className="truncate">{author?.displayName}</span>
         {clip && <SquarePlay className="ml-auto size-4 shrink-0 text-brand-text" />}
       </span>

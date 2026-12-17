@@ -147,7 +147,7 @@ export function TagPeoplePicker({
                   aria-pressed={on}
                   className="flex w-full items-center gap-3 rounded-[14px] p-2 text-left outline-none hover:bg-subtle focus-visible:shadow-focus"
                 >
-                  <UserAvatar src={u.avatarUrl} alt="" size={36} />
+                  <UserAvatar src={u.avatarUrl} name={u.displayName} alt="" size={36} />
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-title-s">{u.displayName}</span>
                     <span className="block truncate text-caption text-faint">@{u.username}</span>

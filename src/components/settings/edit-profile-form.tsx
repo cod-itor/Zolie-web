@@ -231,6 +231,7 @@ export function EditProfileForm() {
               ) : (
                 <UserAvatar
                   src={me.avatarUrl}
+                  name={me.displayName}
                   alt={t({ en: "Your photo", km: "រូបរបស់អ្នក" })}
                   size={96}
                   className="border-4 border-surface"

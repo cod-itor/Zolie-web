@@ -54,6 +54,7 @@ export function FollowButton({
   status,
   followsMe,
   size = "default",
+  tone = "solid",
   onChange,
   className,
 }: {
@@ -62,6 +63,8 @@ export function FollowButton({
   status: FollowStatus
   followsMe?: boolean
   size?: "sm" | "default"
+  /** "soft" for lists (brand-soft Follow): one filled brand button per view — filled stays for profile headers */
+  tone?: "solid" | "soft"
   onChange?: (s: FollowStatus) => void
   className?: string
 }) {
@@ -141,7 +144,9 @@ export function FollowButton({
     <Button
       type="button"
       size={size}
-      variant={state === "none" ? "default" : "secondary"}
+      variant={
+        state === "none" ? (tone === "soft" ? "secondary" : "default") : tone === "soft" ? "outline" : "secondary"
+      }
       aria-pressed={state !== "none"}
       aria-label={
         state === "requested"

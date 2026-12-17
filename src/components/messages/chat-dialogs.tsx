@@ -188,7 +188,7 @@ export function NewGroupDialog({ open, onOpenChange }: { open: boolean; onOpenCh
             <ul className="flex flex-wrap justify-center gap-1">
               {people.map((p) => (
                 <li key={p.id} title={p.displayName}>
-                  <UserAvatar src={p.avatarUrl} alt={p.displayName} size={32} />
+                  <UserAvatar src={p.avatarUrl} name={p.displayName} alt={p.displayName} size={32} />
                 </li>
               ))}
             </ul>

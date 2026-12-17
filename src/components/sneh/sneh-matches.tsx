@@ -10,7 +10,7 @@ import { EmptyState } from "@/components/shared/bits"
 import { SnehMatchesBodySkeleton } from "@/components/events/page-skeletons"
 import { InlineError, ListFooter, staggerStyle, useFirstLoad } from "@/components/shared/data-states"
 import { RelativeTime } from "@/components/shared/relative-time"
-import { RemoteImage } from "@/components/shared/remote-image"
+import { UserAvatar } from "@/components/shared/user-avatar"
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
@@ -102,15 +102,8 @@ export function SnehMatches() {
             >
               <div className="min-h-0 overflow-hidden">
                 <div className="flex items-center gap-4 rounded-[24px] border border-line bg-surface p-4">
-                  <span className="relative size-16 shrink-0 overflow-hidden rounded-full bg-subtle ring-2 ring-pink ring-offset-2 ring-offset-surface">
-                    <RemoteImage
-                      src={c.photos[0]?.url}
-                      alt=""
-                      fill
-                      sizes="64px"
-                      className="object-cover"
-                      onExpired={() => void list.refresh()}
-                    />
+                  <span className="shrink-0 rounded-full ring-2 ring-pink ring-offset-2 ring-offset-surface">
+                    <UserAvatar src={c.photos[0]?.url} name={c.displayName} alt="" size={64} />
                   </span>
                   <div className="min-w-0 flex-1">
                     <p className="text-title-m">{nameAge(c)}</p>

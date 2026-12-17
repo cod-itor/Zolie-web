@@ -330,7 +330,7 @@ export const PostCard = memo(function PostCard({
                 tabIndex={-1}
                 aria-hidden="true"
               >
-                <UserAvatar src={p.author.avatarUrl} alt="" size={40} />
+                <UserAvatar src={p.author.avatarUrl} name={p.author.displayName} alt="" size={40} />
               </Link>
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-1.5">

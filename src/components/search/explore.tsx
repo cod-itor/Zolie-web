@@ -30,7 +30,7 @@ import type { ExploreItem, PostResponse, ReelResponse, UserSummaryResponse } fro
 type Tile = { kind: "post"; post: PostResponse } | { kind: "clip"; reel: ReelResponse }
 
 const chip =
-  "inline-flex h-9 shrink-0 press items-center gap-1.5 rounded-full border px-3.5 text-label-m outline-none transition-colors duration-micro focus-visible:shadow-focus"
+  "inline-flex h-9 shrink-0 press items-center gap-1.5 rounded-full border px-3.5 text-label-m whitespace-nowrap outline-none transition-colors duration-micro focus-visible:shadow-focus"
 
 /** Posts and Clips interleaved: a Clip after every 4 posts (while there are Clips). */
 export function interleave(posts: PostResponse[], reels: ReelResponse[]): Tile[] {
@@ -90,6 +90,32 @@ function ExploreEmpty() {
   )
 }
 
+/**
+ * Right-edge fade for a horizontal scroller, so a cut-off row reads as "there's more". Off when everything
+ * fits or once scrolled to the end.
+ */
+function useEdgeFade<E extends HTMLElement>() {
+  // Callback ref (the row may mount after the first render)
+  const [el, setEl] = useState<E | null>(null)
+  const [more, setMore] = useState(false)
+  useEffect(() => {
+    if (!el) return
+    const check = () => setMore(el.scrollLeft + el.clientWidth < el.scrollWidth - 4)
+    check()
+    el.addEventListener("scroll", check, { passive: true })
+    const ro = new ResizeObserver(check)
+    ro.observe(el)
+    if (el.firstElementChild) ro.observe(el.firstElementChild)
+    return () => {
+      el.removeEventListener("scroll", check)
+      ro.disconnect()
+    }
+  }, [el])
+  const mask = "linear-gradient(to right, black calc(100% - 40px), transparent)"
+  const style: React.CSSProperties | undefined = more ? { maskImage: mask, WebkitMaskImage: mask } : undefined
+  return [setEl, style] as const
+}
+
 const hasMedia = (p: PostResponse) =>
   (p.type === "photo" || p.type === "carousel" || p.type === "video") && p.media.some((m) => m.kind !== "audio")
 
@@ -97,6 +123,8 @@ export function Explore() {
   const { t, locale } = useLocale()
   const me = useMaybeMe()
   const [showPlaces, setShowPlaces] = useState(false)
+  const [chipsRef, chipsFade] = useEdgeFade<HTMLElement>()
+  const [peopleRef, peopleFade] = useEdgeFade<HTMLElement>()
   const trending = useApi(keys.trendingHashtags, () => api.hashtags.trending())
   const places = useApi(showPlaces ? keys.popularPlaces : null, () => api.places.popular())
   // Discovery release: GET /explore (optionally by interest) + /users/suggested. Otherwise the fallback below.
@@ -154,7 +182,12 @@ export function Explore() {
   return (
     <div className="mt-4 flex flex-col gap-5">
       {/* One chip row */}
-      <nav aria-label={t({ en: "Explore", km: "រុករក" })} className="-mx-4 scrollbar-none overflow-x-auto px-4">
+      <nav
+        ref={chipsRef}
+        style={chipsFade}
+        aria-label={t({ en: "Explore", km: "រុករក" })}
+        className="-mx-4 scrollbar-none overflow-x-auto px-4"
+      >
         <ul className="flex gap-2 py-0.5" lang={locale}>
           <li>
             <Link href="/events" className={cn(chip, "border-line-default bg-surface hover:bg-subtle")}>
@@ -247,17 +280,24 @@ export function Explore() {
 
       {/* People */}
       {people.length > 0 && (
-        <section aria-label={t({ en: "People", km: "មនុស្ស" })} className="-mx-4 scrollbar-none overflow-x-auto px-4">
+        <section
+          ref={peopleRef}
+          style={peopleFade}
+          aria-label={t({ en: "People", km: "មនុស្ស" })}
+          className="-mx-4 scrollbar-none overflow-x-auto px-4"
+        >
           <ul className="flex gap-3">
             {people.map((u) => (
               <li key={u.id} className="animate-fade-in">
                 <Link
                   href={`/u/${u.username}`}
                   onMouseEnter={() => prefetch(keys.profile(u.username), () => api.users.profile(u.username))}
-                  className="flex w-[72px] flex-col items-center gap-1.5 rounded-[16px] p-1 outline-none focus-visible:shadow-focus"
+                  className="flex w-[84px] flex-col items-center gap-1.5 rounded-[16px] p-1 outline-none focus-visible:shadow-focus"
                 >
-                  <UserAvatar src={u.avatarUrl} alt="" size={60} />
-                  <span className="w-full truncate text-center text-label-s">{u.displayName.split(" ")[0]}</span>
+                  <UserAvatar src={u.avatarUrl} name={u.displayName} alt="" size={60} />
+                  <span className="w-full truncate text-center text-label-s" title={u.displayName}>
+                    {u.displayName}
+                  </span>
                 </Link>
               </li>
             ))}

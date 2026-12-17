@@ -4,6 +4,7 @@ import { useState } from "react"
 import { Briefcase, GraduationCap, Heart, MapPin, Sparkles, X } from "lucide-react"
 
 import { RemoteImage } from "@/components/shared/remote-image"
+import { initialsOf } from "@/components/shared/user-avatar"
 import { hasKhmer } from "@/lib/format"
 import { useLocale } from "@/lib/i18n/locale"
 import { cn } from "@/lib/utils"
@@ -52,17 +53,21 @@ export function SnehCard({
       )}
     >
       <div className="relative aspect-[440/500] overflow-hidden rounded-[22px] bg-subtle">
-        <RemoteImage
-          key={photo?.id ?? "none"}
-          src={photo?.url}
-          alt={t({ en: `Photo ${index + 1} of ${card.displayName}`, km: `រូបទី ${index + 1} របស់ ${card.displayName}` })}
-          fill
-          sizes="(min-width: 500px) 440px, calc(100vw - 52px)"
-          priority={priority}
-          draggable={false}
-          onExpired={onExpired}
-          className="object-cover select-none"
-        />
+        {!photo?.url ? (
+          <NoPhoto name={card.displayName} />
+        ) : (
+          <RemoteImage
+            key={photo?.id ?? "none"}
+            src={photo?.url}
+            alt={t({ en: `Photo ${index + 1} of ${card.displayName}`, km: `រូបទី ${index + 1} របស់ ${card.displayName}` })}
+            fill
+            sizes="(min-width: 500px) 440px, calc(100vw - 52px)"
+            priority={priority}
+            draggable={false}
+            onExpired={onExpired}
+            className="object-cover select-none"
+          />
+        )}
         {photos.length > 1 && (
           <div className="absolute inset-x-3 top-3 flex gap-1.5" aria-hidden="true">
             {photos.map((_, i) => (
@@ -188,3 +193,18 @@ function Chip({ icon: Icon, children }: { icon: typeof Heart; children: React.Re
 }
 
 export { SnehCardSkeleton } from "@/components/events/page-skeletons"
+
+/** No photo yet: the person’s initials on a calm brand-soft surface (never a broken-image icon). */
+export function NoPhoto({ name, className }: { name: string; className?: string }) {
+  return (
+    <span
+      aria-hidden="true"
+      className={cn(
+        "absolute inset-0 flex items-center justify-center bg-brand-soft text-[72px] font-bold text-on-soft",
+        className,
+      )}
+    >
+      {initialsOf(name) || "?"}
+    </span>
+  )
+}

@@ -97,7 +97,7 @@ function Review({ account: a, onChange }: { account: AdminUserResponse; onChange
       </Link>
 
       <section className="flex animate-enter flex-col gap-5 rounded-[24px] border border-line bg-surface p-5 md:flex-row md:items-center">
-        <UserAvatar src={null} alt="" size={72} className="shrink-0" />
+        <UserAvatar src={null} name={a.displayName} alt="" size={72} className="shrink-0" />
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
             <h1 className="flex items-center gap-1.5 text-h2 break-all text-foreground">

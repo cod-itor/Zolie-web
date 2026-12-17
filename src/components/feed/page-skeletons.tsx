@@ -266,7 +266,7 @@ export function DiscoverSkeleton() {
       </div>
       <div className="-mx-4 flex gap-3 overflow-hidden px-4">
         {Array.from({ length: 7 }, (_, i) => (
-          <div key={i} className="flex w-[72px] shrink-0 flex-col items-center gap-1.5 p-1">
+          <div key={i} className="flex w-[84px] shrink-0 flex-col items-center gap-1.5 p-1">
             <Skeleton className="size-[60px] rounded-full" />
             <Skeleton className="h-3 w-12 rounded-full" />
           </div>

@@ -27,12 +27,31 @@ export const relationKeys = {
   restricted: ["restricted"] as const,
 }
 
-/** Current mute/restrict state of `userId` for the viewer (null while unknown). */
-export function useRelation(userId: string, enabled: boolean) {
-  const muted = useApi(enabled ? relationKeys.mutedLookup : null, () => api.me.muted({ limit: 50 }))
-  const restricted = useApi(enabled ? relationKeys.restrictedLookup : null, () => api.me.restricted({ limit: 50 }))
+export type MuteFlags = { posts: boolean; stories: boolean; notes: boolean }
+
+/**
+ * Current mute/restrict state of `userId` for the viewer.
+ * Uses ProfileResponse.isMutedByMe / isRestrictedByMe / mute when the API sends them (API 1eda89c+);
+ * only when they're absent (older API) does it derive the state from the viewer's own lists.
+ */
+export function useRelation(
+  userId: string,
+  enabled: boolean,
+  fromProfile?: { isMutedByMe?: boolean | null; isRestrictedByMe?: boolean | null; mute?: MuteFlags | null },
+) {
+  const hasFlags = fromProfile?.isMutedByMe !== undefined && fromProfile?.isRestrictedByMe !== undefined
+  const derive = enabled && !hasFlags
+  const muted = useApi(derive ? relationKeys.mutedLookup : null, () => api.me.muted({ limit: 50 }))
+  const restricted = useApi(derive ? relationKeys.restrictedLookup : null, () => api.me.restricted({ limit: 50 }))
+  if (hasFlags) {
+    return {
+      mute: fromProfile!.isMutedByMe ? (fromProfile!.mute ?? { posts: true, stories: true, notes: true }) : null,
+      restricted: !!fromProfile!.isRestrictedByMe,
+    }
+  }
   return {
-    mute: muted.data ? (muted.data.items.find((m) => m.user.id === userId) ?? null) : undefined,
+    mute: (muted.data ? (muted.data.items.find((m) => m.user.id === userId) ?? null) : undefined) as
+      MuteFlags | null | undefined,
     restricted: restricted.data ? restricted.data.items.some((u) => u.id === userId) : undefined,
   }
 }
@@ -42,7 +61,8 @@ function useRefreshRelations() {
   return () => {
     void mutate(relationKeys.mutedLookup)
     void mutate(relationKeys.restrictedLookup)
-    void mutate((k) => Array.isArray(k) && (k[0] === "muted" || k[0] === "restricted"))
+    // lists + cached profiles (their isMutedByMe / isRestrictedByMe / mute fields)
+    void mutate((k) => Array.isArray(k) && (k[0] === "muted" || k[0] === "restricted" || k[0] === "profile"))
   }
 }
 
@@ -53,7 +73,7 @@ export function MuteDialog({
   onOpenChange,
 }: {
   user: UserSummaryResponse
-  current: MuteResponse | null | undefined
+  current: MuteFlags | null | undefined
   open: boolean
   onOpenChange: (o: boolean) => void
 }) {

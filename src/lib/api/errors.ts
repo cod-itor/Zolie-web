@@ -73,6 +73,10 @@ const toKmDigits = (s: string) => s.replace(/\d/g, (d) => KM_DIGITS[Number(d)])
  */
 export function errorMessage(e: unknown, locale: Locale = "en"): string {
   if (!isApiError(e)) return locale === "km" ? MESSAGES.INTERNAL_ERROR!.km : MESSAGES.INTERNAL_ERROR!.en
+  // A failed request while the browser is online is the server/network path, not "you're offline"
+  if (e.code === "NETWORK_ERROR" && typeof navigator !== "undefined" && navigator.onLine) {
+    return locale === "km" ? "មិនអាចភ្ជាប់ទៅ Zolie បានទេ។ សូមព្យាយាមម្តងទៀត។" : "Couldn’t reach Zolie. Try again in a moment."
+  }
   if (e.code === "INVALID_CODE") {
     const tries = /(\d+) tr(?:y|ies) left/.exec(e.message)?.[1]
     const base = MESSAGES.INVALID_CODE![locale]

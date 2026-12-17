@@ -218,7 +218,7 @@ function FollowRequests() {
                     onMouseEnter={() => warmProfile(u.username)}
                     className="flex min-w-0 flex-1 items-center gap-3 rounded-[14px] outline-none focus-visible:shadow-focus"
                   >
-                    <UserAvatar src={u.avatarUrl} alt="" size={44} />
+                    <UserAvatar src={u.avatarUrl} name={u.displayName} alt="" size={44} />
                     <span className="min-w-0 flex-1">
                       <span className="block truncate text-title-s">{u.displayName}</span>
                       <span className="block truncate text-caption text-faint">@{u.username}</span>

@@ -77,6 +77,8 @@ export function EventsView() {
   const filtered = when !== "upcoming" || !!category || !!placeId
   // Filters only when there’s something to filter (or a filter is already on)
   const showFilters = filtered || list.isLoading || list.items.length > 0
+  // Nothing on at all: the empty state’s CTA is the only “Host an event” on the page
+  const nothingOn = !filtered && !list.isLoading && !list.error && list.items.length === 0
 
   return (
     <>
@@ -89,11 +91,13 @@ export function EventsView() {
             {t({ en: "Festivals, food and music around Cambodia", km: "ពិធីបុណ្យ អាហារ និងតន្ត្រីនៅជុំវិញកម្ពុជា" })}
           </p>
         </div>
-        <Button asChild className="press" lang={locale}>
-          <Link href="/events/new">
-            <Plus /> {t({ en: "Host an event", km: "រៀបចំព្រឹត្តិការណ៍" })}
-          </Link>
-        </Button>
+        {!nothingOn && (
+          <Button asChild className="press" lang={locale}>
+            <Link href="/events/new">
+              <Plus /> {t({ en: "Host an event", km: "រៀបចំព្រឹត្តិការណ៍" })}
+            </Link>
+          </Button>
+        )}
       </div>
 
       {showFilters && (
@@ -144,7 +148,7 @@ export function EventsView() {
         <div
           role="radiogroup"
           aria-label={t({ en: "Category", km: "ប្រភេទ" })}
-          className="-mx-4 mt-3 scrollbar-none flex scroll-px-4 gap-2 overflow-x-auto [mask-image:linear-gradient(to_right,black_88%,transparent)] px-4"
+          className="-mx-4 mt-3 scrollbar-none flex scroll-px-4 gap-2 overflow-x-auto [mask-image:linear-gradient(to_right,black_calc(100%-56px),transparent)] px-4"
         >
           {CATEGORIES.map((c) => {
             const on = category === c.id
@@ -205,7 +209,7 @@ export function EventsView() {
                   {t({ en: "Clear filters", km: "សម្អាតតម្រង" })}
                 </Button>
               ) : (
-                <Button asChild variant="outline" className="press">
+                <Button asChild className="press">
                   <Link href="/events/new">
                     <Plus /> {t({ en: "Host an event", km: "រៀបចំព្រឹត្តិការណ៍" })}
                   </Link>
@@ -257,6 +261,8 @@ export function EventsRail() {
     { refreshInterval: 300_000 },
   )
   const mine = list.items.filter((e) => e.myRsvp || e.isMine).slice(0, 4)
+  // When nothing is on, the list’s empty state carries the only “Host an event”
+  const nothingOn = !list.isLoading && !list.error && list.items.length === 0
   return (
     <>
       {mine.length > 0 && (
@@ -273,22 +279,24 @@ export function EventsRail() {
           </ul>
         </section>
       )}
-      <section className="rounded-[24px] border border-line bg-brand-soft p-5">
-        <h2 lang={locale} className="text-title-l text-on-soft">
-          {t({ en: "Hosting something?", km: "កំពុងរៀបចំអ្វីមួយ?" })}
-        </h2>
-        <p lang={locale} className="mt-1 text-body-s text-muted-foreground">
-          {t({
-            en: "Markets, meetups, concerts — post it and let people RSVP.",
-            km: "ផ្សារ ការជួបជុំ ការប្រគុំតន្ត្រី — បង្ហោះវា ហើយឱ្យមនុស្សឆ្លើយតប។",
-          })}
-        </p>
-        <Button variant="outline" size="sm" className="mt-4 press" asChild>
-          <Link href="/events/new">
-            <Plus /> {t({ en: "Host an event", km: "រៀបចំព្រឹត្តិការណ៍" })}
-          </Link>
-        </Button>
-      </section>
+      {!nothingOn && (
+        <section className="rounded-[24px] border border-line bg-brand-soft p-5">
+          <h2 lang={locale} className="text-title-l text-on-soft">
+            {t({ en: "Hosting something?", km: "កំពុងរៀបចំអ្វីមួយ?" })}
+          </h2>
+          <p lang={locale} className="mt-1 text-body-s text-muted-foreground">
+            {t({
+              en: "Markets, meetups, concerts — post it and let people RSVP.",
+              km: "ផ្សារ ការជួបជុំ ការប្រគុំតន្ត្រី — បង្ហោះវា ហើយឱ្យមនុស្សឆ្លើយតប។",
+            })}
+          </p>
+          <Button variant="outline" size="sm" className="mt-4 press" asChild>
+            <Link href="/events/new">
+              <Plus /> {t({ en: "Host an event", km: "រៀបចំព្រឹត្តិការណ៍" })}
+            </Link>
+          </Button>
+        </section>
+      )}
     </>
   )
 }

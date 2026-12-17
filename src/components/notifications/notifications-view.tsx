@@ -547,19 +547,21 @@ export function NotificationRow({
           <span className="relative block" style={{ width: compact ? 40 : 48, height: compact ? 40 : 48 }}>
             <UserAvatar
               src={n.actors[1].avatarUrl}
+              name={n.actors[1].displayName}
               alt=""
               size={compact ? 28 : 34}
               className="absolute top-0 right-0"
             />
             <UserAvatar
               src={n.actors[0].avatarUrl}
+              name={n.actors[0].displayName}
               alt=""
               size={compact ? 28 : 34}
               className="absolute bottom-0 left-0 rounded-full ring-2 ring-surface"
             />
           </span>
         ) : (
-          <UserAvatar src={n.actor?.avatarUrl} alt="" size={compact ? 40 : 48} />
+          <UserAvatar src={n.actor?.avatarUrl} name={n.actor?.displayName} alt="" size={compact ? 40 : 48} />
         )}
         {badge && (
           <span
@@ -689,7 +691,7 @@ function FollowRequests({
                   onClick={() => router.push(`/u/${u.username}`)}
                   className="flex min-w-0 flex-1 items-center gap-3 rounded-[14px] text-left outline-none focus-visible:shadow-focus"
                 >
-                  <UserAvatar src={u.avatarUrl} alt="" size={44} />
+                  <UserAvatar src={u.avatarUrl} name={u.displayName} alt="" size={44} />
                   <span className="min-w-0">
                     <span className="block truncate text-title-s">{u.displayName}</span>
                     <span className="block truncate text-caption text-faint">@{u.username}</span>

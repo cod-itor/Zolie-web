@@ -77,7 +77,7 @@ export function UserPicker({
                 className="flex h-8 press items-center gap-1.5 rounded-full bg-brand-soft pr-2 pl-1 text-label-s text-on-soft outline-none focus-visible:shadow-focus"
                 aria-label={t({ en: `Remove ${u.displayName}`, km: `ដក ${u.displayName}` })}
               >
-                <UserAvatar src={u.avatarUrl} alt="" size={24} />
+                <UserAvatar src={u.avatarUrl} name={u.displayName} alt="" size={24} />
                 {u.displayName}
                 <X className="size-3.5" />
               </button>
@@ -114,7 +114,7 @@ export function UserPicker({
                     aria-pressed={multiple ? on : undefined}
                     className="flex w-full items-center gap-3 rounded-[16px] px-2 py-2 text-left outline-none hover:bg-subtle focus-visible:shadow-focus disabled:opacity-50"
                   >
-                    <UserAvatar src={u.avatarUrl} alt="" size={44} />
+                    <UserAvatar src={u.avatarUrl} name={u.displayName} alt="" size={44} />
                     <span className="min-w-0 flex-1">
                       <span className="block truncate text-title-s">{u.displayName}</span>
                       <span className="block truncate text-caption text-faint">@{u.username}</span>
@@ -190,7 +190,7 @@ export function SuggestedPeople({
                 onClick={() => onPick(u)}
                 className="flex w-full items-center gap-3 rounded-[16px] px-2 py-2 text-left outline-none hover:bg-subtle focus-visible:shadow-focus"
               >
-                <UserAvatar src={u.avatarUrl} alt="" size={44} />
+                <UserAvatar src={u.avatarUrl} name={u.displayName} alt="" size={44} />
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-title-s">{u.displayName}</span>
                   <span className="block truncate text-caption text-faint">@{u.username}</span>

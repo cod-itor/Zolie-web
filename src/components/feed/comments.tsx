@@ -459,7 +459,7 @@ function CommentItem({
           tabIndex={-1}
           aria-hidden="true"
         >
-          <UserAvatar src={local.author.avatarUrl} alt="" size={nested ? 32 : 40} />
+          <UserAvatar src={local.author.avatarUrl} name={local.author.displayName} alt="" size={nested ? 32 : 40} />
         </Link>
         <div className="min-w-0 flex-1">
           <div className="group/c flex items-start gap-1">
@@ -684,7 +684,7 @@ function HiddenComments({
         <ul className="flex min-h-0 flex-col gap-2 overflow-hidden px-3">
           {list.items.map((c) => (
             <li key={c.id} className="flex items-start gap-3 rounded-[14px] bg-surface p-3 first:mt-1 last:mb-3">
-              <UserAvatar src={c.author.avatarUrl} alt="" size={32} />
+              <UserAvatar src={c.author.avatarUrl} name={c.author.displayName} alt="" size={32} />
               <div className="min-w-0 flex-1">
                 <p className="truncate text-title-s">{c.author.displayName}</p>
                 <RichText text={c.text} className="text-body-m text-foreground" />
@@ -786,7 +786,7 @@ export function CommentComposer({
         </p>
       )}
       <div className="flex items-end gap-2">
-        <UserAvatar src={me.avatarUrl} alt="" size={36} />
+        <UserAvatar src={me.avatarUrl} name={me.displayName} alt="" size={36} />
         <label className="flex min-h-11 flex-1 items-end gap-2 rounded-[22px] border border-line bg-surface py-1.5 pr-1.5 pl-4 transition-shadow focus-within:border-primary focus-within:shadow-focus">
           <span className="sr-only">{t({ en: "Add a comment", km: "បញ្ចេញមតិ" })}</span>
           <textarea

@@ -71,7 +71,7 @@ function PersonRow({
           onMouseEnter={() => warmProfile(u.username)}
           className="flex min-w-0 flex-1 items-center gap-3 rounded-[14px] outline-none focus-visible:shadow-focus"
         >
-          <UserAvatar src={u.avatarUrl} alt="" size={44} />
+          <UserAvatar src={u.avatarUrl} name={u.displayName} alt="" size={44} />
           <span className="min-w-0 flex-1">
             <span className="block truncate text-title-s">{u.displayName}</span>
             <span className="block truncate text-caption text-faint">{detail ?? `@${u.username}`}</span>
@@ -402,6 +402,11 @@ export function LoginActivity() {
                 <span className="min-w-0 flex-1">
                   <span className="flex items-center gap-2 text-title-s">
                     <span className="truncate">{e.deviceName || t({ en: "Unknown device", km: "ឧបករណ៍មិនស្គាល់" })}</span>
+                    {e.current && (
+                      <span className="shrink-0 rounded-full bg-success-soft px-2 py-0.5 text-label-s text-success">
+                        {t({ en: "This device", km: "ឧបករណ៍នេះ" })}
+                      </span>
+                    )}
                     {e.newDevice && (
                       <span className="shrink-0 rounded-full bg-brand-soft px-2 py-0.5 text-label-s text-on-soft">
                         {t({ en: "New device", km: "ឧបករណ៍ថ្មី" })}
@@ -413,7 +418,7 @@ export function LoginActivity() {
                     <RelativeTime iso={e.createdAt} long />
                   </span>
                 </span>
-                {e.disowned ? (
+                {e.current ? null : e.disowned ? (
                   <span className="shrink-0 text-label-s text-danger">{t({ en: "Reported", km: "បានរាយការណ៍" })}</span>
                 ) : (
                   <Button

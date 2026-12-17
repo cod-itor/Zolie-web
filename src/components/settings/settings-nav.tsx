@@ -69,7 +69,7 @@ export function SettingsNav({ pathname }: { pathname: string }) {
           href={`/u/${me.username}`}
           className="mb-4 flex items-center gap-3 rounded-[20px] border border-line bg-surface p-3 outline-none focus-visible:shadow-focus md:hidden"
         >
-          <UserAvatar src={me.avatarUrl} alt="" size={48} />
+          <UserAvatar src={me.avatarUrl} name={me.displayName} alt="" size={48} />
           <span className="min-w-0 flex-1">
             <span className="block truncate text-title-m">{me.displayName}</span>
             <span className="block truncate text-caption text-faint">

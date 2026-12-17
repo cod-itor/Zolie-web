@@ -28,7 +28,7 @@ import type { DatingCardResponse, ReceivedLikeResponse } from "@/types/api"
 
 import { nameAge, snehKeys } from "./sneh-data"
 import { MatchDialog } from "./sneh-dialogs"
-import { SnehCard } from "./sneh-card"
+import { NoPhoto, SnehCard } from "./sneh-card"
 
 type Tab = "likes" | "intros"
 
@@ -146,14 +146,18 @@ function ReceivedGrid({ tab }: { tab: Tab }) {
                 className="relative block aspect-[4/5] w-full text-left outline-none focus-visible:shadow-focus"
                 aria-label={nameAge(c)}
               >
-                <RemoteImage
-                  src={c.photos[0]?.url}
-                  alt=""
-                  fill
-                  sizes="(min-width: 640px) 200px, calc(50vw - 22px)"
-                  className="object-cover"
-                  onExpired={() => void list.refresh()}
-                />
+                {c.photos[0]?.url ? (
+                  <RemoteImage
+                    src={c.photos[0].url}
+                    alt=""
+                    fill
+                    sizes="(min-width: 640px) 200px, calc(50vw - 22px)"
+                    className="object-cover"
+                    onExpired={() => void list.refresh()}
+                  />
+                ) : (
+                  <NoPhoto name={c.displayName} className="text-[44px]" />
+                )}
                 <span className="absolute inset-x-0 bottom-0 bg-[linear-gradient(180deg,transparent,rgba(13,6,32,0.85))] p-3 pt-10 text-white">
                   <span className="block text-title-m">{nameAge(c)}</span>
                   <span

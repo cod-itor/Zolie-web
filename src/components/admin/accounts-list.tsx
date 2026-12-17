@@ -159,7 +159,7 @@ function AccountRow({ user: u }: { user: AdminUserRowResponse }) {
       href={`/admin/users/${u.id}`}
       className="flex min-h-16 items-center gap-3 px-4 py-3 transition-colors duration-micro outline-none hover:bg-subtle focus-visible:bg-hover"
     >
-      <UserAvatar src={u.avatarUrl} alt="" size={40} />
+      <UserAvatar src={u.avatarUrl} name={u.displayName} alt="" size={40} />
       <span className="min-w-0 flex-1">
         <span className="flex items-center gap-1.5 truncate text-title-s text-foreground">
           @{u.username} {u.verified && <VerifiedBadge />}

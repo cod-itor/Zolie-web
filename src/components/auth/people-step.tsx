@@ -10,7 +10,6 @@ import { useEffect, useMemo, useState } from "react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { ArrowRight, Check, Loader2, UserPlus } from "lucide-react"
-import { toast } from "sonner"
 
 import { VerifiedBadge } from "@/components/shared/bits"
 import { UserAvatar } from "@/components/shared/user-avatar"
@@ -86,7 +85,7 @@ export function PeopleToFollowForm() {
     try {
       if (picked.size) await api.me.followMany([...picked].slice(0, 30))
       finishSignup()
-      toast.success(t({ en: "Welcome to Zolie 🎉", km: "សូមស្វាគមន៍មកកាន់ Zolie 🎉" }))
+      // (no toast: Home's Welcome card greets new accounts)
       router.replace("/home")
     } catch (e) {
       setError(e)
@@ -127,7 +126,7 @@ export function PeopleToFollowForm() {
                 className="flex animate-enter items-center gap-3 py-2"
                 style={{ "--i": Math.min(i, 8) } as React.CSSProperties}
               >
-                <UserAvatar src={it.user.avatarUrl} alt="" size={48} />
+                <UserAvatar src={it.user.avatarUrl} alt="" name={it.user.displayName} size={48} />
                 <span className="min-w-0 flex-1">
                   <span className="flex items-center gap-1.5">
                     <span className="truncate text-title-s">{it.user.displayName}</span>

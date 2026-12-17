@@ -183,6 +183,10 @@ export interface ProfileResponse {
   /** Discovery release */
   verified?: boolean
   isCloseFriend?: boolean
+  /** API 1eda89c: null for guests and on your own profile */
+  isMutedByMe?: boolean | null
+  isRestrictedByMe?: boolean | null
+  mute?: { posts: boolean; stories: boolean; notes: boolean } | null
 }
 
 export interface AvailabilityResponse {
@@ -1202,6 +1206,8 @@ export interface LoginEventResponse {
   newDevice: boolean
   disowned: boolean
   createdAt: ISODate
+  /** This browser/device's own session (API 1eda89c+) */
+  current?: boolean
 }
 
 // ── Admin (V9) ──────────────────────────────────────────────────────

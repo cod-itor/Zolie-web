@@ -4,12 +4,14 @@
  * Trust & Safety shell. Only useSession().isAdmin sees it; everyone else gets a 403 screen
  * (the backend enforces it too: /admin/* answers 403 FORBIDDEN for non-admins).
  */
-import { useEffect } from "react"
+import { Suspense, useEffect } from "react"
 import Link from "next/link"
 import { usePathname, useRouter } from "next/navigation"
 import { ArrowLeft, Flag, History, ShieldCheck, ShieldX, Users } from "lucide-react"
 
 import { LogoMark } from "@/components/brand/logo"
+import { AppSidebarAuto } from "@/components/layout/app-sidebar"
+import { MobileNavAuto } from "@/components/layout/mobile-nav"
 import { InlineError } from "@/components/shared/data-states"
 import { AdminSkeleton } from "@/components/events/page-skeletons"
 import { Button } from "@/components/ui/button"
@@ -99,27 +101,37 @@ function StaffBand() {
 /** 403 for signed-in people who aren’t admins. */
 export function Forbidden() {
   const { t, locale } = useLocale()
+  // Inside the app frame (sidebar on desktop, bottom bar on phones) like the 404, never a bare page
   return (
-    <main className="flex min-h-dvh items-center justify-center bg-background px-4">
-      <div className="w-full max-w-md animate-scale-in rounded-[28px] border border-line bg-surface p-8 text-center shadow-lg">
-        <span className="mx-auto flex size-16 items-center justify-center rounded-full bg-danger-soft text-danger">
-          <ShieldX className="size-8" />
-        </span>
-        <p className="mt-5 text-overline text-faint uppercase">403</p>
-        <h1 lang={locale} className="mt-1 text-h2">
-          {t({ en: "This area is for the Trust & Safety team", km: "ផ្នែកនេះសម្រាប់ក្រុមសុវត្ថិភាព" })}
-        </h1>
-        <p lang={locale} className="mt-2 text-body-m text-muted-foreground">
-          {t({
-            en: "Your account doesn’t have admin access. If you think it should, ask a Zolie admin.",
-            km: "គណនីរបស់អ្នកមិនមានសិទ្ធិអ្នកគ្រប់គ្រងទេ។ សូមសួរអ្នកគ្រប់គ្រង Zolie ។",
-          })}
-        </p>
-        <Button asChild className="mt-6" lang={locale}>
-          <Link href="/home">{t({ en: "Back to Zolie", km: "ត្រឡប់ទៅ Zolie" })}</Link>
-        </Button>
-      </div>
-    </main>
+    <div className="flex min-h-dvh bg-background">
+      <Suspense fallback={<div className="hidden w-(--sb-flow) shrink-0 md:block" />}>
+        <AppSidebarAuto />
+      </Suspense>
+      <main id="main" className="flex min-w-0 flex-1 items-center justify-center px-4 pt-10 pb-36 md:px-6 md:pb-16">
+        <div className="flex w-full max-w-md animate-scale-in flex-col items-center text-center">
+          <LogoMark className="size-12" title="" />
+          <span className="mt-5 flex size-14 items-center justify-center rounded-full bg-subtle text-muted-foreground">
+            <ShieldX className="size-7" />
+          </span>
+          <p className="mt-4 text-overline text-faint">403</p>
+          <h1 lang={locale} className="mt-1 text-h2">
+            {t({ en: "This area is for the Trust & Safety team", km: "ផ្នែកនេះសម្រាប់ក្រុមសុវត្ថិភាព" })}
+          </h1>
+          <p lang={locale} className="mt-2 text-body-m text-muted-foreground">
+            {t({
+              en: "Your account doesn’t have admin access. If you think it should, ask a Zolie admin.",
+              km: "គណនីរបស់អ្នកមិនមានសិទ្ធិអ្នកគ្រប់គ្រងទេ។ សូមសួរអ្នកគ្រប់គ្រង Zolie ។",
+            })}
+          </p>
+          <Button asChild size="lg" className="mt-6 press" lang={locale}>
+            <Link href="/home">{t({ en: "Back to Zolie", km: "ត្រឡប់ទៅ Zolie" })}</Link>
+          </Button>
+        </div>
+      </main>
+      <Suspense fallback={null}>
+        <MobileNavAuto />
+      </Suspense>
+    </div>
   )
 }
 

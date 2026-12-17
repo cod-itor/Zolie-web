@@ -79,11 +79,7 @@ export function JoinCta() {
         </Link>
         <p className="mt-8 flex items-center gap-2 text-body-s text-white/80">
           <Smartphone className="size-4 shrink-0" />
-          <T
-            en="Zolie is also an Android app — the same account works on both."
-            km="Zolie ក៏មានកម្មវិធី Android ដែរ — គណនីតែមួយប្រើបានទាំងពីរ។"
-            kmClassName="text-km-small"
-          />
+          <T en="Android app coming soon" km="កម្មវិធី Android នឹងមកដល់ឆាប់ៗ" kmClassName="text-km-small" />
         </p>
       </div>
     </section>

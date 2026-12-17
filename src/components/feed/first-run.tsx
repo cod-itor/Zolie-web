@@ -10,7 +10,7 @@
  */
 import { useState, useSyncExternalStore } from "react"
 import Link from "next/link"
-import { Camera, Check, PenSquare, UserPlus, X } from "lucide-react"
+import { Camera, Check, ChevronRight, PenSquare, UserPlus, X } from "lucide-react"
 import { cn } from "@/lib/utils"
 
 import { FollowButton } from "@/components/profile/follow-button"
@@ -64,6 +64,7 @@ export function welcomeSteps(me: Pick<MeResponse, "avatarUrl" | "followingCount"
       id: "photo",
       done: !!me.avatarUrl,
       label: { en: "Add a profile photo", km: "បន្ថែមរូបប្រវត្តិរូប" },
+      short: { en: "Add photo", km: "បន្ថែមរូប" },
       href: "/settings/profile",
       icon: Camera,
     },
@@ -74,6 +75,10 @@ export function welcomeSteps(me: Pick<MeResponse, "avatarUrl" | "followingCount"
         en: `Follow 3 people${me.followingCount > 0 && me.followingCount < 3 ? ` (${me.followingCount}/3)` : ""}`,
         km: `តាមដានមនុស្ស ៣ នាក់${me.followingCount > 0 && me.followingCount < 3 ? ` (${me.followingCount}/3)` : ""}`,
       },
+      short: {
+        en: `Follow 3${me.followingCount > 0 && me.followingCount < 3 ? ` (${me.followingCount})` : ""}`,
+        km: "តាមដាន ៣",
+      },
       href: "#suggested",
       icon: UserPlus,
     },
@@ -81,10 +86,11 @@ export function welcomeSteps(me: Pick<MeResponse, "avatarUrl" | "followingCount"
       id: "post",
       done: me.postCount > 0,
       label: { en: "Share your first post", km: "ចែករំលែកការបង្ហោះដំបូង" },
+      short: { en: "First post", km: "បង្ហោះដំបូង" },
       href: "/create",
       icon: PenSquare,
     },
-  ] satisfies { id: string; done: boolean; label: Copy; href: string; icon: typeof Camera }[]
+  ] satisfies { id: string; done: boolean; label: Copy; short: Copy; href: string; icon: typeof Camera }[]
 }
 
 export function WelcomeCard() {
@@ -99,40 +105,47 @@ export function WelcomeCard() {
   if (done === steps.length || ageDays > NEW_ACCOUNT_DAYS) return null
   const firstName = me.displayName.split(" ")[0]
 
+  // Phones: compact (title + progress + three icon chips in one row). Desktop: rows with a chevron, ticked when done.
   return (
     <section
       aria-labelledby="welcome-h"
-      className="relative animate-enter overflow-hidden rounded-[24px] border border-line bg-surface p-5"
+      className="relative animate-enter overflow-hidden rounded-[24px] border border-line bg-surface p-4 md:p-5"
     >
       <button
         type="button"
         onClick={() => dismiss(me.id)}
         aria-label={t({ en: "Dismiss", km: "បិទ" })}
-        className="absolute top-3 right-3 flex size-8 press items-center justify-center rounded-full text-muted-foreground outline-none hover:bg-subtle focus-visible:shadow-focus"
+        className="absolute top-2.5 right-2.5 flex size-8 press items-center justify-center rounded-full text-muted-foreground outline-none hover:bg-subtle focus-visible:shadow-focus md:top-3 md:right-3"
       >
         <X className="size-4" />
       </button>
-      <h2 id="welcome-h" lang={locale} className="pr-10 text-title-l">
-        {t({ en: `Welcome to Zolie, ${firstName}`, km: `សូមស្វាគមន៍មកកាន់ Zolie ${firstName}` })}
+      <h2 id="welcome-h" lang={locale} className="flex items-baseline gap-2 pr-10 text-title-s md:text-title-l">
+        <span className="truncate">
+          {t({ en: `Welcome to Zolie, ${firstName}`, km: `សូមស្វាគមន៍មកកាន់ Zolie ${firstName}` })}
+        </span>
+        <span className="shrink-0 text-label-s text-faint tabular-nums md:hidden">
+          {done}/{steps.length}
+        </span>
       </h2>
-      <p lang={locale} className="mt-1 text-body-s text-muted-foreground">
+      <p lang={locale} className="mt-1 hidden text-body-s text-muted-foreground md:block">
         {t({
           en: `${done} of ${steps.length} done — a few steps to make Zolie feel like yours.`,
           km: `បានធ្វើ ${done} ក្នុងចំណោម ${steps.length} — ជំហានពីរបីដើម្បីឱ្យ Zolie ជារបស់អ្នក។`,
         })}
       </p>
-      <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-subtle" aria-hidden="true">
+      <div className="mt-2.5 h-1.5 overflow-hidden rounded-full bg-subtle md:mt-3" aria-hidden="true">
         <div
           className="h-full origin-left rounded-full bg-primary transition-transform duration-large ease-enter"
           style={{ transform: `scaleX(${done / steps.length})` }}
         />
       </div>
-      <ul className="mt-4 flex flex-col gap-1">
+      <ul className="mt-3 grid grid-cols-3 gap-2 md:mt-4 md:flex md:flex-col md:gap-1">
         {steps.map((s) => (
           <li key={s.id}>
             <Link
               href={s.href}
               aria-disabled={s.done}
+              aria-label={`${t(s.label)}${s.done ? ` — ${t({ en: "done", km: "រួចរាល់" })}` : ""}`}
               onClick={(e) => {
                 if (s.done) e.preventDefault()
                 if (s.href.startsWith("#")) {
@@ -141,13 +154,14 @@ export function WelcomeCard() {
                 }
               }}
               className={cn(
-                "flex items-center gap-3 rounded-[16px] px-2 py-2 transition-colors duration-micro outline-none focus-visible:shadow-focus",
-                s.done ? "cursor-default" : "hover:bg-subtle",
+                "group flex h-full flex-col items-center gap-1.5 rounded-[16px] bg-subtle px-1.5 py-2.5 text-center transition-colors duration-micro outline-none focus-visible:shadow-focus",
+                "md:flex-row md:gap-3 md:bg-transparent md:px-2 md:py-2 md:text-left",
+                s.done ? "cursor-default" : "press hover:bg-pressed md:hover:bg-subtle",
               )}
             >
               <span
                 className={cn(
-                  "flex size-9 shrink-0 items-center justify-center rounded-full transition-colors duration-standard",
+                  "flex size-8 shrink-0 items-center justify-center rounded-full transition-colors duration-standard md:size-9",
                   s.done ? "bg-primary text-white" : "bg-brand-soft text-brand-text",
                 )}
               >
@@ -159,10 +173,25 @@ export function WelcomeCard() {
               </span>
               <span
                 lang={locale}
-                className={cn("text-body-m", s.done ? "text-muted-foreground line-through" : "text-foreground")}
+                className={cn("text-label-s md:hidden", s.done ? "text-muted-foreground" : "text-foreground")}
+              >
+                {t(s.short)}
+              </span>
+              <span
+                lang={locale}
+                className={cn(
+                  "hidden min-w-0 flex-1 text-body-m md:block",
+                  s.done ? "text-muted-foreground line-through" : "text-foreground",
+                )}
               >
                 {t(s.label)}
               </span>
+              {!s.done && (
+                <ChevronRight
+                  className="hidden size-4 shrink-0 text-faint transition-transform duration-micro group-hover:translate-x-0.5 md:block"
+                  aria-hidden="true"
+                />
+              )}
             </Link>
           </li>
         ))}
@@ -222,7 +251,7 @@ export function SuggestedRow({ always = false }: { always?: boolean } = {}) {
                     onMouseEnter={() => prefetch(keys.profile(u.username), () => api.users.profile(u.username))}
                     className="flex w-full flex-col items-center gap-1.5 rounded-[14px] outline-none focus-visible:shadow-focus"
                   >
-                    <UserAvatar src={u.avatarUrl} alt="" size={64} />
+                    <UserAvatar src={u.avatarUrl} name={u.displayName} alt="" size={64} />
                     <span className="flex w-full items-center justify-center gap-1">
                       <span className="truncate text-title-s">{u.displayName}</span>
                       {verified && <VerifiedBadge />}
@@ -237,6 +266,8 @@ export function SuggestedRow({ always = false }: { always?: boolean } = {}) {
                     status={status[u.id] ?? u.followStatus ?? "none"}
                     followsMe={s.reason === "follows_you"}
                     size="sm"
+                    // Lists use the soft tone; the filled button is reserved for profile headers
+                    tone="soft"
                     className="w-full"
                     onChange={(st) => {
                       setStatus((m) => ({ ...m, [u.id]: st }))

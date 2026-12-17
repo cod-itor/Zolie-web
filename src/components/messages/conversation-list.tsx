@@ -72,7 +72,21 @@ function useDebounced<T>(value: T, ms = 300) {
 const folderFetcher = (folder: ConversationFolder, q?: string) => (cursor: string | null) =>
   api.conversations.list(folder, { cursor, limit: 20, ...(q ? { q } : {}) })
 
+/**
+ * True once we know the person has no chats at all (inbox and requests both empty). Then the folder
+ * tabs and search hide, and on desktop the left pane steps aside so the one empty state owns the screen.
+ * Same keys + fetchers as the lists below (shared cache, no extra requests).
+ */
+export function useNoChats() {
+  const inbox = useCursorList(keys.conversations("inbox"), folderFetcher("inbox"))
+  const requests = useCursorList(keys.conversations("requests"), folderFetcher("requests"))
+  return (
+    !inbox.isLoading && !requests.isLoading && !inbox.error && inbox.items.length === 0 && requests.items.length === 0
+  )
+}
+
 export function ConversationList({ activeId }: { activeId?: string }) {
+  const noChats = useNoChats()
   const { t } = useLocale()
   const [folder, setFolder] = useState<ConversationFolder>("inbox")
   // The tab indicator moves on the click; the list swaps in a deferred (non-blocking) render
@@ -136,7 +150,7 @@ export function ConversationList({ activeId }: { activeId?: string }) {
         </DropdownMenu>
       </div>
 
-      <div className="px-4">
+      <div className={cn("px-4", noChats && !q && "hidden")}>
         <label className="flex h-11 items-center gap-2.5 rounded-full border border-line bg-subtle px-4 focus-within:border-primary focus-within:shadow-focus">
           <Search className="size-5 text-muted-foreground" aria-hidden="true" />
           <span className="sr-only">{t({ en: "Search chats", km: "ស្វែងរកការជជែក" })}</span>
@@ -162,7 +176,8 @@ export function ConversationList({ activeId }: { activeId?: string }) {
 
       {!query && <NotesRow />}
 
-      <FolderTabs value={folder} onChange={setFolder} counts={counts} />
+      {/* Folders appear with the first chat (design audit §14) */}
+      {!noChats && <FolderTabs value={folder} onChange={setFolder} counts={counts} />}
 
       <div className="flex-1 overflow-y-auto px-2.5 pb-4">
         {shown === "requests" && !query && list.items.length > 0 && (
@@ -258,7 +273,13 @@ export function ConversationAvatar({ c, size = 48 }: { c: ConversationResponse; 
   }
   return (
     <span className="relative shrink-0">
-      <UserAvatar src={conversationAvatar(c)} alt="" size={size} online={c.type === "regular" && c.otherUserOnline} />
+      <UserAvatar
+        src={conversationAvatar(c)}
+        name={conversationTitle(c)}
+        alt=""
+        size={size}
+        online={c.type === "regular" && c.otherUserOnline}
+      />
       {c.type === "dating" && (
         <span className="absolute -right-0.5 -bottom-0.5 flex size-5 items-center justify-center rounded-full border-2 border-surface bg-pink text-white">
           <Heart className="size-2.5 fill-current" />
@@ -423,7 +444,7 @@ function MessageResults({ query }: { query: string }) {
                   href={`/messages/${m.conversationId}`}
                   className="flex items-center gap-3 rounded-[18px] px-3 py-3 outline-none hover:bg-subtle focus-visible:shadow-focus"
                 >
-                  <UserAvatar src={m.sender?.avatarUrl} alt="" size={48} />
+                  <UserAvatar src={m.sender?.avatarUrl} name={m.sender?.displayName} alt="" size={48} />
                   <span className="min-w-0 flex-1">
                     <span className="flex items-center gap-2">
                       <span className="truncate text-title-s">{m.sender?.displayName}</span>

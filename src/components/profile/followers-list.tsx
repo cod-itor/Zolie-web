@@ -188,7 +188,7 @@ function People({ profile, tab, q }: { profile: ProfileResponse; tab: Tab; q: st
                 onFocus={() => warmProfile(u.username)}
                 className="flex min-w-0 flex-1 items-center gap-3 rounded-[14px] outline-none focus-visible:shadow-focus"
               >
-                <UserAvatar src={u.avatarUrl} alt="" size={44} />
+                <UserAvatar src={u.avatarUrl} name={u.displayName} alt="" size={44} />
                 <span className="min-w-0 flex-1">
                   <span className="flex items-center gap-1 text-title-s">
                     <span className="truncate hover:underline">{u.displayName}</span>

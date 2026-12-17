@@ -419,29 +419,47 @@ export function ClipsFeed() {
       )}
 
       {/* Phone tabs over the video */}
-      <div className="pointer-events-none fixed inset-x-0 top-0 z-20 flex items-center justify-center gap-5 pt-[max(14px,env(safe-area-inset-top))] md:hidden">
-        {tabs.map((x) => (
-          <button
-            key={x.id}
-            type="button"
-            lang={locale}
-            onClick={() => changeTab(x.id)}
-            aria-pressed={tab === x.id}
-            className={cn(
-              "pointer-events-auto relative text-title-m drop-shadow transition-colors duration-micro",
-              tab === x.id ? "text-white" : "text-white/65",
-            )}
-          >
-            {t(x.label)}
-            <span
-              aria-hidden="true"
+      <div className="pointer-events-none fixed inset-x-0 top-0 z-20 flex items-center justify-center pt-[max(14px,env(safe-area-inset-top))] md:hidden">
+        <div
+          role="tablist"
+          aria-label={t({ en: "Clips feed", km: "ព័ត៌មានក្លីប" })}
+          className="flex items-center gap-5"
+          onKeyDown={(e) => {
+            // ←/→ move between the tabs (selection follows focus), like the desktop switch
+            if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return
+            e.preventDefault()
+            const i = tabs.findIndex((x) => x.id === tab)
+            const nextTab = tabs[(i + (e.key === "ArrowRight" ? 1 : tabs.length - 1)) % tabs.length]
+            changeTab(nextTab.id)
+            e.currentTarget.querySelector<HTMLElement>(`[data-tab-id="${nextTab.id}"]`)?.focus()
+          }}
+        >
+          {tabs.map((x) => (
+            <button
+              key={x.id}
+              type="button"
+              role="tab"
+              data-tab-id={x.id}
+              lang={locale}
+              onClick={() => changeTab(x.id)}
+              aria-selected={tab === x.id}
+              tabIndex={tab === x.id ? 0 : -1}
               className={cn(
-                "absolute inset-x-2 -bottom-1 h-0.5 origin-center rounded-full bg-white transition-transform duration-standard ease-enter",
-                tab === x.id ? "scale-x-100" : "scale-x-0",
+                "pointer-events-auto relative min-h-11 text-title-m drop-shadow transition-colors duration-micro outline-none focus-visible:shadow-focus",
+                tab === x.id ? "text-white" : "text-white/65",
               )}
-            />
-          </button>
-        ))}
+            >
+              {t(x.label)}
+              <span
+                aria-hidden="true"
+                className={cn(
+                  "absolute inset-x-2 -bottom-1 h-0.5 origin-center rounded-full bg-white transition-transform duration-standard ease-enter",
+                  tab === x.id ? "scale-x-100" : "scale-x-0",
+                )}
+              />
+            </button>
+          ))}
+        </div>
         {signedIn && (
           <Link
             href="/clips/upload"

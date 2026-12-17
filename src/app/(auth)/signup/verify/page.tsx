@@ -9,6 +9,7 @@ export const metadata: Metadata = { title: "Verify your email" }
 export default function VerifyPage() {
   return (
     <AuthShell
+      compact
       topPrompt={{ en: "Already have an account?", km: "មានគណនីរួចហើយ?" }}
       topLink={{ label: { en: "Log in", km: "ចូល" }, href: "/login" }}
       aside={inboxAside}

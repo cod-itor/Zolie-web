@@ -69,7 +69,7 @@ export function LikersDialog({
                     onClick={() => onOpenChange(false)}
                     className="flex items-center gap-3 rounded-[16px] p-2 outline-none hover:bg-subtle focus-visible:shadow-focus"
                   >
-                    <UserAvatar src={u.avatarUrl} alt="" size={40} />
+                    <UserAvatar src={u.avatarUrl} name={u.displayName} alt="" size={40} />
                     <span className="min-w-0 flex-1">
                       <span className="block truncate text-title-s">{u.displayName}</span>
                       <span className="block truncate text-caption text-faint">@{u.username}</span>

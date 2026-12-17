@@ -42,7 +42,8 @@ export function RightRail({ stories = true }: { stories?: boolean }) {
         </div>
       )}
       {stories && <StoriesPanel />}
-      <SuggestedPanel />
+      {/* Search lists people in its own column */}
+      {!pathname.startsWith("/search") && <SuggestedPanel />}
       <ContactsPanel />
       {/* Search shows trending in its own column */}
       {!pathname.startsWith("/search") && <TrendingPanel />}

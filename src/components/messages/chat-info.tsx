@@ -416,7 +416,7 @@ function Members({ c, meId, manager }: { c: ConversationResponse; meId: string; 
             const canRole = owner && !you && m.role !== "owner"
             return (
               <li key={m.user.id} className="flex animate-fade-in items-center gap-3 py-2">
-                <UserAvatar src={m.user.avatarUrl} alt="" size={40} />
+                <UserAvatar src={m.user.avatarUrl} name={m.user.displayName} alt="" size={40} />
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-title-s">
                     {m.user.displayName}

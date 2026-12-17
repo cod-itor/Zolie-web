@@ -297,7 +297,7 @@ function AccountMenu() {
           )}
           aria-label={t({ en: "Account menu", km: "ម៉ឺនុយគណនី" })}
         >
-          <UserAvatar src={me.avatarUrl} alt="" size={36} online={me.settings.showOnlineStatus} />
+          <UserAvatar src={me.avatarUrl} alt="" name={me.displayName} size={36} online={me.settings.showOnlineStatus} />
           <span className={cn(label, "block")}>
             <span className="block truncate text-title-s text-foreground">{me.displayName}</span>
             <span className="block truncate text-caption text-faint">@{me.username}</span>

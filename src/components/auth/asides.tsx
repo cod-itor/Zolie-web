@@ -19,6 +19,7 @@ export function ProfileSetup() {
   const onPreview = useCallback((v: typeof p) => setP(v), [])
   return (
     <AuthShell
+      compact
       topPrompt={t({ en: "Already have an account?", km: "មានគណនីរួចហើយ?" })}
       topLink={{ label: t({ en: "Log in", km: "ចូល" }), href: "/login" }}
       aside={
@@ -59,6 +60,7 @@ export function InterestsSetup() {
   const onChange = useCallback((v: string[]) => setPicked(v), [])
   return (
     <AuthShell
+      compact
       topPrompt={t({ en: "Already have an account?", km: "មានគណនីរួចហើយ?" })}
       topLink={{ label: t({ en: "Log in", km: "ចូល" }), href: "/login" }}
       aside={
@@ -97,6 +99,7 @@ export function PeopleSetup() {
   const { t } = useLocale()
   return (
     <AuthShell
+      compact
       topPrompt={t({ en: "Already have an account?", km: "មានគណនីរួចហើយ?" })}
       topLink={{ label: t({ en: "Log in", km: "ចូល" }), href: "/login" }}
     >

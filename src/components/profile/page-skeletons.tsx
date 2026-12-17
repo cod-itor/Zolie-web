@@ -96,11 +96,11 @@ export function ProfileHeaderSkeleton() {
       <div className="relative px-1 md:px-6">
         <div className="flex flex-wrap items-end gap-x-5 gap-y-3">
           <div className="-mt-14 md:-mt-16">
-            <span className="block size-24 rounded-full border-4 border-background bg-background md:size-32">
+            <span className="block size-24 rounded-full border-[3px] border-surface bg-background md:size-32 md:border-4 md:border-background">
               <Skeleton className="size-full rounded-full" />
             </span>
           </div>
-          <div className="flex min-w-0 flex-1 flex-col gap-2 pb-1">
+          <div className="flex min-w-0 flex-1 flex-col gap-2 pb-1 max-md:basis-full max-md:pb-0">
             <Skeleton className="h-8 w-48 max-w-full rounded-full md:h-11 md:w-64" />
           </div>
           <div className="hidden items-center gap-2 pb-2 md:flex">

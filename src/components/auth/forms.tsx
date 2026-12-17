@@ -15,7 +15,21 @@
 import { useEffect, useRef, useState } from "react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
-import { ArrowLeft, ArrowRight, AtSign, Camera, Check, Clock, Loader2, Lock, Mail, Plus, User, X } from "lucide-react"
+import {
+  ArrowLeft,
+  ArrowRight,
+  AtSign,
+  Camera,
+  Check,
+  Clock,
+  Loader2,
+  Lock,
+  Mail,
+  Plus,
+  RefreshCw,
+  User,
+  X,
+} from "lucide-react"
 import { toast } from "sonner"
 import { cn } from "@/lib/utils"
 
@@ -1069,7 +1083,7 @@ export function InterestsForm({ onChange }: { onChange?: (picked: string[]) => v
   const { t, locale } = useLocale()
   const router = useRouter()
   const { status } = useSession()
-  const all = useApi(["interests"], () => api.interests.all())
+  const all = useApi(["interests"], () => api.interests.all(), { errorRetryCount: 1, errorRetryInterval: 1500 })
   const mine = useApi(status === "ready" ? ["my-interests"] : null, () => api.me.interests())
   const [picked, setPicked] = useState<number[] | null>(null)
   const chosen = picked ?? mine.data?.map((i) => i.id) ?? []
@@ -1111,7 +1125,12 @@ export function InterestsForm({ onChange }: { onChange?: (picked: string[]) => v
           ))}
         </div>
       ) : all.error ? (
-        <FormError error={all.error} />
+        <div className="flex flex-col items-start gap-3">
+          <FormError error={all.error} className="w-full" />
+          <Button type="button" variant="outline" className="press" onClick={() => void all.mutate()}>
+            <RefreshCw /> {t({ en: "Try again", km: "ព្យាយាមម្តងទៀត" })}
+          </Button>
+        </div>
       ) : (
         <ul className="flex flex-wrap gap-2" aria-label={t({ en: "Interests", km: "ចំណាប់អារម្មណ៍" })}>
           {shown.map((o, i) => {
@@ -1200,7 +1219,7 @@ export function InterestsForm({ onChange }: { onChange?: (picked: string[]) => v
               router.replace("/signup/people")
               return
             }
-            toast.success(t({ en: "Welcome to Zolie 🎉", km: "សូមស្វាគមន៍មកកាន់ Zolie 🎉" }))
+            // (no toast: Home's Welcome card greets new accounts)
             try {
               sessionStorage.removeItem("zolie-signup")
             } catch {}
@@ -1215,7 +1234,7 @@ export function InterestsForm({ onChange }: { onChange?: (picked: string[]) => v
         {t({ en: "Start exploring", km: "ចាប់ផ្តើមរុករក" })} <ArrowRight />
       </Button>
       <p className="mt-3 text-center">
-        <Link href="/home" className="inline-flex min-h-6 items-center text-label-m text-foreground hover:underline">
+        <Link href="/home" className="inline-flex min-h-11 items-center text-label-m text-foreground hover:underline">
           {t({ en: "Skip for now", km: "រំលងសិន" })}
         </Link>
       </p>
