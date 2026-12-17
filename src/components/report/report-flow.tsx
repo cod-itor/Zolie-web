@@ -352,8 +352,8 @@ export function ReportFlow({
                   km: "របាយការណ៍ស្ថិតនៅក្នុងក្ដារតម្បៀតខ្ទាស់។ អ្នកក៏អាចរកចម្លើយក្នុងជំនួយផងដែរ។",
                 })
               : t({
-                  en: "We’ll review it within 24 hours. You can follow the status in Help & safety → Your reports.",
-                  km: "យើងនឹងពិនិត្យក្នុងរយៈពេល ២៤ ម៉ោង។ អ្នកអាចតាមដានស្ថានភាពក្នុង ជំនួយ និងសុវត្ថិភាព → របាយការណ៍របស់អ្នក។",
+                  en: "We’ll review it as soon as we can. You can follow the status in Help & safety → Your reports.",
+                  km: "យើងនឹងពិនិត្យវាឱ្យបានឆាប់តាមដែលអាចធ្វើបាន។ អ្នកអាចតាមដានស្ថានភាពក្នុង ជំនួយ និងសុវត្ថិភាព → របាយការណ៍របស់អ្នក។",
                 })}
           </p>
           {blocked && (

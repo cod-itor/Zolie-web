@@ -56,13 +56,13 @@ const sizes = {
 
 /** Shared frame: bottom sheet on phones, centred card from 640px. */
 const frameClass = cn(
-  "fixed z-50 flex flex-col overflow-hidden border border-line bg-popover text-body-m text-popover-foreground shadow-xl outline-none [--dp:1.25rem] sm:[--dp:1.5rem]",
+  "fixed z-50 flex flex-col overflow-hidden border border-line bg-popover text-body-m text-popover-foreground shadow-lg outline-none [--dp:1.25rem] sm:[--dp:1.5rem]",
   // phone: bottom sheet that sits above the keyboard (--kb is set from visualViewport)
   "inset-x-0 bottom-[var(--kb,0px)] max-h-[calc(100dvh-var(--kb,0px)-env(safe-area-inset-top)-0.75rem)] rounded-t-[28px] border-b-0",
-  "duration-300 ease-enter data-open:animate-in data-open:slide-in-from-bottom data-closed:animate-out data-closed:duration-200 data-closed:ease-exit data-closed:slide-out-to-bottom",
+  "duration-[320ms] ease-enter data-open:animate-in data-open:slide-in-from-bottom data-closed:animate-out data-closed:duration-200 data-closed:ease-exit data-closed:slide-out-to-bottom",
   // ≥ 640px: centred card, fade + scale from 0.96
-  "sm:inset-auto sm:top-1/2 sm:left-1/2 sm:max-h-[min(calc(100dvh-4rem),780px)] sm:w-[calc(100%-2rem)] sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-[24px] sm:border-b",
-  "sm:duration-200 sm:data-open:fade-in-0 sm:data-open:[--tw-enter-translate-y:0] sm:data-open:zoom-in-96 sm:data-closed:duration-150 sm:data-closed:fade-out-0 sm:data-closed:[--tw-exit-translate-y:0] sm:data-closed:zoom-out-96",
+  "sm:inset-auto sm:top-1/2 sm:left-1/2 sm:max-h-[min(calc(100dvh-4rem),780px)] sm:w-[calc(100%-2rem)] sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-[28px] sm:border-b",
+  "sm:duration-[220ms] sm:data-open:fade-in-0 sm:data-open:[--tw-enter-translate-y:0] sm:data-open:zoom-in-96 sm:data-closed:duration-150 sm:data-closed:fade-out-0 sm:data-closed:[--tw-exit-translate-y:0] sm:data-closed:zoom-out-96",
   // reduced motion: plain fade
   "motion-reduce:[--tw-enter-opacity:0] motion-reduce:[--tw-enter-scale:1] motion-reduce:[--tw-enter-translate-y:0] motion-reduce:[--tw-exit-opacity:0] motion-reduce:[--tw-exit-scale:1] motion-reduce:[--tw-exit-translate-y:0] motion-reduce:[animation-duration:150ms]!",
 )
@@ -181,7 +181,7 @@ function DialogContent({
           ref={closeRef}
           data-slot="dialog-close"
           className={cn(
-            "absolute top-4 right-4 z-20 flex size-9 items-center justify-center rounded-full bg-subtle text-muted-foreground transition-colors duration-micro outline-none hover:bg-pressed hover:text-foreground focus-visible:shadow-focus sm:top-5 sm:right-5 [&_svg]:size-[18px]",
+            "absolute top-3.5 right-3.5 z-20 flex size-10 items-center justify-center rounded-full bg-subtle text-muted-foreground transition-colors duration-micro outline-none after:absolute after:-inset-0.5 after:content-[''] hover:bg-pressed hover:text-foreground focus-visible:shadow-focus sm:top-5 sm:right-5 [&_svg]:size-[18px]",
             !showCloseButton && "sr-only",
           )}
           tabIndex={showCloseButton ? undefined : -1}
@@ -230,7 +230,10 @@ function DialogTitle({ className, ...props }: React.ComponentProps<typeof Dialog
   return (
     <DialogPrimitive.Title
       data-slot="dialog-title"
-      className={cn("text-h3 text-foreground [&:lang(km)]:leading-[1.6] [[data-slot=dialog-body]>&]:pr-12", className)}
+      className={cn(
+        "text-title-l text-foreground [&:lang(km)]:leading-[1.6] [[data-slot=dialog-body]>&]:pr-12",
+        className,
+      )}
       {...props}
     />
   )

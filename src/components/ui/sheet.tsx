@@ -35,8 +35,8 @@ function SheetOverlay({ className, ...props }: React.ComponentProps<typeof Sheet
 
 const sides = {
   right:
-    "inset-y-0 right-0 h-full w-[min(380px,calc(100vw-2.5rem))] rounded-l-[24px] border-l data-open:slide-in-from-right data-closed:slide-out-to-right",
-  left: "inset-y-0 left-0 h-full w-[min(380px,calc(100vw-2.5rem))] rounded-r-[24px] border-r data-open:slide-in-from-left data-closed:slide-out-to-left",
+    "inset-y-0 right-0 h-full w-[min(380px,calc(100vw-2.5rem))] rounded-l-[28px] border-l data-open:slide-in-from-right data-closed:slide-out-to-right",
+  left: "inset-y-0 left-0 h-full w-[min(380px,calc(100vw-2.5rem))] rounded-r-[28px] border-r data-open:slide-in-from-left data-closed:slide-out-to-left",
   bottom:
     "inset-x-0 bottom-0 mx-auto max-h-[85dvh] w-full max-w-[560px] rounded-t-[28px] border border-b-0 pb-[env(safe-area-inset-bottom)] data-open:slide-in-from-bottom data-closed:slide-out-to-bottom",
   top: "inset-x-0 top-0 rounded-b-[28px] border-b data-open:slide-in-from-top data-closed:slide-out-to-top",
@@ -63,8 +63,8 @@ function SheetContent({
         data-slot="sheet-content"
         data-side={side}
         className={cn(
-          "fixed z-50 flex flex-col gap-4 border-line bg-popover text-body-m text-popover-foreground shadow-xl outline-none",
-          "duration-300 ease-enter data-open:animate-in data-closed:animate-out data-closed:duration-200 data-closed:ease-exit",
+          "fixed z-50 flex flex-col gap-4 border-line bg-popover text-body-m text-popover-foreground shadow-lg outline-none",
+          "duration-[320ms] ease-enter data-open:animate-in data-closed:animate-out data-closed:duration-200 data-closed:ease-exit",
           "motion-reduce:[--tw-enter-opacity:0] motion-reduce:[--tw-enter-translate-x:0] motion-reduce:[--tw-enter-translate-y:0] motion-reduce:[--tw-exit-opacity:0] motion-reduce:[--tw-exit-translate-x:0] motion-reduce:[--tw-exit-translate-y:0] motion-reduce:[animation-duration:150ms]!",
           sides[side],
           className,
@@ -78,7 +78,7 @@ function SheetContent({
           data-slot="sheet-close"
           tabIndex={showCloseButton ? undefined : -1}
           className={cn(
-            "absolute top-4 right-4 z-20 flex size-9 items-center justify-center rounded-full bg-current/8 opacity-80 transition-[opacity,background-color] duration-micro outline-none hover:bg-current/14 hover:opacity-100 focus-visible:shadow-focus [&_svg]:size-[18px]",
+            "absolute top-3.5 right-3.5 z-20 flex size-10 items-center justify-center rounded-full bg-current/8 opacity-80 transition-[opacity,background-color] duration-micro outline-none after:absolute after:-inset-0.5 after:content-[''] hover:bg-current/14 hover:opacity-100 focus-visible:shadow-focus [&_svg]:size-[18px]",
             !showCloseButton && "sr-only",
           )}
         >
