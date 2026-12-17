@@ -15,6 +15,7 @@ import {
 import { Button } from "@/components/ui/button"
 
 import { AsideCard, GradientAside, SetupSteps } from "./auth-shell"
+import { DeviceLine } from "./device-line"
 
 export const loginAside = (
   <>
@@ -83,7 +84,10 @@ export const inboxAside = (
           <RefreshCw className="mt-0.5 size-4 shrink-0" /> You can ask for a new code once the timer ends
         </li>
       </ul>
-      <Link href="/settings/help" className="mt-3 inline-flex text-label-m text-brand-text hover:underline">
+      <Link
+        href="/settings/help"
+        className="mt-3 inline-flex min-h-6 items-center text-label-m text-brand-text hover:underline"
+      >
         Still stuck? Contact help →
       </Link>
     </AsideCard>
@@ -94,7 +98,7 @@ export const inboxAside = (
         </span>
         <span>
           <span className="block text-caption">Logging in on</span>
-          <span className="block text-title-s text-foreground">Chrome · Phnom Penh</span>
+          <DeviceLine />
         </span>
       </p>
       <p className="mt-3">Not you? Ignore the email — nobody can log in without the code.</p>

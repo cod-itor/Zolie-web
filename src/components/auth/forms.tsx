@@ -1,33 +1,69 @@
 "use client"
 
-import { useEffect, useState, useSyncExternalStore } from "react"
+/**
+ * Sign-in / sign-up forms on the real ZolieAPI + Firebase flows.
+ *
+ * Log in (email or username + password): POST /auth/password-login → customToken → signInWithCustomToken
+ * Email code:  POST /auth/email-codes {purpose:"login"} → POST /auth/email-codes/login → customToken
+ * Google:      Firebase signInWithPopup
+ * Sign up:     Firebase createUserWithEmailAndPassword → /signup/profile: POST /me/sync
+ *              → /signup/verify (optional): POST /me/email-verification + /confirm → /signup/interests: PUT /me/interests
+ * Forgot:      POST /auth/email-codes {purpose:"reset_password"} → POST /auth/password-reset (204, revokes all sessions)
+ *              → signs in again with the new password
+ * After any sign-in the SessionProvider loads GET /me (PROFILE_REQUIRED → finish profile, suspended → notice).
+ */
+import { useEffect, useRef, useState } from "react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
-import { zodResolver } from "@hookform/resolvers/zod"
-import { ArrowLeft, ArrowRight, AtSign, Camera, Check, Clock, Lock, Mail, User } from "lucide-react"
-import { useForm, useWatch } from "react-hook-form"
+import { ArrowLeft, ArrowRight, AtSign, Camera, Check, Clock, Loader2, Lock, Mail, User, X } from "lucide-react"
 import { toast } from "sonner"
-import { z } from "zod"
 import { cn } from "@/lib/utils"
 
 import { UserAvatar } from "@/components/shared/user-avatar"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
-import { authRequest } from "@/lib/api/mutations"
-import { interestOptions } from "@/mocks/more"
-import { av } from "@/mocks/users"
+import { api } from "@/lib/api"
+import { ApiError, errorMessage, hasCode } from "@/lib/api/errors"
+import { useApi } from "@/lib/api/hooks"
+import { uploadMedia } from "@/lib/api/upload"
+import { authClient } from "@/lib/auth/auth-client"
+import { useSession } from "@/lib/auth/session"
+import { useLocale } from "@/lib/i18n/locale"
+import type { EmailCodeSentResponse } from "@/types/api"
 
-import { CodeInput, GoogleMark, OrDivider, PasswordField, StrengthMeter, TextField, passwordStrength } from "./fields"
+import {
+  CodeInput,
+  GoogleMark,
+  OrDivider,
+  PasswordField,
+  StrengthMeter,
+  SubmitButton,
+  TextField,
+  passwordStrength,
+} from "./fields"
+import {
+  formatClock,
+  isValidEmail,
+  isValidUsername,
+  maskEmail,
+  normalizeUsername,
+  parseIdentifier,
+  signInWithToken,
+  useCountdown,
+  useNextPath,
+  useSignedInRedirect,
+} from "./use-auth-flow"
 
 function Heading({ title, km, sub }: { title: string; km?: string; sub: string }) {
+  const { locale } = useLocale()
   return (
     <div className="mb-6">
       <h1 className="text-[34px] leading-[42px] font-extrabold tracking-[-0.02em] sm:text-[40px] sm:leading-[48px]">
         {title}
       </h1>
-      {km && (
-        <p lang="km" className="mt-1 font-khmer text-km-body text-muted-foreground">
+      {km && locale === "en" && (
+        <p lang="km" className="mt-1 font-khmer text-km-body text-balance text-muted-foreground">
           {km}
         </p>
       )}
@@ -36,139 +72,206 @@ function Heading({ title, km, sub }: { title: string; km?: string; sub: string }
   )
 }
 
-/* ─────────────── Log in ─────────────── */
-const loginSchema = z.object({
-  identifier: z.string().trim().min(1, "Enter your email or username"),
-  password: z.string().min(1, "Enter your password"),
-  remember: z.boolean(),
-})
+/** Localized error line (role=alert). */
+function FormError({ error, className }: { error: unknown; className?: string }) {
+  const { locale } = useLocale()
+  if (!error) return null
+  return (
+    <p
+      role="alert"
+      lang={locale}
+      className={cn("animate-fade-in rounded-[14px] bg-danger-soft px-3.5 py-2.5 text-body-s text-danger", className)}
+    >
+      {errorMessage(error, locale)}
+    </p>
+  )
+}
 
+function IconBadge({ children }: { children: React.ReactNode }) {
+  return (
+    <span className="mb-5 flex size-14 animate-pop items-center justify-center rounded-[16px] bg-brand-soft text-brand-text">
+      {children}
+    </span>
+  )
+}
+
+/* ─────────────── Google ─────────────── */
+export function GoogleButton({ label }: { label: string }) {
+  const [busy, setBusy] = useState(false)
+  const { locale } = useLocale()
+  return (
+    <Button
+      type="button"
+      variant="outline"
+      size="lg"
+      className="w-full press"
+      disabled={busy}
+      onClick={async () => {
+        setBusy(true)
+        try {
+          // The session then loads /me: new Google users land on /signup/profile, others go to `next`
+          await authClient().signInWithGoogle()
+        } catch (e) {
+          toast.error(errorMessage(e, locale))
+        } finally {
+          setBusy(false)
+        }
+      }}
+    >
+      {busy ? <Loader2 className="animate-spin" /> : <GoogleMark />} {label}
+    </Button>
+  )
+}
+
+/* ─────────────── Log in ─────────────── */
 export function LoginForm() {
+  const { t } = useLocale()
+  const next = useNextPath()
+  const [busy, setBusy] = useState(false)
+  useSignedInRedirect(next, busy)
+  const [identifier, setIdentifier] = useState("")
+  const [password, setPassword] = useState("")
+  const [remember, setRemember] = useState(true)
+  const [error, setError] = useState<unknown>(null)
+  const [fieldErr, setFieldErr] = useState<{ identifier?: string; password?: string }>({})
   const router = useRouter()
-  const form = useForm<z.infer<typeof loginSchema>>({
-    resolver: zodResolver(loginSchema),
-    defaultValues: { identifier: "", password: "", remember: true },
-  })
-  const {
-    register,
-    handleSubmit,
-    formState: { errors, isSubmitting },
-  } = form
+
+  async function submit(e: React.FormEvent) {
+    e.preventDefault()
+    setError(null)
+    let id: string
+    try {
+      id = parseIdentifier(identifier).value
+    } catch (err) {
+      setFieldErr({ identifier: (err as ApiError).message })
+      return
+    }
+    if (!password) {
+      setFieldErr({ password: t({ en: "Enter your password", km: "បញ្ចូលពាក្យសម្ងាត់" }) })
+      return
+    }
+    setBusy(true)
+    try {
+      const { customToken } = await api.auth.passwordLogin(id, password)
+      await signInWithToken(customToken, remember)
+      router.replace(next)
+    } catch (err) {
+      setError(err)
+      setBusy(false)
+    }
+  }
+
   return (
     <>
-      <Heading title="Welcome back" km="សូមស្វាគមន៍ការត្រឡប់មកវិញ" sub="Log in with your email or username." />
-      <form
-        noValidate
-        className="flex flex-col gap-5"
-        onSubmit={handleSubmit(async (v) => {
-          await authRequest("login", v)
-          toast.success("Welcome back, Sreypich 👋")
-          router.push("/home")
-        })}
-      >
+      <Heading
+        title={t({ en: "Welcome back", km: "សូមស្វាគមន៍ការត្រឡប់មកវិញ" })}
+        km="សូមស្វាគមន៍ការត្រឡប់មកវិញ"
+        sub={t({ en: "Log in with your email or username.", km: "ចូលដោយអ៊ីមែល ឬឈ្មោះអ្នកប្រើ។" })}
+      />
+      <form method="post" noValidate className="flex flex-col gap-5" onSubmit={submit}>
         <TextField
-          label="Email or username"
+          label={t({ en: "Email or username", km: "អ៊ីមែល ឬឈ្មោះអ្នកប្រើ" })}
           icon={User}
+          name="identifier"
           autoComplete="username"
+          autoCapitalize="none"
           placeholder="you@email.com"
-          error={errors.identifier?.message}
-          {...register("identifier")}
+          value={identifier}
+          error={fieldErr.identifier}
+          onChange={(e) => (setIdentifier(e.target.value), setFieldErr({}), setError(null))}
         />
         <PasswordField
-          label="Password"
+          label={t({ en: "Password", km: "ពាក្យសម្ងាត់" })}
           icon={Lock}
+          name="password"
           autoComplete="current-password"
-          placeholder="Your password"
-          error={errors.password?.message}
-          {...register("password")}
+          placeholder={t({ en: "Your password", km: "ពាក្យសម្ងាត់របស់អ្នក" })}
+          value={password}
+          error={fieldErr.password}
+          onChange={(e) => (setPassword(e.target.value), setFieldErr({}), setError(null))}
         />
-        <div className="flex items-center justify-between">
+        <FormError error={error} className="-mt-1" />
+        <div className="flex items-center justify-between gap-3">
           <label className="flex items-center gap-2.5 text-body-m text-muted-foreground">
-            <Checkbox defaultChecked onCheckedChange={(c) => form.setValue("remember", c === true)} />
-            Keep me logged in
+            <Checkbox checked={remember} onCheckedChange={(c) => setRemember(c === true)} />
+            {t({ en: "Keep me logged in", km: "រក្សាការចូល" })}
           </label>
           <Link href="/forgot-password" className="rounded-sm text-label-m text-brand-text hover:underline">
-            Forgot password?
+            {t({ en: "Forgot password?", km: "ភ្លេចពាក្យសម្ងាត់?" })}
           </Link>
         </div>
-        <Button type="submit" size="lg" disabled={isSubmitting}>
-          {isSubmitting ? "Logging in…" : "Log in"}
-        </Button>
+        <SubmitButton size="lg" className="press" disabled={busy}>
+          {busy ? <Loader2 className="animate-spin" /> : null}
+          {busy ? t({ en: "Logging in…", km: "កំពុងចូល…" }) : t({ en: "Log in", km: "ចូល" })}
+        </SubmitButton>
       </form>
       <div className="mt-5 flex flex-col gap-3">
         <OrDivider />
-        <Button
-          variant="outline"
-          size="lg"
-          onClick={() => toast("Google sign-in opens in a popup when connected to ZolieAPI")}
-        >
-          <GoogleMark /> Continue with Google
-        </Button>
-        <Button variant="secondary" size="lg" asChild>
-          <Link href="/login/code">
-            <Mail /> Log in with email code
+        <GoogleButton label={t({ en: "Continue with Google", km: "បន្តជាមួយ Google" })} />
+        <Button variant="secondary" size="lg" className="press" asChild>
+          <Link href={`/login/code${next !== "/home" ? `?next=${encodeURIComponent(next)}` : ""}`}>
+            <Mail /> {t({ en: "Log in with email code", km: "ចូលដោយលេខកូដអ៊ីមែល" })}
           </Link>
         </Button>
       </div>
       <p className="mt-5 text-center text-body-m text-muted-foreground">
-        New to Zolie?{" "}
+        {t({ en: "New to Zolie?", km: "ថ្មីនៅ Zolie?" })}{" "}
         <Link href="/signup" className="font-semibold text-brand-text hover:underline">
-          Create an account
+          {t({ en: "Create an account", km: "បង្កើតគណនី" })}
         </Link>
       </p>
       <p className="mt-2 text-center">
-        <Link href="/guest" className="text-label-m text-foreground hover:underline">
-          Just looking? Browse as a guest
+        <Link href="/guest" className="inline-flex min-h-6 items-center text-label-m text-foreground hover:underline">
+          {t({ en: "Just looking? Browse as a guest", km: "គ្រាន់តែមើល? មើលជាភ្ញៀវ" })}
         </Link>
       </p>
     </>
   )
 }
 
-/* ─────────────── Email code (passwordless) ─────────────── */
-function useCountdown(seconds: number) {
-  const [left, setLeft] = useState(seconds)
-  useEffect(() => {
-    if (left <= 0) return
-    const t = setTimeout(() => setLeft((l) => l - 1), 1000)
-    return () => clearTimeout(t)
-  }, [left])
-  return [left, () => setLeft(seconds)] as const
-}
-
-function maskEmail(email: string) {
-  const [name, domain] = email.split("@")
-  if (!domain) return email
-  return `${name[0]}•••••${name.slice(-3)}@${domain}`
-}
-
+/* ─────────────── 6-digit code step (login, reset, verify) ─────────────── */
 export function CodeStep({
   email,
-  onVerified,
+  sent,
+  onSubmit,
+  onResend,
   onBack,
+  submitLabel,
   alt,
+  extra,
 }: {
+  /** Shown masked in the copy; may be a username */
   email: string
-  onVerified: () => void
+  sent: EmailCodeSentResponse
+  /** Throws ApiError on a wrong / expired code */
+  onSubmit: (code: string) => Promise<void>
+  onResend: () => Promise<EmailCodeSentResponse>
   onBack?: () => void
+  submitLabel?: string
   alt?: React.ReactNode
+  /** Extra fields rendered under the code (e.g. new password) */
+  extra?: React.ReactNode
 }) {
+  const { t } = useLocale()
   const [code, setCode] = useState("")
-  const [error, setError] = useState(false)
-  const [verifying, setVerifying] = useState(false)
-  const [left, restart] = useCountdown(42)
+  const [error, setError] = useState<unknown>(null)
+  const [busy, setBusy] = useState(false)
+  const [left, setLeft] = useCountdown(sent.resendAfterSeconds)
+  const minutes = Math.max(1, Math.round(sent.expiresInSeconds / 60))
+  const target = maskEmail(email)
 
   async function verify(value = code) {
-    if (value.length < 6) return
-    setVerifying(true)
-    await authRequest("verify-code", { email, code: value })
-    setVerifying(false)
-    // Demo rule: 000000 is treated as a wrong code so the error state can be seen.
-    if (value === "000000") {
-      setError(true)
-      return
+    if (value.length < 6 || busy) return
+    setBusy(true)
+    setError(null)
+    try {
+      await onSubmit(value)
+    } catch (e) {
+      setError(e)
+      if (hasCode(e, "CODE_EXPIRED", "TOO_MANY_ATTEMPTS")) setCode("")
+    } finally {
+      setBusy(false)
     }
-    onVerified()
   }
 
   return (
@@ -177,20 +280,31 @@ export function CodeStep({
         <button
           type="button"
           onClick={onBack}
-          aria-label="Back"
-          className="mb-6 flex size-10 items-center justify-center rounded-full bg-subtle outline-none hover:bg-pressed focus-visible:shadow-focus"
+          aria-label={t({ en: "Back", km: "ថយក្រោយ" })}
+          className="mb-6 flex size-10 press items-center justify-center rounded-full bg-subtle outline-none hover:bg-pressed focus-visible:shadow-focus"
         >
           <ArrowLeft className="size-5" />
         </button>
       )}
-      <span className="mb-5 flex size-14 items-center justify-center rounded-[16px] bg-brand-soft text-brand-text">
+      <IconBadge>
         <Mail className="size-6" />
-      </span>
+      </IconBadge>
       <Heading
-        title="Check your email"
-        sub={`Enter the 6-digit code we sent to ${maskEmail(email)}. It expires in 10 minutes.`}
+        title={t({ en: "Check your email", km: "ពិនិត្យអ៊ីមែលរបស់អ្នក" })}
+        sub={
+          email.includes("@")
+            ? t({
+                en: `Enter the 6-digit code we sent to ${target}. It expires in ${minutes} minutes.`,
+                km: `បញ្ចូលលេខកូដ ៦ ខ្ទង់ ដែលយើងបានផ្ញើទៅ ${target}។ វានឹងផុតកំណត់ក្នុង ${minutes} នាទី។`,
+              })
+            : t({
+                en: `If @${email} has an account, we sent a 6-digit code to its email address. It expires in ${minutes} minutes.`,
+                km: `បើ @${email} មានគណនី យើងបានផ្ញើលេខកូដ ៦ ខ្ទង់ ទៅអ៊ីមែលរបស់វា។ វានឹងផុតកំណត់ក្នុង ${minutes} នាទី។`,
+              })
+        }
       />
       <form
+        method="post"
         className="flex flex-col gap-4"
         onSubmit={(e) => {
           e.preventDefault()
@@ -199,229 +313,278 @@ export function CodeStep({
       >
         <CodeInput
           value={code}
-          error={error}
+          error={!!error}
           onChange={(v) => {
             setCode(v)
-            setError(false)
+            setError(null)
           }}
-          onComplete={(v) => void verify(v)}
+          onComplete={(v) => (extra ? undefined : void verify(v))}
         />
-        {error ? (
-          <p role="alert" className="text-body-s text-danger">
-            That code didn’t match. Check the newest email from Zolie, or send a new code.
-          </p>
-        ) : (
-          <p className="flex items-center gap-2 text-body-s text-muted-foreground" aria-live="polite">
-            <Clock className="size-4" />
-            {left > 0 ? (
-              <>
-                Resend code in{" "}
-                <strong className="text-foreground tabular-nums">0:{left.toString().padStart(2, "0")}</strong>
-              </>
-            ) : (
-              <button
-                type="button"
-                className="font-semibold text-brand-text hover:underline"
-                onClick={() => {
-                  restart()
-                  toast.success("New code sent")
-                }}
-              >
-                Send a new code
-              </button>
-            )}
-          </p>
-        )}
-        <Button type="submit" size="lg" disabled={code.length < 6 || verifying}>
-          {verifying ? "Checking…" : "Verify"}
-        </Button>
+        <FormError error={error} />
+        <p className="flex items-center gap-2 text-body-s text-muted-foreground" aria-live="polite">
+          <Clock className="size-4" />
+          {left > 0 ? (
+            <>
+              {t({ en: "Resend code in", km: "ផ្ញើលេខកូដម្តងទៀតក្នុង" })}{" "}
+              <strong className="text-foreground tabular-nums">{formatClock(left)}</strong>
+            </>
+          ) : (
+            <button
+              type="button"
+              className="font-semibold text-brand-text hover:underline"
+              onClick={async () => {
+                setError(null)
+                try {
+                  const again = await onResend()
+                  setLeft(again.resendAfterSeconds)
+                  setCode("")
+                  toast.success(t({ en: "New code sent", km: "បានផ្ញើលេខកូដថ្មី" }))
+                } catch (e) {
+                  setError(e)
+                  if (e instanceof ApiError && e.retryAfter) setLeft(e.retryAfter)
+                }
+              }}
+            >
+              {t({ en: "Send a new code", km: "ផ្ញើលេខកូដថ្មី" })}
+            </button>
+          )}
+        </p>
+        {extra}
+        <SubmitButton size="lg" className="press" disabled={code.length < 6 || busy}>
+          {busy ? <Loader2 className="animate-spin" /> : null}
+          {busy ? t({ en: "Checking…", km: "កំពុងពិនិត្យ…" }) : (submitLabel ?? t({ en: "Verify", km: "ផ្ទៀងផ្ទាត់" }))}
+        </SubmitButton>
       </form>
       {alt && <div className="mt-4 text-center">{alt}</div>}
     </>
   )
 }
 
-export function EmailCodeLogin() {
-  const router = useRouter()
-  const [email, setEmail] = useState("")
-  const [sent, setSent] = useState(false)
-  const [error, setError] = useState<string>()
-  if (sent)
-    return (
-      <CodeStep
-        email={email}
-        onBack={() => setSent(false)}
-        onVerified={() => {
-          toast.success("You’re in 🎉")
-          router.push("/home")
-        }}
-        alt={
-          <Link href="/login" className="text-label-m text-foreground hover:underline">
-            Use password instead
-          </Link>
-        }
-      />
-    )
+/** Identifier form used by email-code login and forgot-password */
+function IdentifierStep({
+  icon,
+  title,
+  sub,
+  button,
+  onSent,
+  purpose,
+  footer,
+}: {
+  icon: React.ReactNode
+  title: string
+  sub: string
+  button: string
+  purpose: "login" | "reset_password"
+  onSent: (identifier: string, sent: EmailCodeSentResponse) => void
+  footer: React.ReactNode
+}) {
+  const { t } = useLocale()
+  const [value, setValue] = useState("")
+  const [error, setError] = useState<unknown>(null)
+  const [busy, setBusy] = useState(false)
   return (
     <>
-      <span className="mb-5 flex size-14 items-center justify-center rounded-[16px] bg-brand-soft text-brand-text">
-        <Mail className="size-6" />
-      </span>
-      <Heading title="Log in with a code" sub="No password needed. We’ll email you a 6-digit code." />
+      <IconBadge>{icon}</IconBadge>
+      <Heading title={title} sub={sub} />
       <form
+        method="post"
         noValidate
         className="flex flex-col gap-5"
         onSubmit={async (e) => {
           e.preventDefault()
-          if (!z.email().safeParse(email.trim()).success) {
-            setError("Enter a valid email address")
-            return
+          setError(null)
+          setBusy(true)
+          try {
+            const id = parseIdentifier(value).value
+            const sent = await api.auth.sendEmailCode(id, purpose)
+            onSent(id, sent)
+          } catch (err) {
+            setError(err)
+          } finally {
+            setBusy(false)
           }
-          await authRequest("email-code", { email })
-          setSent(true)
         }}
       >
         <TextField
-          label="Email"
+          label={t({ en: "Email or username", km: "អ៊ីមែល ឬឈ្មោះអ្នកប្រើ" })}
+          name="identifier"
+          icon={Mail}
+          autoComplete="username"
+          autoCapitalize="none"
+          placeholder="you@email.com"
+          value={value}
+          onChange={(e) => (setValue(e.target.value), setError(null))}
+        />
+        <FormError error={error} />
+        <SubmitButton size="lg" className="press" disabled={busy}>
+          {busy ? <Loader2 className="animate-spin" /> : null} {button} {!busy && <ArrowRight />}
+        </SubmitButton>
+      </form>
+      <p className="mt-5 text-center">{footer}</p>
+    </>
+  )
+}
+
+/* ─────────────── Email code (passwordless) ─────────────── */
+export function EmailCodeLogin() {
+  const { t } = useLocale()
+  const next = useNextPath()
+  const router = useRouter()
+  const [busy, setBusy] = useState(false)
+  useSignedInRedirect(next, busy)
+  const [ticket, setTicket] = useState<{ id: string; sent: EmailCodeSentResponse } | null>(null)
+  const back = (
+    <Link href="/login" className="inline-flex min-h-6 items-center text-label-m text-foreground hover:underline">
+      {t({ en: "Use password instead", km: "ប្រើពាក្យសម្ងាត់ជំនួសវិញ" })}
+    </Link>
+  )
+  if (ticket)
+    return (
+      <div key="code" className="animate-enter">
+        <CodeStep
+          email={ticket.id}
+          sent={ticket.sent}
+          onBack={() => setTicket(null)}
+          onResend={() => api.auth.sendEmailCode(ticket.id, "login")}
+          onSubmit={async (code) => {
+            setBusy(true)
+            try {
+              const { customToken } = await api.auth.emailCodeLogin(ticket.id, code)
+              await signInWithToken(customToken)
+              router.replace(next)
+            } catch (e) {
+              setBusy(false)
+              throw e
+            }
+          }}
+          alt={back}
+        />
+      </div>
+    )
+  return (
+    <div key="id" className="animate-enter">
+      <IdentifierStep
+        icon={<Mail className="size-6" />}
+        title={t({ en: "Log in with a code", km: "ចូលដោយលេខកូដ" })}
+        sub={t({
+          en: "No password needed. We’ll email you a 6-digit code.",
+          km: "មិនចាំបាច់មានពាក្យសម្ងាត់។ យើងនឹងផ្ញើលេខកូដ ៦ ខ្ទង់ទៅអ៊ីមែលរបស់អ្នក។",
+        })}
+        button={t({ en: "Send code", km: "ផ្ញើលេខកូដ" })}
+        purpose="login"
+        onSent={(id, sent) => setTicket({ id, sent })}
+        footer={back}
+      />
+    </div>
+  )
+}
+
+/* ─────────────── Sign up · step 1: account ─────────────── */
+export function SignupForm() {
+  const { t } = useLocale()
+  const router = useRouter()
+  const [busy, setBusy] = useState(false)
+  useSignedInRedirect("/home", busy)
+  const [email, setEmail] = useState("")
+  const [password, setPassword] = useState("")
+  const [fieldErr, setFieldErr] = useState<{ email?: string; password?: string }>({})
+  const [error, setError] = useState<unknown>(null)
+
+  return (
+    <>
+      <Heading
+        title={t({ en: "Create your account", km: "បង្កើតគណនីរបស់អ្នក" })}
+        km="បង្កើតគណនីរបស់អ្នក"
+        sub={t({ en: "It’s free. Takes about a minute.", km: "ឥតគិតថ្លៃ។ ប្រហែលមួយនាទី។" })}
+      />
+      <GoogleButton label={t({ en: "Sign up with Google", km: "ចុះឈ្មោះជាមួយ Google" })} />
+      <div className="my-5">
+        <OrDivider label={t({ en: "or with email", km: "ឬជាមួយអ៊ីមែល" })} />
+      </div>
+      <form
+        method="post"
+        noValidate
+        className="flex flex-col gap-5"
+        onSubmit={async (e) => {
+          e.preventDefault()
+          setError(null)
+          const errs: typeof fieldErr = {}
+          if (!isValidEmail(email)) errs.email = t({ en: "Enter a valid email address", km: "បញ្ចូលអ៊ីមែលត្រឹមត្រូវ" })
+          if (password.length < 8) errs.password = t({ en: "Use at least 8 characters", km: "ប្រើយ៉ាងហោចណាស់ ៨ តួអក្សរ" })
+          else if (passwordStrength(password) < 2)
+            errs.password = t({ en: "Add a number or mix upper and lower case", km: "បន្ថែមលេខ ឬអក្សរធំ និងតូច" })
+          setFieldErr(errs)
+          if (Object.keys(errs).length) return
+          setBusy(true)
+          try {
+            await authClient().signUpWithEmail(email.trim().toLowerCase(), password)
+            try {
+              sessionStorage.setItem("zolie-signup", JSON.stringify({ email: email.trim().toLowerCase() }))
+            } catch {}
+            router.push("/signup/profile")
+          } catch (err) {
+            setError(err)
+            setBusy(false)
+          }
+        }}
+      >
+        <TextField
+          label={t({ en: "Email", km: "អ៊ីមែល" })}
           name="email"
           type="email"
           icon={Mail}
           autoComplete="email"
           placeholder="you@email.com"
           value={email}
-          error={error}
-          onChange={(e) => {
-            setEmail(e.target.value)
-            setError(undefined)
-          }}
-        />
-        <Button type="submit" size="lg">
-          Send code <ArrowRight />
-        </Button>
-      </form>
-      <p className="mt-5 text-center">
-        <Link href="/login" className="text-label-m text-foreground hover:underline">
-          Use password instead
-        </Link>
-      </p>
-    </>
-  )
-}
-
-/* ─────────────── Sign up · step 1 ─────────────── */
-const signupSchema = z.object({
-  email: z.email("Enter a valid email address"),
-  password: z
-    .string()
-    .min(8, "Use at least 8 characters")
-    .refine((p) => passwordStrength(p) >= 2, "Add a number or mix upper and lower case"),
-})
-
-export function SignupForm() {
-  const router = useRouter()
-  const {
-    register,
-    handleSubmit,
-    control,
-    formState: { errors, isSubmitting },
-  } = useForm<z.infer<typeof signupSchema>>({
-    resolver: zodResolver(signupSchema),
-    defaultValues: { email: "", password: "" },
-  })
-  const password = useWatch({ control, name: "password" })
-  return (
-    <>
-      <Heading title="Create your account" km="បង្កើតគណនីរបស់អ្នក" sub="It’s free. Takes about a minute." />
-      <Button
-        variant="outline"
-        size="lg"
-        className="w-full"
-        onClick={() => toast("Google sign-up opens in a popup when connected to ZolieAPI")}
-      >
-        <GoogleMark /> Sign up with Google
-      </Button>
-      <div className="my-5">
-        <OrDivider label="or with email" />
-      </div>
-      <form
-        noValidate
-        className="flex flex-col gap-5"
-        onSubmit={handleSubmit(async (v) => {
-          await authRequest("signup", v)
-          sessionStorage.setItem("zolie-signup-email", v.email)
-          router.push("/signup/verify")
-        })}
-      >
-        <TextField
-          label="Email"
-          type="email"
-          icon={Mail}
-          autoComplete="email"
-          placeholder="you@email.com"
-          error={errors.email?.message}
-          {...register("email")}
+          error={fieldErr.email}
+          onChange={(e) => (setEmail(e.target.value), setFieldErr({}), setError(null))}
         />
         <PasswordField
-          label="Password"
+          label={t({ en: "Password", km: "ពាក្យសម្ងាត់" })}
+          name="password"
           icon={Lock}
           autoComplete="new-password"
-          placeholder="At least 8 characters"
-          error={errors.password?.message}
-          {...register("password")}
+          placeholder={t({ en: "At least 8 characters", km: "យ៉ាងហោចណាស់ ៨ តួអក្សរ" })}
+          value={password}
+          error={fieldErr.password}
+          onChange={(e) => (setPassword(e.target.value), setFieldErr({}), setError(null))}
         />
         <StrengthMeter value={password} />
-        <Button type="submit" size="lg" disabled={isSubmitting}>
-          Create account
-        </Button>
+        <FormError error={error} />
+        {hasCode(error, "EMAIL_TAKEN") && (
+          <p className="-mt-2 text-body-s">
+            <Link href="/login" className="font-semibold text-brand-text hover:underline">
+              {t({ en: "Log in instead", km: "ចូលជំនួសវិញ" })}
+            </Link>
+          </p>
+        )}
+        <SubmitButton size="lg" className="press" disabled={busy}>
+          {busy ? <Loader2 className="animate-spin" /> : null}
+          {t({ en: "Create account", km: "បង្កើតគណនី" })}
+        </SubmitButton>
         <p className="text-center text-caption text-faint">
-          By continuing you agree to our{" "}
+          {t({ en: "By continuing you agree to our", km: "ដោយបន្ត អ្នកយល់ព្រមនឹង" })}{" "}
           <Link href="/settings/help" className="underline">
-            Terms
+            {t({ en: "Terms", km: "លក្ខខណ្ឌ" })}
           </Link>{" "}
-          and{" "}
+          &{" "}
           <Link href="/settings/help" className="underline">
-            Privacy Policy
+            {t({ en: "Privacy Policy", km: "គោលការណ៍ឯកជនភាព" })}
           </Link>
-          . You must be 13 or older.
+          . {t({ en: "You must be 13 or older.", km: "អ្នកត្រូវមានអាយុ ១៣ ឆ្នាំឡើងទៅ។" })}
         </p>
       </form>
       <p className="mt-4 text-center text-body-m text-muted-foreground">
-        Already have an account?{" "}
+        {t({ en: "Already have an account?", km: "មានគណនីរួចហើយ?" })}{" "}
         <Link href="/login" className="font-semibold text-brand-text hover:underline">
-          Log in
+          {t({ en: "Log in", km: "ចូល" })}
         </Link>
       </p>
     </>
   )
 }
 
-/* ─────────────── Sign up · step 2 ─────────────── */
-const DEMO_EMAIL = "sreypich.k@gmail.com"
-const noopSubscribe = () => () => {}
-
-export function VerifyEmail() {
-  const router = useRouter()
-  // The email typed on step 1 (kept in sessionStorage), read without a render-then-update flash
-  const email = useSyncExternalStore(
-    noopSubscribe,
-    () => sessionStorage.getItem("zolie-signup-email") ?? DEMO_EMAIL,
-    () => DEMO_EMAIL,
-  )
-  return (
-    <CodeStep
-      email={email}
-      onVerified={() => router.push("/signup/profile")}
-      alt={
-        <Link href="/signup" className="text-label-m text-foreground hover:underline">
-          Wrong email? Change it
-        </Link>
-      }
-    />
-  )
-}
-
-/* ─────────────── Sign up · step 3 ─────────────── */
-const TAKEN = ["dara.pp", "malis.m", "visal.rides", "zolie", "admin"]
+/* ─────────────── Sign up · step 2: profile (POST /me/sync) ─────────────── */
 const MONTHS = [
   "January",
   "February",
@@ -437,131 +600,284 @@ const MONTHS = [
   "December",
 ]
 
-const profileSchema = z.object({
-  username: z
-    .string()
-    .trim()
-    .min(3, "At least 3 characters")
-    .max(30)
-    .regex(/^[a-z0-9._]+$/, "Use lowercase letters, numbers, dots and underscores")
-    .refine((u) => !TAKEN.includes(u), "That username is taken — try adding a number or a dot"),
-  displayName: z.string().trim().min(1, "Add a name people know you by").max(40),
-  day: z.string().min(1, "Pick a day"),
-  month: z.string().min(1, "Pick a month"),
-  year: z.string().min(1, "Pick a year"),
-  agree: z.literal(true, { error: "Please agree to continue" }),
-})
+function ageOn(y: number, m: number, d: number, now = new Date()) {
+  let age = now.getFullYear() - y
+  if (now.getMonth() + 1 < m || (now.getMonth() + 1 === m && now.getDate() < d)) age--
+  return age
+}
 
-export function ProfileForm({ onPreview }: { onPreview?: (p: { username: string; displayName: string }) => void }) {
+type Availability = "idle" | "checking" | "available" | "taken" | "invalid"
+
+function useUsernameAvailability(username: string): Availability {
+  const u = normalizeUsername(username)
+  const valid = isValidUsername(u)
+  const [debounced, setDebounced] = useState(u)
+  useEffect(() => {
+    const id = setTimeout(() => setDebounced(u), 350)
+    return () => clearTimeout(id)
+  }, [u])
+  const { data, isLoading } = useApi(valid && debounced === u ? ["username-availability", u] : null, () =>
+    api.auth.usernameAvailability(u),
+  )
+  if (!u) return "idle"
+  if (!valid) return "invalid"
+  if (debounced !== u || isLoading || !data) return "checking"
+  return data.available ? "available" : "taken"
+}
+
+export function ProfileForm({
+  onPreview,
+}: {
+  onPreview?: (p: { username: string; displayName: string; avatar?: string }) => void
+}) {
+  const { t, locale } = useLocale()
   const router = useRouter()
-  const {
-    register,
-    handleSubmit,
-    control,
-    setValue,
-    formState: { errors, isSubmitting },
-  } = useForm<z.infer<typeof profileSchema>>({
-    resolver: zodResolver(profileSchema),
-    mode: "onChange",
-    defaultValues: {
-      username: "sreypich.k",
-      displayName: "Sreypich Kim",
-      day: "12",
-      month: "June",
-      year: "1999",
-      agree: undefined as unknown as true,
-    },
-  })
-  const username = useWatch({ control, name: "username" })
-  const displayName = useWatch({ control, name: "displayName" })
-  const [day, month, year] = useWatch({ control, name: ["day", "month", "year"] })
-  useEffect(() => onPreview?.({ username, displayName }), [username, displayName, onPreview])
-  const usernameOk = !errors.username && username.length >= 3
+  const session = useSession()
+  const submitting = useRef(false)
+  const [busy, setBusy] = useState(false)
+  const suggested =
+    (session.account?.email ?? "")
+      .split("@")[0]
+      ?.toLowerCase()
+      .replace(/[^a-z0-9._]/g, "") ?? ""
+  const [username, setUsername] = useState(suggested.slice(0, 30))
+  const [displayName, setDisplayName] = useState(session.account?.displayName ?? "")
+  const [dob, setDob] = useState({ day: "", month: "", year: "" })
+  const [agree, setAgree] = useState(false)
+  const [photo, setPhoto] = useState<{ file: File; url: string } | null>(null)
+  const [fieldErr, setFieldErr] = useState<Record<string, string>>({})
+  const [error, setError] = useState<unknown>(null)
+  const availability = useUsernameAvailability(username)
+  const fileRef = useRef<HTMLInputElement>(null)
+
+  // Guard: only for a Firebase account without a Zolie profile
+  useEffect(() => {
+    if (submitting.current) return
+    if (session.status === "signed-out") router.replace("/signup")
+    else if (session.status === "ready") router.replace("/home")
+  }, [session.status, router])
+
+  useEffect(() => onPreview?.({ username, displayName, avatar: photo?.url }), [username, displayName, photo, onPreview])
+
+  async function submit(e: React.FormEvent) {
+    e.preventDefault()
+    setError(null)
+    const errs: Record<string, string> = {}
+    const u = normalizeUsername(username)
+    if (!isValidUsername(u))
+      errs.username = t({
+        en: "3–30 lowercase letters, numbers, dots or underscores",
+        km: "អក្សរតូច លេខ ចុច ឬ _ ចំនួន ៣–៣០",
+      })
+    else if (availability === "taken")
+      errs.username = t({ en: "That username is taken — try adding a number or a dot", km: "ឈ្មោះនេះមានគេប្រើហើយ" })
+    if (!displayName.trim() || displayName.trim().length > 50)
+      errs.displayName = t({ en: "Add a name people know you by (up to 50)", km: "បញ្ចូលឈ្មោះដែលគេស្គាល់អ្នក" })
+    const y = Number(dob.year)
+    const m = MONTHS.indexOf(dob.month) + 1
+    const d = Number(dob.day)
+    if (!y || !m || !d || new Date(y, m - 1, d).getDate() !== d)
+      errs.dob = t({ en: "Pick your date of birth", km: "ជ្រើសរើសថ្ងៃខែឆ្នាំកំណើត" })
+    else if (ageOn(y, m, d) < 13)
+      errs.dob = t({ en: "You must be at least 13 to join Zolie.", km: "អ្នកត្រូវមានអាយុយ៉ាងហោចណាស់ ១៣ ឆ្នាំ។" })
+    if (!agree) errs.agree = t({ en: "Please agree to continue", km: "សូមយល់ព្រមដើម្បីបន្ត" })
+    setFieldErr(errs)
+    if (Object.keys(errs).length) return
+
+    submitting.current = true
+    setBusy(true)
+    try {
+      const me = await api.me.sync({
+        username: u,
+        displayName: displayName.trim(),
+        dateOfBirth: `${y}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`,
+        termsAccepted: true,
+      })
+      session.setMe(me)
+      // New accounts start with the server's default language; keep the one they signed up in
+      if (me.settings?.locale !== locale) {
+        void api.me
+          .updateSettings({ locale })
+          .then((settings) => session.setMe({ ...me, settings }))
+          .catch(() => {})
+      }
+      if (photo) {
+        // Best effort: the profile exists now, so the avatar can be uploaded and attached
+        try {
+          const up = await uploadMedia(photo.file, "avatar")
+          session.setMe(await api.me.update({ avatarMediaId: up.mediaId }))
+        } catch (err) {
+          toast.error(t({ en: "Your photo didn’t upload — add it later in Settings.", km: "រូបថតមិនបានផ្ទុកឡើង" }), {
+            description: errorMessage(err, locale),
+          })
+        }
+      }
+      const acc = session.account
+      const needsVerify = !!acc?.email && !acc.emailVerified && acc.providers.includes("password")
+      router.replace(needsVerify ? "/signup/verify" : "/signup/interests")
+    } catch (err) {
+      submitting.current = false
+      setBusy(false)
+      if (hasCode(err, "USERNAME_TAKEN")) setFieldErr({ username: errorMessage(err, locale) })
+      else if (hasCode(err, "UNDER_13")) setFieldErr({ dob: errorMessage(err, locale) })
+      else setError(err)
+    }
+  }
+
+  const usernameHint =
+    availability === "available"
+      ? t({ en: `zolie.app/${normalizeUsername(username)} is available`, km: "ឈ្មោះនេះអាចប្រើបាន" })
+      : undefined
+
   return (
     <>
-      <Heading title="Finish your profile" sub="This is how people find you on Zolie." />
-      <form
-        noValidate
-        className="flex flex-col gap-5"
-        onSubmit={handleSubmit(async (v) => (await authRequest("profile", v), router.push("/signup/interests")))}
-      >
+      <Heading
+        title={t({ en: "Finish your profile", km: "បំពេញប្រវត្តិរូបរបស់អ្នក" })}
+        sub={t({ en: "This is how people find you on Zolie.", km: "នេះជារបៀបដែលគេរកឃើញអ្នកនៅ Zolie។" })}
+      />
+      <form method="post" noValidate className="flex flex-col gap-5" onSubmit={submit}>
         <div className="flex items-center gap-4">
           <span className="relative">
-            <UserAvatar src={av("sreypich")} alt="Your photo" size={64} />
+            <UserAvatar src={photo?.url ?? null} alt={t({ en: "Your photo", km: "រូបថតរបស់អ្នក" })} size={64} />
             <span className="absolute -right-1 -bottom-1 flex size-7 items-center justify-center rounded-full border-2 border-surface bg-primary text-white">
               <Camera className="size-3.5" />
             </span>
           </span>
-          <Button type="button" variant="secondary" size="sm">
-            Add photo
+          <input
+            ref={fileRef}
+            type="file"
+            accept="image/jpeg,image/png,image/webp"
+            className="sr-only"
+            onChange={(e) => {
+              const f = e.target.files?.[0]
+              if (!f) return
+              if (f.size > 10 * 1024 * 1024) {
+                toast.error(t({ en: "Pick a photo under 10 MB", km: "ជ្រើសរូបថតតូចជាង 10 MB" }))
+                return
+              }
+              setPhoto({ file: f, url: URL.createObjectURL(f) })
+            }}
+          />
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            className="press"
+            onClick={() => fileRef.current?.click()}
+          >
+            {photo ? t({ en: "Change photo", km: "ប្តូររូបថត" }) : t({ en: "Add photo", km: "បន្ថែមរូបថត" })}
           </Button>
+          {photo && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              aria-label={t({ en: "Remove photo", km: "ដករូបថតចេញ" })}
+              onClick={() => setPhoto(null)}
+            >
+              <X />
+            </Button>
+          )}
         </div>
         <TextField
-          label="Username"
+          label={t({ en: "Username", km: "ឈ្មោះអ្នកប្រើ" })}
+          name="username"
           icon={AtSign}
           autoComplete="username"
           autoCapitalize="none"
-          error={errors.username?.message}
-          success={usernameOk ? `zolie.app/${username} is available` : undefined}
-          {...register("username")}
+          value={username}
+          error={
+            fieldErr.username ||
+            (availability === "taken"
+              ? t({ en: "That username is taken — try adding a number or a dot", km: "ឈ្មោះនេះមានគេប្រើហើយ" })
+              : availability === "invalid"
+                ? t({
+                    en: "3–30 lowercase letters, numbers, dots or underscores",
+                    km: "អក្សរតូច លេខ ចុច ឬ _ ចំនួន ៣–៣០",
+                  })
+                : undefined)
+          }
+          success={usernameHint}
+          onChange={(e) => (setUsername(e.target.value), setFieldErr((f) => ({ ...f, username: "" })))}
         />
         <TextField
-          label="Display name"
+          label={t({ en: "Display name", km: "ឈ្មោះបង្ហាញ" })}
+          name="displayName"
           autoComplete="name"
-          error={errors.displayName?.message}
-          {...register("displayName")}
+          value={displayName}
+          error={fieldErr.displayName}
+          onChange={(e) => (setDisplayName(e.target.value), setFieldErr((f) => ({ ...f, displayName: "" })))}
         />
         <fieldset className="flex flex-col gap-2">
-          <legend className="mb-2 text-label-m">Date of birth</legend>
+          <legend className="mb-2 text-label-m">{t({ en: "Date of birth", km: "ថ្ងៃខែឆ្នាំកំណើត" })}</legend>
           <div className="grid grid-cols-[1fr_1.4fr_1.2fr] gap-2">
             <SelectBox
-              label="Day"
-              value={day}
-              onChange={(v) => setValue("day", v, { shouldValidate: true })}
+              label={t({ en: "Day", km: "ថ្ងៃ" })}
+              value={dob.day}
+              onChange={(v) => setDob((p) => ({ ...p, day: v }))}
               options={Array.from({ length: 31 }, (_, i) => String(i + 1))}
             />
             <SelectBox
-              label="Month"
-              value={month}
-              onChange={(v) => setValue("month", v, { shouldValidate: true })}
+              label={t({ en: "Month", km: "ខែ" })}
+              value={dob.month}
+              onChange={(v) => setDob((p) => ({ ...p, month: v }))}
               options={MONTHS}
             />
             <SelectBox
-              label="Year"
-              value={year}
-              onChange={(v) => setValue("year", v, { shouldValidate: true })}
-              options={Array.from({ length: 80 }, (_, i) => String(2013 - i))}
+              label={t({ en: "Year", km: "ឆ្នាំ" })}
+              value={dob.year}
+              onChange={(v) => setDob((p) => ({ ...p, year: v }))}
+              options={Array.from({ length: 100 }, (_, i) => String(new Date().getFullYear() - i))}
             />
           </div>
-          <p className="text-caption text-faint">
-            Not shown on your profile. Under 18? Your account starts private and Sneh stays off.
-          </p>
+          {fieldErr.dob ? (
+            <p role="alert" className="text-caption text-danger">
+              {fieldErr.dob}
+            </p>
+          ) : (
+            <p className="text-caption text-faint">
+              {t({
+                en: "Not shown on your profile. Under 18? Your account starts private and Sneh stays off.",
+                km: "មិនបង្ហាញលើប្រវត្តិរូបទេ។ អាយុក្រោម ១៨? គណនីចាប់ផ្តើមជាឯកជន ហើយស្នេហ៍បិទ។",
+              })}
+            </p>
+          )}
         </fieldset>
         <label className="flex items-start gap-2.5 text-body-m text-muted-foreground">
           <Checkbox
             className="mt-0.5"
-            onCheckedChange={(c) => setValue("agree", (c === true) as true, { shouldValidate: true })}
-            aria-invalid={!!errors.agree}
+            checked={agree}
+            onCheckedChange={(c) => (setAgree(c === true), setFieldErr((f) => ({ ...f, agree: "" })))}
+            aria-invalid={!!fieldErr.agree}
           />
           <span>
-            I agree to the{" "}
+            {t({ en: "I agree to the", km: "ខ្ញុំយល់ព្រមនឹង" })}{" "}
             <Link href="/settings/help" className="text-brand-text hover:underline">
-              Terms of Service
+              {t({ en: "Terms of Service", km: "លក្ខខណ្ឌសេវាកម្ម" })}
             </Link>{" "}
-            and{" "}
+            &{" "}
             <Link href="/settings/help" className="text-brand-text hover:underline">
-              Privacy Policy
+              {t({ en: "Privacy Policy", km: "គោលការណ៍ឯកជនភាព" })}
             </Link>
           </span>
         </label>
-        {errors.agree && (
+        {fieldErr.agree && (
           <p role="alert" className="-mt-3 text-caption text-danger">
-            {errors.agree.message}
+            {fieldErr.agree}
           </p>
         )}
-        <Button type="submit" size="lg" disabled={isSubmitting}>
-          Continue
-        </Button>
+        <FormError error={error} />
+        <SubmitButton size="lg" className="press" disabled={busy}>
+          {busy ? <Loader2 className="animate-spin" /> : null}
+          {t({ en: "Continue", km: "បន្ត" })}
+        </SubmitButton>
+        <button
+          type="button"
+          className="inline-flex min-h-6 items-center justify-center text-label-m text-muted-foreground hover:text-foreground hover:underline"
+          onClick={() => void session.signOut()}
+        >
+          {t({ en: "Not you? Log out", km: "មិនមែនអ្នក? ចាកចេញ" })}
+        </button>
       </form>
     </>
   )
@@ -594,66 +910,229 @@ function SelectBox({
   )
 }
 
-/* ─────────────── Sign up · step 4 ─────────────── */
-export function InterestsForm({ onChange }: { onChange?: (picked: string[]) => void }) {
+/* ─────────────── Sign up · step 3: verify email (optional) ─────────────── */
+export function VerifyEmail() {
+  const { t, locale } = useLocale()
   const router = useRouter()
-  const [picked, setPicked] = useState<string[]>(["Street food", "Islands & beaches", "Photography", "Art & design"])
-  useEffect(() => onChange?.(picked), [picked, onChange])
-  const toggle = (l: string) => setPicked((p) => (p.includes(l) ? p.filter((x) => x !== l) : [...p, l]))
-  const enough = picked.length >= 3
+  const session = useSession()
+  const [sent, setSent] = useState<EmailCodeSentResponse | null>(null)
+  const [error, setError] = useState<unknown>(null)
+  const started = useRef(false)
+  const email = session.account?.email ?? ""
+
+  const sentKey = `zolie-verify-sent:${session.account?.uid ?? ""}`
+  const remember = (r: EmailCodeSentResponse) => {
+    try {
+      sessionStorage.setItem(sentKey, JSON.stringify({ ...r, at: Date.now() }))
+    } catch {}
+    return r
+  }
+  const send = () => {
+    api.me
+      .sendEmailVerification()
+      .then((r) => setSent(remember(r)))
+      .catch(async (e) => {
+        // RULE_VIOLATION = already verified
+        if (hasCode(e, "RULE_VIOLATION")) {
+          await session.reloadAccount().catch(() => {})
+          router.replace("/signup/interests")
+        } else if (hasCode(e, "RATE_LIMITED")) {
+          // A code was sent very recently: show the code step with the wait time instead of an error
+          setSent({ expiresInSeconds: 600, resendAfterSeconds: (e as ApiError).retryAfter ?? 60 })
+        } else setError(e)
+      })
+  }
+
+  useEffect(() => {
+    if (session.status === "signed-out") router.replace("/signup")
+    if (session.status !== "ready" || started.current) return
+    started.current = true
+    if (session.account?.emailVerified) {
+      router.replace("/signup/interests")
+      return
+    }
+    // Reloading this page must not send another code while the last one is still valid
+    try {
+      const prev = JSON.parse(sessionStorage.getItem(sentKey) ?? "null") as
+        (EmailCodeSentResponse & { at: number }) | null
+      const elapsed = prev ? Math.floor((Date.now() - prev.at) / 1000) : Infinity
+      if (prev && elapsed < prev.expiresInSeconds) {
+        // eslint-disable-next-line react-hooks/set-state-in-effect
+        setSent({
+          expiresInSeconds: prev.expiresInSeconds - elapsed,
+          resendAfterSeconds: Math.max(0, prev.resendAfterSeconds - elapsed),
+        })
+        return
+      }
+    } catch {}
+    send()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [session.status, session.account?.emailVerified, router])
+
+  const later = (
+    <Link
+      href="/signup/interests"
+      className="inline-flex min-h-6 items-center text-label-m text-foreground hover:underline"
+    >
+      {t({ en: "Do this later", km: "ធ្វើពេលក្រោយ" })}
+    </Link>
+  )
+
+  if (!sent)
+    return (
+      <div className="flex flex-col items-center gap-4 py-10 text-center" aria-busy={!error}>
+        {error ? (
+          <>
+            <p role="alert" lang={locale} className="animate-fade-in text-body-m text-danger">
+              {errorMessage(error, locale)}
+            </p>
+            <Button
+              variant="outline"
+              className="press"
+              onClick={() => {
+                setError(null)
+                send()
+              }}
+            >
+              {t({ en: "Try again", km: "ព្យាយាមម្តងទៀត" })}
+            </Button>
+            {later}
+          </>
+        ) : (
+          <Loader2 className="size-6 animate-spin text-faint" />
+        )}
+      </div>
+    )
+
+  return (
+    <CodeStep
+      email={email}
+      sent={sent}
+      onResend={() => api.me.sendEmailVerification().then(remember)}
+      onSubmit={async (code) => {
+        await api.me.confirmEmailVerification(code)
+        await session.reloadAccount().catch(() => {})
+        toast.success(t({ en: "Email verified", km: "បានផ្ទៀងផ្ទាត់អ៊ីមែល" }))
+        router.replace("/signup/interests")
+      }}
+      alt={later}
+    />
+  )
+}
+
+/* ─────────────── Sign up · step 4: interests ─────────────── */
+export function InterestsForm({ onChange }: { onChange?: (picked: string[]) => void }) {
+  const { t, locale } = useLocale()
+  const router = useRouter()
+  const { status } = useSession()
+  const all = useApi(["interests"], () => api.interests.all())
+  const mine = useApi(status === "ready" ? ["my-interests"] : null, () => api.me.interests())
+  const [picked, setPicked] = useState<number[] | null>(null)
+  const chosen = picked ?? mine.data?.map((i) => i.id) ?? []
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<unknown>(null)
+
+  useEffect(() => {
+    if (status === "signed-out") router.replace("/signup")
+    else if (status === "needs-profile") router.replace("/signup/profile")
+  }, [status, router])
+
+  useEffect(() => {
+    const names = (all.data ?? []).filter((i) => chosen.includes(i.id)).map((i) => i.nameEn)
+    onChange?.(names)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [chosen.join(","), all.data, onChange])
+
+  const toggle = (id: number) => setPicked(chosen.includes(id) ? chosen.filter((x) => x !== id) : [...chosen, id])
+  const enough = chosen.length >= 3
+
   return (
     <>
       <Heading
-        title="What are you into?"
+        title={t({ en: "What are you into?", km: "តើអ្នកចូលចិត្តអ្វី?" })}
         km="ជ្រើសរើសចំណាប់អារម្មណ៍យ៉ាងហោចណាស់ ៣"
-        sub="Pick at least 3. We use these to fill your feed and suggest events."
-      />
-      <ul className="flex flex-wrap gap-2" aria-label="Interests">
-        {interestOptions.map((o) => {
-          const on = picked.includes(o.label)
-          return (
-            <li key={o.label}>
-              <button
-                type="button"
-                aria-pressed={on}
-                onClick={() => toggle(o.label)}
-                className={cn(
-                  "flex h-10 items-center gap-2 rounded-full border px-4 text-label-m transition-colors outline-none focus-visible:shadow-focus",
-                  on
-                    ? "border-primary/40 bg-brand-soft text-on-soft"
-                    : "border-line-default bg-surface text-foreground hover:bg-subtle",
-                )}
-              >
-                <span aria-hidden="true">{o.emoji}</span> {o.label}
-                {on && <Check className="size-4" />}
-              </button>
-            </li>
-          )
+        sub={t({
+          en: "Pick at least 3. We use these to fill your feed and suggest events.",
+          km: "ជ្រើសយ៉ាងហោចណាស់ ៣។ យើងប្រើវាដើម្បីបំពេញព័ត៌មាន និងណែនាំព្រឹត្តិការណ៍។",
         })}
-      </ul>
+      />
+      {all.isLoading ? (
+        <div className="flex flex-wrap gap-2" aria-busy="true">
+          {Array.from({ length: 14 }, (_, i) => (
+            <span key={i} className="shimmer h-10 rounded-full bg-muted" style={{ width: 80 + ((i * 37) % 60) }} />
+          ))}
+        </div>
+      ) : all.error ? (
+        <FormError error={all.error} />
+      ) : (
+        <ul className="flex flex-wrap gap-2" aria-label={t({ en: "Interests", km: "ចំណាប់អារម្មណ៍" })}>
+          {(all.data ?? []).map((o, i) => {
+            const on = chosen.includes(o.id)
+            return (
+              <li key={o.id} className="animate-enter stagger" style={{ "--i": i } as React.CSSProperties}>
+                <button
+                  type="button"
+                  aria-pressed={on}
+                  onClick={() => toggle(o.id)}
+                  className={cn(
+                    "flex h-10 press items-center gap-2 rounded-full border px-4 text-label-m transition-colors duration-micro outline-none focus-visible:shadow-focus",
+                    on
+                      ? "border-primary/40 bg-brand-soft text-on-soft"
+                      : "border-line-default bg-surface text-foreground hover:bg-subtle",
+                  )}
+                >
+                  <span lang={locale === "km" && o.nameKm ? "km" : undefined}>
+                    {locale === "km" && o.nameKm ? o.nameKm : o.nameEn}
+                  </span>
+                  {on && <Check className="size-4 animate-pop" />}
+                </button>
+              </li>
+            )
+          })}
+        </ul>
+      )}
       <p
         aria-live="polite"
         className={cn(
-          "mt-5 flex items-center gap-2 rounded-[14px] px-4 py-2.5 text-body-s",
+          "mt-5 flex items-center gap-2 rounded-[14px] px-4 py-2.5 text-body-s transition-colors duration-standard",
           enough ? "bg-success-soft text-success" : "bg-subtle text-muted-foreground",
         )}
       >
         {enough ? <Check className="size-4" /> : null}
         {enough
-          ? `${picked.length} picked — nice. You can change these any time.`
-          : `Pick ${3 - picked.length} more to continue`}
+          ? t({
+              en: `${chosen.length} picked — nice. You can change these any time.`,
+              km: `បានជ្រើស ${chosen.length} — ល្អណាស់។ អ្នកអាចប្តូរបានគ្រប់ពេល។`,
+            })
+          : t({ en: `Pick ${3 - chosen.length} more to continue`, km: `ជ្រើសរើស ${3 - chosen.length} ទៀតដើម្បីបន្ត` })}
       </p>
+      <FormError error={error} className="mt-3" />
       <Button
         size="lg"
-        className="mt-5 w-full"
-        disabled={!enough}
-        onClick={() => (toast.success("Welcome to Zolie 🎉"), router.push("/home"))}
+        className="mt-5 w-full press"
+        disabled={!enough || busy}
+        onClick={async () => {
+          setBusy(true)
+          setError(null)
+          try {
+            await api.me.setInterests(chosen)
+            toast.success(t({ en: "Welcome to Zolie 🎉", km: "សូមស្វាគមន៍មកកាន់ Zolie 🎉" }))
+            try {
+              sessionStorage.removeItem("zolie-signup")
+            } catch {}
+            router.replace("/home")
+          } catch (e) {
+            setError(e)
+            setBusy(false)
+          }
+        }}
       >
-        Start exploring <ArrowRight />
+        {busy ? <Loader2 className="animate-spin" /> : null}
+        {t({ en: "Start exploring", km: "ចាប់ផ្តើមរុករក" })} <ArrowRight />
       </Button>
       <p className="mt-3 text-center">
-        <Link href="/home" className="text-label-m text-foreground hover:underline">
-          Skip for now
+        <Link href="/home" className="inline-flex min-h-6 items-center text-label-m text-foreground hover:underline">
+          {t({ en: "Skip for now", km: "រំលងសិន" })}
         </Link>
       </p>
     </>
@@ -661,122 +1140,201 @@ export function InterestsForm({ onChange }: { onChange?: (picked: string[]) => v
 }
 
 /* ─────────────── Forgot password ─────────────── */
+const RESET_KEY = "zolie-reset"
+
 export function ForgotPasswordForm() {
+  const { t } = useLocale()
   const router = useRouter()
-  const [email, setEmail] = useState("")
-  const [error, setError] = useState<string>()
-  const [sent, setSent] = useState(false)
-  if (sent)
+  const [ticket, setTicket] = useState<{ id: string; sent: EmailCodeSentResponse } | null>(null)
+  const back = (
+    <Link href="/login" className="inline-flex min-h-6 items-center text-label-m text-foreground hover:underline">
+      {t({ en: "Back to log in", km: "ត្រឡប់ទៅការចូល" })}
+    </Link>
+  )
+  if (ticket)
     return (
-      <CodeStep
-        email={email}
-        onBack={() => setSent(false)}
-        onVerified={() => router.push("/forgot-password/new")}
-        alt={
-          <Link href="/login" className="text-label-m text-foreground hover:underline">
-            Back to log in
-          </Link>
-        }
-      />
+      <div key="code" className="animate-enter">
+        <CodeStep
+          email={ticket.id}
+          sent={ticket.sent}
+          onBack={() => setTicket(null)}
+          onResend={() => api.auth.sendEmailCode(ticket.id, "reset_password")}
+          submitLabel={t({ en: "Continue", km: "បន្ត" })}
+          onSubmit={async (code) => {
+            // The code is checked together with the new password (POST /auth/password-reset)
+            try {
+              sessionStorage.setItem(RESET_KEY, JSON.stringify({ identifier: ticket.id, code }))
+            } catch {}
+            router.push("/forgot-password/new")
+          }}
+          alt={back}
+        />
+      </div>
     )
   return (
+    <div key="id" className="animate-enter">
+      <IdentifierStep
+        icon={<Lock className="size-6" />}
+        title={t({ en: "Forgot your password?", km: "ភ្លេចពាក្យសម្ងាត់?" })}
+        sub={t({
+          en: "Enter your email or username and we’ll email you a code to reset it.",
+          km: "បញ្ចូលអ៊ីមែល ឬឈ្មោះអ្នកប្រើ ហើយយើងនឹងផ្ញើលេខកូដដើម្បីកំណត់ឡើងវិញ។",
+        })}
+        button={t({ en: "Send reset code", km: "ផ្ញើលេខកូដ" })}
+        purpose="reset_password"
+        onSent={(id, sent) => setTicket({ id, sent })}
+        footer={back}
+      />
+    </div>
+  )
+}
+
+export function NewPasswordForm() {
+  const { t } = useLocale()
+  const router = useRouter()
+  const [ticket, setTicket] = useState<{ identifier: string; code: string } | null>(null)
+  const [code, setCode] = useState("")
+  const [resendLeft, setResendLeft] = useCountdown(0)
+  const [password, setPassword] = useState("")
+  const [confirm, setConfirm] = useState("")
+  const [fieldErr, setFieldErr] = useState<{ password?: string; confirm?: string }>({})
+  const [error, setError] = useState<unknown>(null)
+  const [busy, setBusy] = useState(false)
+
+  useEffect(() => {
+    try {
+      const raw = sessionStorage.getItem(RESET_KEY)
+      // Reading the code kept by the previous step (sessionStorage isn't available during SSR)
+      if (raw) {
+        const tk = JSON.parse(raw) as { identifier: string; code: string }
+        // eslint-disable-next-line react-hooks/set-state-in-effect
+        setTicket(tk)
+        setCode(tk.code)
+      } else router.replace("/forgot-password")
+    } catch {
+      router.replace("/forgot-password")
+    }
+  }, [router])
+
+  return (
     <>
-      <span className="mb-5 flex size-14 items-center justify-center rounded-[16px] bg-brand-soft text-brand-text">
-        <Lock className="size-6" />
-      </span>
       <Heading
-        title="Forgot your password?"
-        sub="Enter the email on your account and we’ll send you a code to reset it."
+        title={t({ en: "Set a new password", km: "កំណត់ពាក្យសម្ងាត់ថ្មី" })}
+        sub={t({ en: "Pick something you don’t use anywhere else.", km: "ជ្រើសពាក្យសម្ងាត់ដែលអ្នកមិនប្រើកន្លែងផ្សេង។" })}
       />
       <form
+        method="post"
         noValidate
         className="flex flex-col gap-5"
         onSubmit={async (e) => {
           e.preventDefault()
-          if (!z.email().safeParse(email.trim()).success) return setError("Enter a valid email address")
-          await authRequest("forgot-password", { email })
-          setSent(true)
+          if (!ticket) return
+          const errs: typeof fieldErr = {}
+          if (password.length < 8) errs.password = t({ en: "Use at least 8 characters", km: "ប្រើយ៉ាងហោចណាស់ ៨ តួអក្សរ" })
+          if (confirm !== password) errs.confirm = t({ en: "Passwords don’t match", km: "ពាក្យសម្ងាត់មិនដូចគ្នា" })
+          setFieldErr(errs)
+          if (Object.keys(errs).length) return
+          setBusy(true)
+          setError(null)
+          try {
+            if (code.length < 6) {
+              setError(new ApiError(422, "INVALID_CODE", "Enter the 6-digit code."))
+              setBusy(false)
+              return
+            }
+            await api.auth.resetPassword(ticket.identifier, code, password)
+            try {
+              sessionStorage.removeItem(RESET_KEY)
+            } catch {}
+            // The reset signs out every device; give Firebase a moment, then log in with the new password
+            await new Promise((r) => setTimeout(r, 1500))
+            try {
+              const { customToken } = await api.auth.passwordLogin(ticket.identifier, password)
+              await signInWithToken(customToken)
+              toast.success(t({ en: "Password updated — you’re logged in", km: "បានប្តូរពាក្យសម្ងាត់ — អ្នកបានចូលហើយ" }))
+              router.replace("/home")
+            } catch {
+              toast.success(t({ en: "Password updated. Log in with it now.", km: "បានប្តូរពាក្យសម្ងាត់។ សូមចូលឥឡូវនេះ។" }))
+              router.replace("/login")
+            }
+          } catch (err) {
+            setError(err)
+            setBusy(false)
+          }
         }}
       >
-        <TextField
-          label="Email"
-          name="email"
-          type="email"
-          icon={Mail}
-          autoComplete="email"
-          placeholder="you@email.com"
-          value={email}
-          error={error}
-          onChange={(e) => (setEmail(e.target.value), setError(undefined))}
-        />
-        <Button type="submit" size="lg">
-          Send reset code
-        </Button>
-      </form>
-      <p className="mt-5 text-center">
-        <Link href="/login" className="text-label-m text-foreground hover:underline">
-          Back to log in
-        </Link>
-      </p>
-    </>
-  )
-}
-
-const newPwSchema = z
-  .object({
-    password: z.string().min(8, "Use at least 8 characters"),
-    confirm: z.string(),
-    signOut: z.boolean(),
-  })
-  .refine((v) => v.password === v.confirm, { path: ["confirm"], message: "Passwords don’t match" })
-
-export function NewPasswordForm() {
-  const router = useRouter()
-  const {
-    register,
-    handleSubmit,
-    control,
-    setValue,
-    formState: { errors, isSubmitting },
-  } = useForm<z.infer<typeof newPwSchema>>({
-    resolver: zodResolver(newPwSchema),
-    defaultValues: { password: "", confirm: "", signOut: true },
-  })
-  const password = useWatch({ control, name: "password" })
-  return (
-    <>
-      <Heading title="Set a new password" sub="Pick something you don’t use anywhere else." />
-      <form
-        noValidate
-        className="flex flex-col gap-5"
-        onSubmit={handleSubmit(async (v) => {
-          await authRequest("reset-password", v)
-          toast.success("Password updated — you’re logged in")
-          router.push("/home")
-        })}
-      >
+        {ticket && (
+          <div className="flex flex-col gap-2">
+            <span className="text-label-m">
+              {t({ en: "Code from the email", km: "លេខកូដពីអ៊ីមែល" })}{" "}
+              <span className="font-normal text-faint">
+                ({ticket.identifier.includes("@") ? maskEmail(ticket.identifier) : `@${ticket.identifier}`})
+              </span>
+            </span>
+            <CodeInput
+              value={code}
+              autoFocus={false}
+              error={hasCode(error, "INVALID_CODE", "CODE_EXPIRED", "TOO_MANY_ATTEMPTS")}
+              onChange={(v) => {
+                setCode(v)
+                if (hasCode(error, "INVALID_CODE", "CODE_EXPIRED", "TOO_MANY_ATTEMPTS")) setError(null)
+              }}
+            />
+            <button
+              type="button"
+              disabled={resendLeft > 0}
+              className="inline-flex min-h-6 w-fit items-center text-label-m text-brand-text hover:underline disabled:text-faint disabled:no-underline"
+              onClick={async () => {
+                try {
+                  const again = await api.auth.sendEmailCode(ticket.identifier, "reset_password")
+                  setResendLeft(again.resendAfterSeconds)
+                  setCode("")
+                  toast.success(t({ en: "New code sent", km: "បានផ្ញើលេខកូដថ្មី" }))
+                } catch (e) {
+                  setError(e)
+                  if (e instanceof ApiError && e.retryAfter) setResendLeft(e.retryAfter)
+                }
+              }}
+            >
+              {resendLeft > 0
+                ? t({
+                    en: `Send a new code in ${formatClock(resendLeft)}`,
+                    km: `ផ្ញើលេខកូដថ្មីក្នុង ${formatClock(resendLeft)}`,
+                  })
+                : t({ en: "Send a new code", km: "ផ្ញើលេខកូដថ្មី" })}
+            </button>
+          </div>
+        )}
         <PasswordField
-          label="New password"
+          label={t({ en: "New password", km: "ពាក្យសម្ងាត់ថ្មី" })}
+          name="password"
           icon={Lock}
           autoComplete="new-password"
-          error={errors.password?.message}
-          {...register("password")}
+          value={password}
+          error={fieldErr.password}
+          onChange={(e) => (setPassword(e.target.value), setFieldErr({}))}
         />
         <StrengthMeter value={password} />
         <PasswordField
-          label="Confirm password"
+          label={t({ en: "Confirm password", km: "បញ្ជាក់ពាក្យសម្ងាត់" })}
+          name="confirm"
           icon={Lock}
           autoComplete="new-password"
-          error={errors.confirm?.message}
-          {...register("confirm")}
+          value={confirm}
+          error={fieldErr.confirm}
+          onChange={(e) => (setConfirm(e.target.value), setFieldErr({}))}
         />
-        <label className="flex items-center gap-2.5 text-body-m text-muted-foreground">
-          <Checkbox defaultChecked onCheckedChange={(c) => setValue("signOut", c === true)} />
-          Log out of other devices
-        </label>
-        <Button type="submit" size="lg" disabled={isSubmitting}>
-          Save and log in
-        </Button>
+        <p className="rounded-[14px] bg-subtle px-3.5 py-2.5 text-body-s text-muted-foreground">
+          {t({
+            en: "For your safety, changing your password logs you out on every other device.",
+            km: "ដើម្បីសុវត្ថិភាព ការប្តូរពាក្យសម្ងាត់នឹងចាកចេញពីឧបករណ៍ផ្សេងទាំងអស់។",
+          })}
+        </p>
+        <FormError error={error} />
+        <SubmitButton size="lg" className="press" disabled={busy || !ticket}>
+          {busy ? <Loader2 className="animate-spin" /> : null}
+          {t({ en: "Save and log in", km: "រក្សាទុក ហើយចូល" })}
+        </SubmitButton>
       </form>
     </>
   )

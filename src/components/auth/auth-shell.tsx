@@ -1,14 +1,19 @@
+"use client"
+
 import Image from "next/image"
 import Link from "next/link"
-import { ArrowLeft, Check, ChevronRight, Globe, ShieldCheck, Sparkles } from "lucide-react"
+import { ArrowLeft, Check, ChevronRight, Globe, Heart, MessageCircle, ShieldCheck, Sparkles } from "lucide-react"
 import { cn } from "@/lib/utils"
 
 import { Logo } from "@/components/brand/logo"
 import { lotusPattern } from "@/components/brand/lotus"
-import { PostCard } from "@/components/feed/post-card"
 import { UserAvatar } from "@/components/shared/user-avatar"
-import { posts, users } from "@/mocks"
-import { photo } from "@/mocks/users"
+import { useSession } from "@/lib/auth/session"
+import { useLocale, type Copy } from "@/lib/i18n/locale"
+
+const photo = (name: string) => `/images/photos/${name}.webp`
+const av = (name: string) => `/images/avatars/${name}.webp`
+type Text = string | Copy
 
 /**
  * Two-panel auth layout (Figma: Log in / Sign up · Desktop).
@@ -23,9 +28,14 @@ export function AuthShell({
 }: {
   children: React.ReactNode
   aside?: React.ReactNode
-  topPrompt: string
-  topLink: { label: string; href: string }
+  topPrompt: Text
+  topLink: { label: Text; href: string }
 }) {
+  const { t } = useLocale()
+  const session = useSession()
+  const tx = (v: Text) => (typeof v === "string" ? v : t(v))
+  // Mid sign-up (or already signed in): offer "Not you? Log out" instead of "Log in"
+  const signedIn = !!session.account
   return (
     <div className="flex min-h-dvh bg-background">
       <BrandPanel />
@@ -36,29 +46,50 @@ export function AuthShell({
             href="/"
             className="flex items-center gap-2 rounded-full text-label-l font-medium text-muted-foreground outline-none hover:text-foreground focus-visible:shadow-focus"
           >
-            <ArrowLeft className="size-5" /> Back to zolie.app
+            <ArrowLeft className="size-5" /> {t({ en: "Back to zolie.app", km: "ត្រឡប់ទៅ zolie.app" })}
           </Link>
           <div className="ml-auto flex items-center gap-4">
             <LangToggle />
-            <span className="text-body-l text-muted-foreground">{topPrompt}</span>
-            <Link
-              href={topLink.href}
-              className="flex h-9 items-center rounded-full bg-brand-soft px-3.5 text-label-m text-on-soft outline-none hover:bg-brand-soft-hover focus-visible:shadow-focus"
-            >
-              {topLink.label}
-            </Link>
+            {signedIn ? (
+              <>
+                <span className="text-body-l text-muted-foreground">
+                  {session.account?.email ?? session.me?.username ?? ""}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void session.signOut()}
+                  className="flex h-9 items-center rounded-full bg-brand-soft px-3.5 text-label-m text-on-soft outline-none hover:bg-brand-soft-hover focus-visible:shadow-focus"
+                >
+                  {t({ en: "Not you? Log out", km: "មិនមែនអ្នក? ចាកចេញ" })}
+                </button>
+              </>
+            ) : (
+              <>
+                <span className="text-body-l text-muted-foreground">{tx(topPrompt)}</span>
+                <Link
+                  href={topLink.href}
+                  className="flex h-9 items-center rounded-full bg-brand-soft px-3.5 text-label-m text-on-soft outline-none hover:bg-brand-soft-hover focus-visible:shadow-focus"
+                >
+                  {tx(topLink.label)}
+                </Link>
+              </>
+            )}
           </div>
         </header>
         <main className="flex flex-1 items-start justify-center gap-7 px-0 pb-6 lg:items-center lg:px-9">
           <div className="relative z-10 -mt-6 w-full rounded-t-[28px] bg-background px-5 pt-7 pb-6 sm:mx-auto sm:mt-6 sm:max-w-[480px] sm:rounded-[32px] sm:border sm:border-line sm:bg-surface sm:p-10 sm:shadow-lg lg:mt-0">
             {children}
           </div>
-          {aside && <div className="hidden w-[300px] shrink-0 flex-col gap-4 xl:flex">{aside}</div>}
+          {aside && <div className="hidden w-[300px] shrink-0 flex-col gap-4 min-[1360px]:flex">{aside}</div>}
         </main>
         <footer className="flex flex-col items-center gap-2 px-9 pb-6 text-body-s text-muted-foreground sm:flex-row sm:justify-between">
           <nav aria-label="Legal" className="flex gap-5">
             {["Help", "Privacy", "Terms", "Safety"].map((l) => (
-              <Link key={l} href="/settings/help" className="hover:text-foreground hover:underline">
+              <Link
+                key={l}
+                href="/settings/help"
+                className="inline-flex min-h-6 items-center hover:text-foreground hover:underline"
+              >
                 {l}
               </Link>
             ))}
@@ -73,31 +104,36 @@ export function AuthShell({
 }
 
 function LangToggle() {
+  const { locale, setLocale } = useLocale()
   return (
-    <div className="flex items-center gap-1" role="radiogroup" aria-label="Language">
-      <button
-        type="button"
-        role="radio"
-        aria-checked="true"
-        className="h-8 rounded-full bg-surface px-3 text-label-m shadow-xs"
-      >
-        EN
-      </button>
-      <button
-        type="button"
-        role="radio"
-        aria-checked="false"
-        lang="km"
-        className="h-8 rounded-full px-3 font-khmer text-km-label text-muted-foreground hover:text-foreground"
-      >
-        ខ្មែរ
-      </button>
+    <div className="flex items-center gap-1 rounded-full bg-subtle p-0.5" role="radiogroup" aria-label="Language">
+      {(
+        [
+          ["en", "EN"],
+          ["km", "ខ្មែរ"],
+        ] as const
+      ).map(([l, label]) => (
+        <button
+          key={l}
+          type="button"
+          role="radio"
+          aria-checked={locale === l}
+          lang={l}
+          onClick={() => setLocale(l)}
+          className={cn(
+            "h-8 rounded-full px-3 transition-colors duration-micro outline-none focus-visible:shadow-focus",
+            l === "km" ? "font-khmer text-km-label" : "text-label-m",
+            locale === l ? "bg-surface text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground",
+          )}
+        >
+          {label}
+        </button>
+      ))}
     </div>
   )
 }
 
 function BrandPanel() {
-  const post = posts[0]
   return (
     <aside
       aria-label="About Zolie"
@@ -117,12 +153,29 @@ function BrandPanel() {
 
       {/* Collage of real UI pieces */}
       <div aria-hidden="true" className="pointer-events-none relative mt-10 h-[440px] flex-1">
-        <div className="absolute top-0 left-[86px] w-[640px] origin-top-left scale-[0.47] rotate-[4deg] [&_article]:shadow-lg">
-          <PostCard post={post} />
+        <div className="absolute top-0 left-[96px] w-[290px] rotate-[4deg] overflow-hidden rounded-[20px] bg-white text-ink shadow-lg">
+          <div className="flex items-center gap-2 p-3">
+            <UserAvatar src={av("dara")} alt="" size={32} />
+            <span className="min-w-0">
+              <span className="block text-title-s">Dara Pich</span>
+              <span className="block text-caption text-[#5a4f73]">Siem Reap · 2h</span>
+            </span>
+          </div>
+          <span className="relative block h-[150px]">
+            <Image src={photo("angkor-sunset")} alt="" fill sizes="290px" className="object-cover" />
+          </span>
+          <div className="flex items-center gap-3 px-3 py-2.5 text-label-s text-[#5a4f73]">
+            <span className="flex items-center gap-1">
+              <Heart className="size-4 fill-[#f43f6e] text-[#f43f6e]" /> 1.2K
+            </span>
+            <span className="flex items-center gap-1">
+              <MessageCircle className="size-4" /> 86
+            </span>
+          </div>
         </div>
-        <div className="absolute top-[34px] left-0 flex gap-1.5 rounded-full bg-white p-2.5 shadow-lg">
-          {[users.dara, users.malis, users.visal, users.sophea].map((u) => (
-            <UserAvatar key={u.id} src={u.avatarUrl} alt="" size={48} ring="story" />
+        <div className="absolute top-[34px] left-0 flex gap-1.5 rounded-full bg-white p-2.5 shadow-lg [@media(max-height:860px)]:hidden">
+          {["dara", "malis", "visal", "sophea"].map((u) => (
+            <UserAvatar key={u} src={av(u)} alt="" size={48} ring="story" />
           ))}
         </div>
         <span className="absolute top-[196px] left-[252px] flex items-center gap-2 rounded-full bg-[linear-gradient(90deg,#f43f6e,#a855f7)] px-4 py-2.5 text-label-l shadow-lg">
@@ -136,7 +189,7 @@ function BrandPanel() {
             Nom banh chok? 🍜
           </span>
         </div>
-        <div className="absolute top-[312px] left-[200px] flex w-[300px] rotate-2 items-center gap-3 rounded-[20px] bg-white p-3.5 text-ink shadow-lg">
+        <div className="absolute top-[312px] right-[6px] flex w-[min(300px,calc(100%-150px))] rotate-2 items-center gap-3 rounded-[20px] bg-white p-3.5 text-ink shadow-lg">
           <span className="flex w-12 flex-col items-center rounded-[12px] bg-[#efe7ff] py-1.5 leading-none">
             <span className="text-[11px] font-bold tracking-[0.08em] text-brand">NOV</span>
             <span className="text-[22px] leading-7 font-extrabold">14</span>
@@ -150,7 +203,7 @@ function BrandPanel() {
           </span>
           <ChevronRight className="size-5 text-[#5a4f73]" />
         </div>
-        <span className="absolute top-[388px] left-[44px] flex gap-1 rounded-full bg-white px-3 py-1.5 text-[20px] shadow-lg">
+        <span className="absolute top-[388px] left-[44px] flex gap-1 rounded-full bg-white px-3 py-1.5 text-[20px] shadow-lg [@media(max-height:860px)]:hidden">
           🙏💜😂🔥👏😍😮
         </span>
       </div>
@@ -164,7 +217,7 @@ function BrandPanel() {
       <p className="mt-3 text-[36px] leading-[44px] font-extrabold tracking-[-0.02em]">
         Your feed, your friends and everything happening around Cambodia.
       </p>
-      <ul className="mt-5 flex gap-2.5">
+      <ul className="mt-5 flex gap-2.5 [@media(max-height:860px)]:hidden">
         {[
           ["120K+", "people"],
           ["25", "provinces"],
@@ -188,9 +241,7 @@ function MobileBrandHeader() {
     <div className="relative isolate overflow-hidden bg-[linear-gradient(160deg,#1c0a45_0%,#4c1d95_55%,#be185d_100%)] px-5 pt-4 pb-12 text-white lg:hidden">
       <div className="flex items-center justify-between">
         <Logo href="/" markClassName="size-8" wordmarkClassName="text-[24px] text-white" />
-        <span className="flex h-8 items-center gap-1.5 rounded-full border border-white/20 bg-white/10 px-3 text-label-s">
-          <Globe className="size-3.5" /> EN
-        </span>
+        <MobileLang />
       </div>
       <div aria-hidden="true" className="relative mt-4 flex h-[150px] justify-center">
         {imgs.map((img, i) => (
@@ -215,9 +266,35 @@ function MobileBrandHeader() {
         <span lang="km" className="font-khmer">
           សួស្តី
         </span>{" "}
-        — your feed, friends and what’s on around Cambodia
+        — <MobileTagline />
       </p>
     </div>
+  )
+}
+
+function MobileTagline() {
+  const { t, locale } = useLocale()
+  return (
+    <span lang={locale}>
+      {t({
+        en: "your feed, friends and what’s on around Cambodia",
+        km: "ព័ត៌មាន មិត្តភក្តិ និងអ្វីៗដែលកំពុងកើតឡើងជុំវិញកម្ពុជា",
+      })}
+    </span>
+  )
+}
+
+function MobileLang() {
+  const { locale, setLocale } = useLocale()
+  return (
+    <button
+      type="button"
+      onClick={() => setLocale(locale === "en" ? "km" : "en")}
+      aria-label={locale === "en" ? "ភាសាខ្មែរ" : "English"}
+      className="flex h-8 items-center gap-1.5 rounded-full border border-white/20 bg-white/10 px-3 text-label-s outline-none focus-visible:shadow-focus"
+    >
+      <Globe className="size-3.5" /> {locale === "en" ? "ខ្មែរ" : "EN"}
+    </button>
   )
 }
 
@@ -271,9 +348,9 @@ export function GradientAside({ title, items }: { title: string; items: { icon?:
 }
 
 const SETUP = [
-  { title: "Account", sub: "Email and password" },
-  { title: "Verify email", sub: "6-digit code" },
+  { title: "Account", sub: "Email and password, or Google" },
   { title: "Your profile", sub: "Username, name, birthday" },
+  { title: "Verify email", sub: "6-digit code · optional" },
   { title: "Interests", sub: "Pick 3 or more" },
 ]
 
@@ -311,7 +388,12 @@ export function SetupSteps({ current }: { current: number }) {
   )
 }
 
-export function StepBar({ step, label }: { step: number; label: string }) {
+const KM_DIGITS = "០១២៣៤៥៦៧៨៩"
+const kmNum = (n: number) => String(n).replace(/\d/g, (d) => KM_DIGITS[Number(d)])
+
+export function StepBar({ step, label }: { step: number; label: Text }) {
+  const { t, locale } = useLocale()
+  const text = typeof label === "string" ? label : t(label)
   return (
     <div className="mb-5">
       <div
@@ -323,12 +405,24 @@ export function StepBar({ step, label }: { step: number; label: string }) {
         aria-label={`Step ${step} of 4`}
       >
         {[1, 2, 3, 4].map((i) => (
-          <span key={i} className={cn("h-1 flex-1 rounded-full", i <= step ? "bg-primary" : "bg-subtle")} />
+          <span
+            key={i}
+            className={cn(
+              "h-1 flex-1 rounded-full transition-colors duration-large",
+              i <= step ? "bg-primary" : "bg-subtle",
+            )}
+          />
         ))}
       </div>
-      <p className="mt-4 text-overline text-muted-foreground uppercase">
-        {label} · Step {step} of 4
-      </p>
+      {locale === "km" ? (
+        <p lang="km" className="mt-4 font-khmer text-km-label text-muted-foreground">
+          {text} · ជំហាន {kmNum(step)} នៃ ៤
+        </p>
+      ) : (
+        <p className="mt-4 text-overline text-muted-foreground uppercase">
+          {text} · Step {step} of 4
+        </p>
+      )}
     </div>
   )
 }

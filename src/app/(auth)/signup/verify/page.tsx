@@ -8,8 +8,12 @@ export const metadata: Metadata = { title: "Verify your email" }
 
 export default function VerifyPage() {
   return (
-    <AuthShell topPrompt="Already have an account?" topLink={{ label: "Log in", href: "/login" }} aside={inboxAside}>
-      <StepBar step={2} label="Verify email" />
+    <AuthShell
+      topPrompt={{ en: "Already have an account?", km: "មានគណនីរួចហើយ?" }}
+      topLink={{ label: { en: "Log in", km: "ចូល" }, href: "/login" }}
+      aside={inboxAside}
+    >
+      <StepBar step={3} label={{ en: "Verify email", km: "ផ្ទៀងផ្ទាត់អ៊ីមែល" }} />
       <VerifyEmail />
     </AuthShell>
   )
