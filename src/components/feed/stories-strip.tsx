@@ -7,19 +7,21 @@
  */
 import { ViewTransition } from "react"
 import Link from "next/link"
+import { unstable_serialize, useSWRConfig } from "swr"
 import { Plus } from "lucide-react"
 
 import { UserAvatar } from "@/components/shared/user-avatar"
-import { Skeleton } from "@/components/ui/skeleton"
+import { StoryRingSkeleton } from "@/components/clips/page-skeletons"
 import { api } from "@/lib/api"
 import { prefetch, useApi } from "@/lib/api/hooks"
 import { keys } from "@/lib/api/keys"
 import { useMaybeMe } from "@/lib/auth/session"
 import { useLocale } from "@/lib/i18n/locale"
+import { useRealtime } from "@/lib/realtime/realtime"
 import { cn } from "@/lib/utils"
-import type { StoryRingResponse, UserSummaryResponse } from "@/types/api"
+import type { StoryResponse, StoryRingResponse, UserSummaryResponse } from "@/types/api"
 
-import { ringStyle, sortRings } from "@/components/stories/story-utils"
+import { ringsAfterNewStory, ringsAfterRemoved, ringStyle, sortRings } from "@/components/stories/story-utils"
 
 /** Shared hook for the rings (strip, right rail, viewer auto-advance all read the same cache). */
 export function useStoryRings(enabled = true) {
@@ -29,15 +31,76 @@ export function useStoryRings(enabled = true) {
   return { ...res, rings, me }
 }
 
+/** Story ids already handled (strip and viewer may both be listening). */
+const handledNew = new Set<string>()
+
+/**
+ * Live story updates (`stories` events) written straight into the cache:
+ * new_story → fetch that one story, add it to the person's list and bump / add the ring;
+ * story_removed → drop it from the list and the ring. `onRemoved` runs before the cache edit
+ * (the viewer uses it to skip ahead when the open story disappears).
+ */
+export function useStoryLiveUpdates(onRemoved?: (e: { storyId: string; authorId: string }) => void) {
+  const { mutate, cache } = useSWRConfig()
+  const me = useMaybeMe()
+  useRealtime("stories", (e) => {
+    if (e.type === "new_story") {
+      if (handledNew.has(e.storyId)) return
+      handledNew.add(e.storyId)
+      api.stories
+        .get(e.storyId)
+        .then((story) => {
+          const known = (
+            cache.get(unstable_serialize(keys.userStories(e.authorId)))?.data as StoryResponse[] | undefined
+          )?.some((s) => s.id === story.id)
+          void mutate<StoryResponse[]>(
+            keys.userStories(e.authorId),
+            (all) => (all && !all.some((s) => s.id === story.id) ? [...all, story] : all),
+            { revalidate: false },
+          )
+          if (!known)
+            void mutate<StoryRingResponse[]>(
+              keys.storyRings,
+              (rings) => (rings ? ringsAfterNewStory(rings, story, me?.id) : rings),
+              {
+                revalidate: false,
+              },
+            )
+        })
+        .catch(() => handledNew.delete(e.storyId))
+    } else {
+      onRemoved?.(e)
+      const cached = cache.get(unstable_serialize(keys.userStories(e.authorId)))?.data as StoryResponse[] | undefined
+      const remaining = cached?.filter((s) => s.id !== e.storyId) ?? null
+      if (cached && remaining?.length === cached.length) return // already gone
+      void mutate<StoryResponse[]>(keys.userStories(e.authorId), (all) => all?.filter((s) => s.id !== e.storyId), {
+        revalidate: false,
+      })
+      void mutate<StoryRingResponse[]>(
+        keys.storyRings,
+        (rings) => (rings ? ringsAfterRemoved(rings, e.authorId, remaining) : rings),
+        {
+          revalidate: false,
+        },
+      )
+    }
+  })
+  // Missed events while offline: resync the rings once
+  useRealtime("reconnected", () => void mutate(keys.storyRings))
+}
+
 export const prefetchStories = (userId: string) => prefetch(keys.userStories(userId), () => api.users.stories(userId))
 
 export function StoriesStrip({ className }: { className?: string }) {
   const { t, locale } = useLocale()
   const { rings, me, isLoading, error } = useStoryRings()
+  useStoryLiveUpdates()
   if (!me) return null
 
   const mine = rings?.find((r) => r.user.id === me.id)
   const others = rings?.filter((r) => r.user.id !== me.id) ?? []
+  // Only "Your story" (no friend stories): hide the strip — "Add story" lives in the Create menu
+  if (rings && others.length === 0) return null
 
   return (
     <nav
@@ -50,9 +113,8 @@ export function StoriesStrip({ className }: { className?: string }) {
         </li>
         {isLoading && !rings
           ? Array.from({ length: 6 }, (_, i) => (
-              <li key={i} className="flex w-[76px] flex-col items-center gap-1.5" aria-hidden="true">
-                <Skeleton className="size-[68px] rounded-full" />
-                <Skeleton className="h-3 w-12 rounded-full" />
+              <li key={i}>
+                <StoryRingSkeleton />
               </li>
             ))
           : others.map((r, i) => (
@@ -83,7 +145,7 @@ export function StoryRingBubble({ ring, size = 68 }: { ring: StoryRingResponse; 
       aria-label={`${u.displayName}${ring.hasUnseen ? ` · ${t({ en: "new story", km: "រឿងថ្មី" })}` : ""}`}
       className="group flex w-[76px] flex-col items-center gap-1.5 rounded-[14px] outline-none focus-visible:shadow-focus"
     >
-      <ViewTransition name={`story-${u.id}`} share="morph" default="none">
+      <ViewTransition name={`story-${u.id}`} share={{ tab: "none", default: "morph" }} default="none">
         <span className="block rounded-full transition-transform duration-micro group-hover:scale-[1.04] group-active:scale-95">
           <UserAvatar src={u.avatarUrl} alt="" size={size} ring={ringStyle(ring)} />
         </span>
@@ -110,7 +172,7 @@ function YourStory({ me, ring }: { me: UserSummaryResponse; ring?: StoryRingResp
           aria-label={t({ en: "View your story", km: "មើលរឿងរបស់អ្នក" })}
           className="group rounded-full outline-none focus-visible:shadow-focus"
         >
-          <ViewTransition name={`story-${me.id}`} share="morph" default="none">
+          <ViewTransition name={`story-${me.id}`} share={{ tab: "none", default: "morph" }} default="none">
             <span className="block rounded-full transition-transform duration-micro group-hover:scale-[1.04] group-active:scale-95">
               <UserAvatar src={me.avatarUrl} alt="" size={68} ring={ring.isCloseFriends ? "close-friends" : "story"} />
             </span>

@@ -32,7 +32,7 @@ import {
 import { toast } from "sonner"
 
 import { LogoMark } from "@/components/brand/logo"
-import { prefetchStories, useStoryRings } from "@/components/feed/stories-strip"
+import { prefetchStories, useStoryLiveUpdates, useStoryRings } from "@/components/feed/stories-strip"
 import { ReportDialog } from "@/components/report/report-flow"
 import { InlineError } from "@/components/shared/data-states"
 import { RelativeTime } from "@/components/shared/relative-time"
@@ -46,9 +46,11 @@ import { prefetch, useApi } from "@/lib/api/hooks"
 import { keys } from "@/lib/api/keys"
 import { useMe } from "@/lib/auth/session"
 import { useLocale } from "@/lib/i18n/locale"
+import { REACTIONS } from "@/lib/reactions"
 import { cn } from "@/lib/utils"
 import type { StickerResponse, StoryResponse, StoryRingResponse, UserSummaryResponse } from "@/types/api"
 
+import { useHighlightsAvailable } from "./story-highlights"
 import { StickerAnswersSheet, ViewersSheet } from "./story-sheets"
 import { StorySticker, type StickerView } from "./story-sticker"
 import {
@@ -62,7 +64,6 @@ import {
   storyKind,
 } from "./story-utils"
 
-const QUICK_REACTIONS = ["😂", "😍", "🔥", "🙏"] as const
 const HOLD_MS = 180
 
 /** Position in the current person's stories; -1 = their last story (when stepping back into them). */
@@ -100,7 +101,8 @@ export function StoryViewer({ username: initialUsername }: { username: string })
   const [manualPause, setManualPause] = useState(false)
   const [held, setHeld] = useState(false)
   const [busy, setBusy] = useState(false)
-  const [sheet, setSheet] = useState<"viewers" | "delete" | "report" | null>(null)
+  const [sheet, setSheet] = useState<"viewers" | "delete" | "report" | "highlight" | null>(null)
+  const highlightsAvailable = useHighlightsAvailable()
   const [answersFor, setAnswersFor] = useState<StickerResponse | null>(null)
   const [menuOpen, setMenuOpen] = useState(false)
   const [hidden, setHidden] = useState(false)
@@ -146,9 +148,16 @@ export function StoryViewer({ username: initialUsername }: { username: string })
   // Warm the next person's stories so auto-advance is instant
   const nextRing = adjacentRing(rings ?? [], userId, 1)
   const prevRing = adjacentRing(rings ?? [], userId, -1)
+
+  // Live: a story removed while it is on screen → the next one takes its place; at the end, next person
+  useStoryLiveUpdates((e) => {
+    if (!story || !list || e.storyId !== story.id) return
+    if (index >= list.length - 1) showPerson(nextRing, 0)
+  })
+  const nextUserId = nextRing?.user.id
   useEffect(() => {
-    if (nextRing) prefetchStories(nextRing.user.id)
-  }, [nextRing])
+    if (nextUserId) prefetchStories(nextUserId)
+  }, [nextUserId])
 
   // An empty person (stories expired meanwhile): move on
   const emptyList = !!list && list.length === 0
@@ -335,8 +344,8 @@ export function StoryViewer({ username: initialUsername }: { username: string })
             </div>
           )}
           {loading && (
-            <div className="absolute inset-0 flex items-center justify-center bg-ink-raised" aria-busy="true">
-              <Loader2 className="size-8 animate-spin text-white/60" />
+            <div className="absolute inset-0 bg-ink-raised" aria-busy="true">
+              <div className="shimmer absolute inset-0 opacity-25" />
             </div>
           )}
           {!loading && (failed || emptyList) && (
@@ -395,7 +404,7 @@ export function StoryViewer({ username: initialUsername }: { username: string })
                 href={`/u/${person.username}`}
                 className="flex min-w-0 items-center gap-2.5 rounded-full outline-none focus-visible:shadow-focus"
               >
-                <ViewTransition name={`story-${person.id}`} share="morph" default="none">
+                <ViewTransition name={`story-${person.id}`} share={{ tab: "none", default: "morph" }} default="none">
                   <span className="block rounded-full">
                     <UserAvatar src={person.avatarUrl} alt="" size={36} />
                   </span>
@@ -443,6 +452,12 @@ export function StoryViewer({ username: initialUsername }: { username: string })
                     </button>
                   </DropdownMenuTrigger>
                   <DropdownMenuContent align="end" lang={locale}>
+                    {story.isMine && highlightsAvailable && (
+                      // Shown only once the highlights API exists (capability-gated)
+                      <DropdownMenuItem onSelect={() => setSheet("highlight")}>
+                        <Star /> {t({ en: "Add to highlight", km: "បន្ថែមទៅរឿងលេចធ្លោ" })}
+                      </DropdownMenuItem>
+                    )}
                     {story.isMine ? (
                       <DropdownMenuItem variant="destructive" onSelect={() => setSheet("delete")}>
                         <Trash2 /> {t({ en: "Delete story", km: "លុបរឿង" })}
@@ -702,6 +717,8 @@ function ReplyBar({ story, onBusy }: { story: StoryResponse; onBusy: (b: boolean
   const [sending, setSending] = useState(false)
   // Inline "Sent" confirmation (a toast here would cover the quick-react buttons for seconds)
   const [sent, setSent] = useState(false)
+  const [popped, setPopped] = useState<string | null>(null)
+  const [sentCount, setSentCount] = useState(0)
   useEffect(() => {
     if (!sent) return
     const id = setTimeout(() => setSent(false), 2200)
@@ -716,6 +733,7 @@ function ReplyBar({ story, onBusy }: { story: StoryResponse; onBusy: (b: boolean
       await api.stories.reply(story.id, body)
       setText("")
       setSent(true)
+      setSentCount((n) => n + 1)
     } catch (e) {
       toast.error(
         hasCode(e, "FORBIDDEN")
@@ -728,13 +746,7 @@ function ReplyBar({ story, onBusy }: { story: StoryResponse; onBusy: (b: boolean
   }
 
   return (
-    <form
-      className="relative flex flex-1 items-center gap-1.5"
-      onSubmit={(e) => {
-        e.preventDefault()
-        void send(text)
-      }}
-    >
+    <div className="relative flex flex-1 flex-col gap-2">
       {sent && (
         <p
           role="status"
@@ -747,43 +759,60 @@ function ReplyBar({ story, onBusy }: { story: StoryResponse; onBusy: (b: boolean
           })}
         </p>
       )}
-      <label className="sr-only" htmlFor="story-reply">
-        {t({ en: `Reply to ${story.author.username}`, km: `ឆ្លើយតប ${story.author.username}` })}
-      </label>
-      <input
-        id="story-reply"
-        value={text}
-        maxLength={2000}
-        dir="auto"
-        onFocus={() => onBusy(true)}
-        onBlur={() => onBusy(false)}
-        onChange={(e) => setText(e.target.value)}
-        placeholder={t({ en: `Reply to ${story.author.username}…`, km: `ឆ្លើយតប ${story.author.username}…` })}
-        className="h-11 min-w-0 flex-1 rounded-full border border-white/50 bg-transparent px-4 text-body-m text-white outline-none placeholder:text-white/70 focus-visible:border-white"
-      />
-      {text.trim() ? (
+      {/* Quick reactions (same 7 as posts): sent as a reply, which arrives in Messages with the story preview */}
+      <div className="flex items-center justify-between" role="group" aria-label={t({ en: "React", km: "ប្រតិកម្ម" })}>
+        {REACTIONS.map((r) => (
+          <button
+            key={r.emoji}
+            type="button"
+            disabled={sending}
+            aria-label={locale === "km" ? r.labelKm : r.label}
+            onClick={() => {
+              setPopped(r.emoji)
+              void send(r.emoji)
+            }}
+            className="flex size-11 items-center justify-center rounded-full text-[24px] outline-none focus-visible:shadow-focus disabled:opacity-60"
+          >
+            <span
+              key={popped === r.emoji ? `${r.emoji}-${sentCount}` : r.emoji}
+              className={popped === r.emoji ? "animate-pop" : undefined}
+            >
+              {r.emoji}
+            </span>
+          </button>
+        ))}
+      </div>
+      <form
+        className="flex items-center gap-1.5"
+        onSubmit={(e) => {
+          e.preventDefault()
+          void send(text)
+        }}
+      >
+        <label className="sr-only" htmlFor="story-reply">
+          {t({ en: `Reply to ${story.author.username}`, km: `ឆ្លើយតប ${story.author.username}` })}
+        </label>
+        <input
+          id="story-reply"
+          value={text}
+          maxLength={2000}
+          dir="auto"
+          onFocus={() => onBusy(true)}
+          onBlur={() => onBusy(false)}
+          onChange={(e) => setText(e.target.value)}
+          placeholder={t({ en: `Reply to ${story.author.username}…`, km: `ឆ្លើយតប ${story.author.username}…` })}
+          className="h-11 min-w-0 flex-1 rounded-full border border-white/50 bg-transparent px-4 text-body-m text-white outline-none placeholder:text-white/70 focus-visible:border-white"
+        />
         <button
           type="submit"
-          disabled={sending}
+          disabled={sending || !text.trim()}
           aria-label={t({ en: "Send reply", km: "ផ្ញើការឆ្លើយតប" })}
-          className="flex size-10 press animate-scale-in items-center justify-center rounded-full outline-none hover:bg-white/10 focus-visible:shadow-focus"
+          className="flex size-11 press items-center justify-center rounded-full outline-none hover:bg-white/10 focus-visible:shadow-focus disabled:opacity-40"
         >
           {sending ? <Loader2 className="size-5 animate-spin" /> : <Send className="size-5" />}
         </button>
-      ) : (
-        QUICK_REACTIONS.map((e) => (
-          <button
-            key={e}
-            type="button"
-            aria-label={t({ en: `React ${e}`, km: `ប្រតិកម្ម ${e}` })}
-            onClick={() => void send(e)}
-            className="text-[22px] transition-transform duration-micro hover:scale-125 active:scale-90"
-          >
-            {e}
-          </button>
-        ))
-      )}
-    </form>
+      </form>
+    </div>
   )
 }
 

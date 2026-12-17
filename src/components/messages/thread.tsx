@@ -6,7 +6,7 @@
  * clientMessageId, live messages + typing + receipts + reactions via ChatLive → SWR cache,
  * read state over STOMP (REST fallback) while the thread is visible.
  */
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import dynamic from "next/dynamic"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
@@ -21,6 +21,8 @@ import {
   Mic,
   Send,
   ShieldCheck,
+  Minus,
+  X,
 } from "lucide-react"
 import { toast } from "sonner"
 import { useSWRConfig } from "swr"
@@ -48,6 +50,7 @@ import type { ConversationResponse, MessageResponse } from "@/types/api"
 import { ChatBubble, type BubbleStatus } from "./chat-bubble"
 import { ChatInfo } from "./chat-info"
 import {
+  findConversation,
   dropConversation,
   distributeConversation,
   markConversationRead,
@@ -57,6 +60,7 @@ import {
   isGoneError,
 } from "./chat-live"
 import { prefersReducedMotion } from "./chat-motion"
+import { ComposerSkeleton, ThreadBubblesSkeleton, ThreadHeaderSkeleton } from "./page-skeletons"
 import { openThreads, pending, useGone, usePending, useReceipts, useTyping, type PendingMessage } from "./chat-store"
 import {
   applyReaction,
@@ -80,8 +84,15 @@ const VoiceRecorder = dynamic(() => import("./voice-recorder"), {
 type Row =
   | { kind: "message"; m: MessageResponse; status: BubbleStatus; pending?: PendingMessage }
   | { kind: "day"; key: string; iso: string }
+  | { kind: "unread"; key: string; count: number }
 
-export function Thread({ id }: { id: string }) {
+/** Docked (Messenger-style) window chrome, see chat-dock.tsx */
+export interface DockControls {
+  onClose: () => void
+  onMinimize: () => void
+}
+
+export function Thread({ id, dock }: { id: string; dock?: DockControls }) {
   const { t, locale } = useLocale()
   const me = useMe()
   const { mutate, cache } = useSWRConfig()
@@ -96,6 +107,7 @@ export function Thread({ id }: { id: string }) {
   const typing = useTyping(id)
   const receipts = useReceipts(id)
   const [infoOpen, setInfoOpen] = useState(false)
+  const [dragging, setDragging] = useState(false)
   // Info is a side column on wide screens and a sheet below xl — never both
   const wide = useMediaQuery("(min-width: 1280px)")
   // Bubbles only pop in after the first page has painted (history appears without the cascade)
@@ -108,8 +120,21 @@ export function Thread({ id }: { id: string }) {
     if (conv.error && isGoneError(conv.error)) forgetConversation({ mutate, cache }, id)
   }, [conv.error, mutate, cache, id])
 
+  // Unread count at the moment the chat opened (the chat then marks itself read)
+  const [unreadAtOpen, setUnreadAtOpen] = useState<number | null>(
+    () => findConversation(cache, id)?.unreadCount ?? null,
+  )
+  // Not cached at mount: take it from the first conversation response (adjusting state during render)
+  if (unreadAtOpen === null && c) setUnreadAtOpen(c.unreadCount)
+
   // ── Rows (oldest first) ─────────────────────────────────────────
   const confirmed = list.items
+  // First unread = the Nth newest message from others (N = unread count when the chat opened)
+  const firstUnreadId = useMemo(() => {
+    if (!unreadAtOpen) return null
+    const fromOthers = confirmed.filter((m) => m.senderId !== me.id && m.type !== "system")
+    return fromOthers[Math.min(unreadAtOpen, fromOthers.length) - 1]?.id ?? null
+  }, [unreadAtOpen, confirmed, me.id])
   const seenId = !isGroup && c?.otherUser ? lastSeenMessageId(confirmed, me.id, receipts[c.otherUser.id]) : null
   const groupSeen = useMemo(() => {
     if (!isGroup) return null
@@ -138,6 +163,7 @@ export function Thread({ id }: { id: string }) {
         out.push({ kind: "day", key: `day-${d}`, iso: m.createdAt })
         lastDay = d
       }
+      if (m.id === firstUnreadId) out.push({ kind: "unread", key: "unread", count: unreadAtOpen ?? 0 })
       out.push({
         kind: "message",
         m,
@@ -146,12 +172,13 @@ export function Thread({ id }: { id: string }) {
       })
     }
     return out
-  }, [confirmed, pendings, me, newestMineId])
+  }, [confirmed, pendings, me, newestMineId, firstUnreadId, unreadAtOpen])
 
   // ── Scrolling: start at the bottom, keep position when older pages load, follow new messages ──
   const scroller = useRef<HTMLDivElement>(null)
   const atBottom = useRef(true)
-  const [showJump, setShowJump] = useState(false)
+  const [unseen, setUnseen] = useState(0)
+  const [farUp, setFarUp] = useState(false)
   const prev = useRef<{ oldest?: string; newest?: string; height: number }>({ height: 0 })
   const messageRows = rows.filter((r): r is Extract<Row, { kind: "message" }> => r.kind === "message")
   const oldest = messageRows[0]?.m.id
@@ -163,28 +190,51 @@ export function Thread({ id }: { id: string }) {
     if (!el) return
     const p = prev.current
     if (!p.newest && newest) {
-      el.scrollTop = el.scrollHeight // first paint: bottom, no animation
+      // First paint: open at the first unread message when there is one, else at the bottom
+      const unread = firstUnreadId ? document.getElementById("unread-divider") : null
+      if (unread && unread.offsetTop > el.clientHeight * 0.6) {
+        el.scrollTop = Math.max(0, unread.offsetTop - 72)
+        atBottom.current = false
+        setFarUp(true)
+      } else {
+        el.scrollTop = el.scrollHeight
+      }
     } else if (p.oldest && oldest !== p.oldest && newest === p.newest) {
       el.scrollTop += el.scrollHeight - p.height // older history above: keep the reader's place
-    } else if (newest !== p.newest && (atBottom.current || newestRow?.m.senderId === me.id)) {
+    } else if (newest !== p.newest && atBottom.current) {
+      el.scrollTop = el.scrollHeight // pinned: the new bubble slides in on its own (transform only)
+    } else if (newest !== p.newest && newestRow?.m.senderId === me.id) {
+      // I sent while scrolled up: glide down to my message
+      atBottom.current = true
       el.scrollTo({ top: el.scrollHeight, behavior: prefersReducedMotion() ? "auto" : "smooth" })
     } else if (newest !== p.newest) {
-      setShowJump(true)
+      setUnseen((n) => n + 1)
     }
     prev.current = { oldest, newest, height: el.scrollHeight }
-  }, [oldest, newest, newestRow, me.id])
+  }, [oldest, newest, newestRow, me.id, firstUnreadId])
 
-  // Typing dots appearing at the bottom: stay pinned if we were at the bottom
-  useLayoutEffect(() => {
+  // Content that grows after layout (typing row, status lines, images decoding) keeps the view
+  // pinned to the bottom — only while the reader is at the bottom
+  const content = useRef<HTMLDivElement>(null)
+  useEffect(() => {
     const el = scroller.current
-    if (el && atBottom.current) el.scrollTop = el.scrollHeight
-  }, [typing.length])
+    const inner = content.current
+    if (!el || !inner) return
+    const ro = new ResizeObserver(() => {
+      if (atBottom.current) el.scrollTop = el.scrollHeight
+    })
+    ro.observe(inner)
+    return () => ro.disconnect()
+  }, [])
 
   const onScroll = useCallback(() => {
     const el = scroller.current
     if (!el) return
-    atBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 120
-    if (atBottom.current) setShowJump(false)
+    const fromBottom = el.scrollHeight - el.scrollTop - el.clientHeight
+    atBottom.current = fromBottom < 120
+    if (atBottom.current) setUnseen(0)
+    const far = fromBottom > 400
+    setFarUp((f) => (f === far ? f : far))
   }, [])
 
   const topRef = useLoadMoreRef(list, "600px 0px")
@@ -245,6 +295,15 @@ export function Thread({ id }: { id: string }) {
     })
   }
 
+  // Stable callbacks so memoized rows only re-render when their own message changes
+  const handlers = useRef({ react, retry, refresh: list.refresh })
+  useEffect(() => {
+    handlers.current = { react, retry, refresh: list.refresh }
+  })
+  const onReact = useCallback((m: MessageResponse, e: string | null) => void handlers.current.react(m, e), [])
+  const onRetry = useCallback((p: PendingMessage) => handlers.current.retry(p), [])
+  const onExpired = useCallback(() => void handlers.current.refresh(), [])
+
   async function toggleMute() {
     if (!c) return
     const next = !c.muted
@@ -262,8 +321,8 @@ export function Thread({ id }: { id: string }) {
   if (gone || (conv.error && !c)) {
     const unavailable = gone || isGoneError(conv.error)
     return (
-      <div className="flex h-dvh min-w-0 flex-1 flex-col">
-        <BackBar />
+      <div className={cn("flex min-w-0 flex-1 flex-col", dock ? "h-full" : "h-dvh")}>
+        {dock ? <DockHeader id={id} c={c} dock={dock} /> : <BackBar />}
         <div className="flex flex-1 items-center justify-center p-6">
           {unavailable ? (
             <EmptyState
@@ -297,225 +356,238 @@ export function Thread({ id }: { id: string }) {
     .filter(Boolean) as string[]
 
   return (
-    <div className="flex h-dvh min-w-0 flex-1">
+    <div className={cn("flex min-w-0 flex-1", dock ? "h-full" : "h-dvh")}>
       <section
         aria-label={
           c ? t({ en: `Chat with ${conversationTitle(c)}`, km: `ជជែកជាមួយ ${conversationTitle(c)}` }) : undefined
         }
-        className="flex min-w-0 flex-1 flex-col bg-background"
+        className="relative flex min-w-0 flex-1 flex-col bg-background"
+        onDragOver={(e) => {
+          if (!c || !e.dataTransfer.types.includes("Files")) return
+          e.preventDefault()
+          setDragging(true)
+        }}
+        onDragLeave={(e) => {
+          if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragging(false)
+        }}
+        onDrop={(e) => {
+          if (!c) return
+          e.preventDefault()
+          setDragging(false)
+          for (const file of imagesFrom(e.dataTransfer.files)) {
+            enqueue({ type: "image", file, previewUrl: URL.createObjectURL(file) })
+          }
+        }}
       >
-        <header className="flex h-[76px] shrink-0 items-center gap-3 border-b border-line bg-surface px-3 md:px-5">
-          <Link
-            href="/messages"
-            aria-label={t({ en: "Back to chats", km: "ត្រឡប់ទៅការជជែក" })}
-            className="flex size-10 items-center justify-center rounded-full hover:bg-subtle lg:hidden"
-          >
-            <ArrowLeft className="size-6" />
-          </Link>
-          {c ? (
-            <>
-              {c.otherUser ? (
-                <Link
-                  href={`/u/${c.otherUser.username}`}
-                  className="rounded-full outline-none focus-visible:shadow-focus"
-                >
-                  <ConversationAvatar c={c} size={44} />
-                </Link>
-              ) : (
-                <ConversationAvatar c={c} size={44} />
-              )}
-              <div className="min-w-0 flex-1">
-                <p className="truncate text-title-m">{conversationTitle(c)}</p>
-                <p className="truncate text-caption">
-                  {typingNames.length > 0 ? (
-                    <span className="animate-fade-in text-brand-text">
-                      {isGroup
-                        ? t({
-                            en: `${typingNames.map(firstName).join(", ")} typing…`,
-                            km: `${typingNames.map(firstName).join(", ")} កំពុងវាយ…`,
-                          })
-                        : t({ en: "typing…", km: "កំពុងវាយ…" })}
-                    </span>
-                  ) : isGroup ? (
-                    <span className="text-faint">
-                      {t({ en: `${c.memberCount} members`, km: `សមាជិក ${c.memberCount} នាក់` })}
-                    </span>
-                  ) : c.otherUserOnline ? (
-                    <span className="text-success">{t({ en: "Active now", km: "កំពុងសកម្ម" })}</span>
-                  ) : (
-                    <span className="text-faint">@{c.otherUser?.username}</span>
-                  )}
-                </p>
-              </div>
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    className="hidden press sm:inline-flex"
-                    aria-pressed={c.muted}
-                    aria-label={
-                      c.muted
-                        ? t({ en: "Unmute chat", km: "បើកសំឡេងការជជែក" })
-                        : t({ en: "Mute chat", km: "បិទសំឡេងការជជែក" })
-                    }
-                    onClick={toggleMute}
+        {dragging && (
+          <div className="pointer-events-none absolute inset-2 z-20 flex animate-fade-in items-center justify-center rounded-[20px] border-2 border-dashed border-primary bg-brand-soft/80 text-title-m text-on-soft">
+            {t({ en: "Drop photos to send", km: "ទម្លាក់រូបថតដើម្បីផ្ញើ" })}
+          </div>
+        )}
+        {dock ? (
+          <DockHeader id={id} c={c} dock={dock} typingNames={typingNames} />
+        ) : (
+          <header className="flex h-[76px] shrink-0 items-center gap-3 border-b border-line bg-surface px-3 md:px-5 md:pr-16">
+            <Link
+              href="/messages"
+              aria-label={t({ en: "Back to chats", km: "ត្រឡប់ទៅការជជែក" })}
+              className="flex size-10 items-center justify-center rounded-full hover:bg-subtle lg:hidden"
+            >
+              <ArrowLeft className="size-6" />
+            </Link>
+            {c ? (
+              <>
+                {c.otherUser ? (
+                  <Link
+                    href={`/u/${c.otherUser.username}`}
+                    className="rounded-full outline-none focus-visible:shadow-focus"
                   >
-                    {/* Shows the current state: crossed bell = this chat is muted */}
-                    {c.muted ? <BellOff className="text-faint" /> : <Bell />}
-                  </Button>
-                </TooltipTrigger>
-                <TooltipContent>
-                  {c.muted
-                    ? t({ en: "Unmute chat", km: "បើកសំឡេងការជជែក" })
-                    : t({ en: "Mute chat", km: "បិទសំឡេងការជជែក" })}
-                </TooltipContent>
-              </Tooltip>
-              <Button
-                variant="ghost"
-                size="icon"
-                aria-label={t({ en: "Chat info", km: "ព័ត៌មានការជជែក" })}
-                aria-pressed={infoOpen}
-                onClick={() => setInfoOpen((o) => !o)}
-              >
-                <Info />
-              </Button>
-            </>
-          ) : (
-            <div className="flex flex-1 items-center gap-3" aria-busy="true">
-              <Skeleton className="size-11 rounded-full" />
-              <div className="flex flex-col gap-2">
-                <Skeleton className="h-3.5 w-32 rounded-full" />
-                <Skeleton className="h-3 w-20 rounded-full" />
-              </div>
-            </div>
-          )}
-        </header>
+                    <ConversationAvatar c={c} size={44} />
+                  </Link>
+                ) : (
+                  <ConversationAvatar c={c} size={44} />
+                )}
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-title-m">{conversationTitle(c)}</p>
+                  <p className="truncate text-caption">
+                    {typingNames.length > 0 ? (
+                      <span className="animate-fade-in text-brand-text">
+                        {isGroup
+                          ? t({
+                              en: `${typingNames.map(firstName).join(", ")} typing…`,
+                              km: `${typingNames.map(firstName).join(", ")} កំពុងវាយ…`,
+                            })
+                          : t({ en: "typing…", km: "កំពុងវាយ…" })}
+                      </span>
+                    ) : isGroup ? (
+                      <span className="text-faint">
+                        {t({ en: `${c.memberCount} members`, km: `សមាជិក ${c.memberCount} នាក់` })}
+                      </span>
+                    ) : c.otherUserOnline ? (
+                      <span className="text-success">{t({ en: "Active now", km: "កំពុងសកម្ម" })}</span>
+                    ) : (
+                      <span className="text-faint">@{c.otherUser?.username}</span>
+                    )}
+                  </p>
+                </div>
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      className="hidden press sm:inline-flex"
+                      aria-pressed={c.muted}
+                      aria-label={
+                        c.muted
+                          ? t({ en: "Unmute chat", km: "បើកសំឡេងការជជែក" })
+                          : t({ en: "Mute chat", km: "បិទសំឡេងការជជែក" })
+                      }
+                      onClick={toggleMute}
+                    >
+                      {/* Shows the current state: crossed bell = this chat is muted */}
+                      {c.muted ? <BellOff className="text-faint" /> : <Bell />}
+                    </Button>
+                  </TooltipTrigger>
+                  <TooltipContent>
+                    {c.muted
+                      ? t({ en: "Unmute chat", km: "បើកសំឡេងការជជែក" })
+                      : t({ en: "Mute chat", km: "បិទសំឡេងការជជែក" })}
+                  </TooltipContent>
+                </Tooltip>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  aria-label={t({ en: "Chat info", km: "ព័ត៌មានការជជែក" })}
+                  aria-pressed={infoOpen}
+                  onClick={() => setInfoOpen((o) => !o)}
+                >
+                  <Info />
+                </Button>
+              </>
+            ) : (
+              <ThreadHeaderSkeleton />
+            )}
+          </header>
+        )}
 
         <div className="relative min-h-0 flex-1">
           <div
             ref={scroller}
             onScroll={onScroll}
-            className="h-full overflow-y-auto px-3 py-5 [overflow-anchor:none] md:px-6"
+            className={cn("h-full overflow-y-auto px-3 [overflow-anchor:none]", dock ? "py-3" : "py-5 md:px-6")}
             aria-live="polite"
             aria-relevant="additions"
           >
-            <div ref={topRef} className="flex min-h-6 justify-center">
-              {list.hasMore && (
-                <Loader2
-                  className="size-5 animate-spin text-faint"
-                  aria-label={t({ en: "Loading earlier messages", km: "កំពុងផ្ទុកសារមុនៗ" })}
-                />
+            <div ref={content}>
+              {/* Older history: bubble skeletons above the first message (the scroll anchoring keeps the place) */}
+              <div ref={topRef} className="min-h-6">
+                {list.hasMore && !list.isLoading && (
+                  <div className="pb-3" aria-label={t({ en: "Loading earlier messages", km: "កំពុងផ្ទុកសារមុនៗ" })}>
+                    <ThreadBubblesSkeleton count={3} />
+                  </div>
+                )}
+              </div>
+              {list.isLoading ? (
+                <ThreadBubblesSkeleton />
+              ) : list.error && confirmed.length === 0 ? (
+                <InlineError className="mx-auto max-w-md" error={list.error} onRetry={() => void list.refresh()} />
+              ) : (
+                <ol className="mx-auto flex max-w-[760px] flex-col">
+                  {rows.length === 0 && c && <ThreadIntro c={c} />}
+                  {rows.map((r, i) => {
+                    if (r.kind === "unread") {
+                      return (
+                        <li
+                          key={r.key}
+                          id="unread-divider"
+                          lang={locale}
+                          className="my-3 flex items-center gap-3 text-caption font-semibold text-brand-text"
+                          role="separator"
+                        >
+                          <span className="h-px flex-1 bg-primary/40" />
+                          {t({ en: `${r.count} unread`, km: `មិនទាន់អាន ${r.count}` })}
+                          <span className="h-px flex-1 bg-primary/40" />
+                        </li>
+                      )
+                    }
+                    if (r.kind === "day") {
+                      return (
+                        <li
+                          key={r.key}
+                          lang={locale}
+                          className="my-3 flex items-center gap-3 text-caption text-faint"
+                          role="separator"
+                        >
+                          <span className="h-px flex-1 bg-line" />
+                          {dayLabel(r.iso, locale)}
+                          <span className="h-px flex-1 bg-line" />
+                        </li>
+                      )
+                    }
+                    const { m } = r
+                    const before =
+                      rows[i - 1]?.kind === "message" ? (rows[i - 1] as { m: MessageResponse }).m : undefined
+                    const after =
+                      rows[i + 1]?.kind === "message" ? (rows[i + 1] as { m: MessageResponse }).m : undefined
+                    const seenLabel =
+                      m.id === seenId
+                        ? t({ en: "Seen", km: "បានឃើញ" })
+                        : groupSeen?.id === m.id
+                          ? t({ en: `Seen by ${groupSeen.n}`, km: `បានឃើញដោយ ${groupSeen.n}` })
+                          : undefined
+                    return (
+                      <MessageRow
+                        key={r.pending ? r.pending.clientMessageId : (m.clientMessageId ?? m.id)}
+                        m={m}
+                        pending={r.pending}
+                        status={seenLabel ? null : r.status}
+                        seenLabel={seenLabel}
+                        meId={me.id}
+                        isGroup={!!isGroup}
+                        joinedAbove={sameRun(before, m)}
+                        joinedBelow={sameRun(m, after)}
+                        live={!firstPaint && (!!r.pending || i >= rows.length - 3)}
+                        onReact={onReact}
+                        onRetry={onRetry}
+                        onExpired={onExpired}
+                      />
+                    )
+                  })}
+                  {/* Typing: always mounted, height collapses and dots fade — no jump */}
+                  <li
+                    className="collapsible"
+                    data-collapsed={typing.length === 0}
+                    aria-hidden={typing.length === 0}
+                    aria-label={typing.length ? t({ en: "typing", km: "កំពុងវាយ" }) : undefined}
+                  >
+                    <div className="min-h-0 overflow-hidden">
+                      <div
+                        className={cn(
+                          "mt-3 flex items-end gap-2 transition-opacity duration-standard",
+                          typing.length ? "opacity-100" : "opacity-0",
+                        )}
+                      >
+                        {c && (
+                          <UserAvatar
+                            src={
+                              c.otherUser?.avatarUrl ??
+                              confirmed.find((m) => m.senderId === typing[0])?.sender?.avatarUrl
+                            }
+                            alt=""
+                            size={28}
+                          />
+                        )}
+                        <span className="flex h-9 items-center rounded-[18px] rounded-bl-[6px] border border-line bg-bubble-received px-3.5 text-faint">
+                          {typing.length > 0 && <TypingDots />}
+                        </span>
+                      </div>
+                    </div>
+                  </li>
+                </ol>
               )}
             </div>
-            {list.isLoading ? (
-              <ThreadSkeleton />
-            ) : list.error && confirmed.length === 0 ? (
-              <InlineError className="mx-auto max-w-md" error={list.error} onRetry={() => void list.refresh()} />
-            ) : (
-              <ol className="mx-auto flex max-w-[760px] flex-col">
-                {rows.length === 0 && c && <ThreadIntro c={c} />}
-                {rows.map((r, i) => {
-                  if (r.kind === "day") {
-                    return (
-                      <li
-                        key={r.key}
-                        lang={locale}
-                        className="my-3 flex items-center gap-3 text-caption text-faint"
-                        role="separator"
-                      >
-                        <span className="h-px flex-1 bg-line" />
-                        {dayLabel(r.iso, locale)}
-                        <span className="h-px flex-1 bg-line" />
-                      </li>
-                    )
-                  }
-                  const { m } = r
-                  const before = rows[i - 1]?.kind === "message" ? (rows[i - 1] as { m: MessageResponse }).m : undefined
-                  const after = rows[i + 1]?.kind === "message" ? (rows[i + 1] as { m: MessageResponse }).m : undefined
-                  const mine = m.senderId === me.id
-                  const joinedAbove = sameRun(before, m)
-                  const joinedBelow = sameRun(m, after)
-                  const live = !firstPaint && (!!r.pending || i >= rows.length - 3)
-                  if (m.type === "system") {
-                    const text = t(systemText(m, me.id))
-                    return (
-                      <li key={m.id} className={cn("my-2 flex justify-center", live && "animate-fade-in")}>
-                        <p
-                          lang={hasKhmer(text) ? "km" : undefined}
-                          className="rounded-full bg-subtle px-3 py-1 text-center text-caption text-muted-foreground"
-                        >
-                          {text}
-                        </p>
-                      </li>
-                    )
-                  }
-                  const seenLabel =
-                    m.id === seenId
-                      ? t({ en: "Seen", km: "បានឃើញ" })
-                      : groupSeen?.id === m.id
-                        ? t({ en: `Seen by ${groupSeen.n}`, km: `បានឃើញដោយ ${groupSeen.n}` })
-                        : undefined
-                  return (
-                    <li
-                      key={r.pending ? r.pending.clientMessageId : (m.clientMessageId ?? m.id)}
-                      className={cn("flex items-end gap-2", mine && "justify-end", joinedAbove ? "mt-0.5" : "mt-3")}
-                    >
-                      {!mine && isGroup && (
-                        <UserAvatar
-                          src={m.sender?.avatarUrl}
-                          alt=""
-                          size={28}
-                          className={cn(joinedBelow && "invisible")}
-                        />
-                      )}
-                      <div className={cn("flex min-w-0 flex-1 flex-col", mine ? "items-end" : "items-start")}>
-                        {isGroup && !mine && !joinedAbove && (
-                          <span className="mb-1 ml-1 text-caption text-muted-foreground">
-                            {firstName(m.sender?.displayName ?? "")}
-                          </span>
-                        )}
-                        <ChatBubble
-                          message={m}
-                          mine={mine}
-                          meId={me.id}
-                          animate={!!live}
-                          showMeta={!joinedBelow || !!r.pending}
-                          status={seenLabel ? null : r.status}
-                          seenLabel={seenLabel}
-                          progress={r.pending?.progress}
-                          localUrl={r.pending?.previewUrl}
-                          onRetry={r.pending ? () => retry(r.pending!) : undefined}
-                          onReact={r.pending ? undefined : (e) => void react(m, e)}
-                          onExpired={() => void list.refresh()}
-                        />
-                      </div>
-                    </li>
-                  )
-                })}
-                {typing.length > 0 && (
-                  <li
-                    className="mt-3 flex animate-bubble-in items-end gap-2"
-                    aria-label={t({ en: "typing", km: "កំពុងវាយ" })}
-                  >
-                    {c && (
-                      <UserAvatar
-                        src={
-                          c.otherUser?.avatarUrl ?? confirmed.find((m) => m.senderId === typing[0])?.sender?.avatarUrl
-                        }
-                        alt=""
-                        size={28}
-                      />
-                    )}
-                    <span className="flex h-9 items-center rounded-[18px] rounded-bl-[6px] border border-line bg-bubble-received px-3.5 text-faint">
-                      <TypingDots />
-                    </span>
-                  </li>
-                )}
-              </ol>
-            )}
           </div>
-          {showJump && (
+          {(unseen > 0 || farUp) && (
             <button
               type="button"
               onClick={() => {
@@ -523,20 +595,26 @@ export function Thread({ id }: { id: string }) {
                   top: scroller.current.scrollHeight,
                   behavior: prefersReducedMotion() ? "auto" : "smooth",
                 })
-                setShowJump(false)
+                setUnseen(0)
               }}
-              className="absolute bottom-4 left-1/2 flex h-9 -translate-x-1/2 press animate-scale-in items-center gap-1.5 rounded-full bg-primary px-4 text-label-s text-white shadow-lg outline-none focus-visible:shadow-focus"
+              className="absolute bottom-4 left-1/2 flex h-9 -translate-x-1/2 press animate-scale-in items-center gap-1.5 rounded-full border border-line bg-surface px-4 text-label-s text-brand-text shadow-lg outline-none focus-visible:shadow-focus max-md:h-11"
             >
-              <ArrowDown className="size-4" /> {t({ en: "New messages", km: "សារថ្មី" })}
+              <ArrowDown className="size-4" />
+              {unseen > 0
+                ? t({
+                    en: unseen === 1 ? "1 new message" : `${unseen} new messages`,
+                    km: `សារថ្មី ${unseen}`,
+                  })
+                : t({ en: "Latest", km: "ចុងក្រោយ" })}
             </button>
           )}
         </div>
 
         {c?.isRequest && <RequestBanner c={c} />}
-        {c && <Composer c={c} onSend={enqueue} />}
+        {c ? <Composer c={c} onSend={enqueue} /> : <ComposerSkeleton />}
       </section>
 
-      {c && infoOpen && wide && (
+      {c && !dock && infoOpen && wide && (
         <aside
           aria-label={t({ en: "Chat info", km: "ព័ត៌មានការជជែក" })}
           className="hidden w-[320px] shrink-0 animate-fade-in overflow-y-auto border-l border-line bg-surface p-5 xl:block"
@@ -544,7 +622,7 @@ export function Thread({ id }: { id: string }) {
           <ChatInfo c={c} onClose={() => setInfoOpen(false)} />
         </aside>
       )}
-      {c && !wide && (
+      {c && !dock && !wide && (
         <Sheet open={infoOpen} onOpenChange={setInfoOpen}>
           <SheetContent side="right" className="w-[340px] max-w-full overflow-y-auto p-5 xl:hidden">
             <SheetTitle className="sr-only">{t({ en: "Chat info", km: "ព័ត៌មានការជជែក" })}</SheetTitle>
@@ -713,6 +791,15 @@ function useTypingPublisher(id: string) {
   return { ping, stop }
 }
 
+const drafts = new Map<string, string>()
+
+const IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp"]
+/** Images from a paste or a drop (the backend accepts jpeg / png / webp, 10 per go) */
+const imagesFrom = (list: FileList | null | undefined) =>
+  Array.from(list ?? [])
+    .filter((f) => IMAGE_TYPES.includes(f.type))
+    .slice(0, 10)
+
 function Composer({
   c,
   onSend,
@@ -721,7 +808,12 @@ function Composer({
   onSend: (p: Omit<PendingMessage, "clientMessageId" | "conversationId" | "status" | "createdAt">) => void
 }) {
   const { t } = useLocale()
-  const [text, setText] = useState("")
+  // Draft per conversation: survives minimising a docked window and navigating away
+  const [text, setText] = useState(() => drafts.get(c.id) ?? "")
+  useEffect(() => {
+    if (text) drafts.set(c.id, text)
+    else drafts.delete(c.id)
+  }, [c.id, text])
   const [recording, setRecording] = useState(false)
   const fileRef = useRef<HTMLInputElement>(null)
   const area = useRef<HTMLTextAreaElement>(null)
@@ -819,6 +911,12 @@ function Composer({
                 }
               }}
               onBlur={typing.stop}
+              onPaste={(e) => {
+                const files = imagesFrom(e.clipboardData?.files)
+                if (!files.length) return
+                e.preventDefault()
+                for (const file of files) onSend({ type: "image", file, previewUrl: URL.createObjectURL(file) })
+              }}
               placeholder={t({ en: "Write a message…", km: "សរសេរសារ…" })}
               className={cn(
                 "max-h-[140px] min-w-0 flex-1 resize-none bg-transparent py-1 outline-none placeholder:text-faint",
@@ -843,19 +941,132 @@ function Composer({
   )
 }
 
-function ThreadSkeleton() {
+/** One message row. Memoized: a new message or a status change re-renders only the rows that changed. */
+const MessageRow = memo(function MessageRow({
+  m,
+  pending: p,
+  status,
+  seenLabel,
+  meId,
+  isGroup,
+  joinedAbove,
+  joinedBelow,
+  live,
+  onReact,
+  onRetry,
+  onExpired,
+}: {
+  m: MessageResponse
+  pending?: PendingMessage
+  status: BubbleStatus
+  seenLabel?: string
+  meId: string
+  isGroup: boolean
+  joinedAbove: boolean
+  joinedBelow: boolean
+  live: boolean
+  onReact: (m: MessageResponse, emoji: string | null) => void
+  onRetry: (p: PendingMessage) => void
+  onExpired: () => void
+}) {
+  const { t } = useLocale()
+  const mine = m.senderId === meId
+  if (m.type === "system") {
+    const text = t(systemText(m, meId))
+    return (
+      <li className={cn("my-2 flex justify-center", live && "animate-fade-in")}>
+        <p
+          lang={hasKhmer(text) ? "km" : undefined}
+          className="rounded-full bg-subtle px-3 py-1 text-center text-caption text-muted-foreground"
+        >
+          {text}
+        </p>
+      </li>
+    )
+  }
   return (
-    <div className="mx-auto flex max-w-[760px] flex-col gap-4" aria-busy="true">
-      {[
-        ["start", "w-48"],
-        ["start", "w-64"],
-        ["end", "w-40"],
-        ["start", "w-56"],
-        ["end", "w-72"],
-        ["end", "w-32"],
-      ].map(([side, w], i) => (
-        <Skeleton key={i} className={cn("h-11 rounded-[20px]", w, side === "end" ? "self-end" : "self-start")} />
-      ))}
-    </div>
+    <li
+      id={`msg-${m.id}`}
+      className={cn("flex items-end gap-2", mine && "justify-end", joinedAbove ? "mt-0.5" : "mt-3")}
+    >
+      {!mine && isGroup && (
+        <UserAvatar src={m.sender?.avatarUrl} alt="" size={28} className={cn(joinedBelow && "invisible")} />
+      )}
+      <div className={cn("flex min-w-0 flex-1 flex-col", mine ? "items-end" : "items-start")}>
+        {isGroup && !mine && !joinedAbove && (
+          <span className="mb-1 ml-1 text-caption text-muted-foreground">{firstName(m.sender?.displayName ?? "")}</span>
+        )}
+        <ChatBubble
+          message={m}
+          mine={mine}
+          meId={meId}
+          animate={live}
+          showMeta={!joinedBelow || !!p}
+          status={status}
+          seenLabel={seenLabel}
+          progress={p?.progress}
+          localUrl={p?.previewUrl}
+          onRetry={p ? () => onRetry(p) : undefined}
+          onReact={p ? undefined : (e) => onReact(m, e)}
+          onExpired={onExpired}
+        />
+      </div>
+    </li>
+  )
+})
+
+/** Compact header for a docked window: avatar, name (opens the full chat), minimise, close. */
+function DockHeader({
+  id,
+  c,
+  dock,
+  typingNames = [],
+}: {
+  id: string
+  c: ConversationResponse | undefined
+  dock: DockControls
+  typingNames?: string[]
+}) {
+  const { t } = useLocale()
+  return (
+    <header className="flex h-14 shrink-0 items-center gap-2 border-b border-line bg-surface pr-1 pl-2.5">
+      <Link
+        href={`/messages/${id}`}
+        className="flex min-w-0 flex-1 items-center gap-2 rounded-full py-1 pr-2 outline-none hover:bg-subtle focus-visible:shadow-focus"
+        aria-label={
+          c
+            ? t({ en: `Open full chat with ${conversationTitle(c)}`, km: `បើកការជជែកពេញជាមួយ ${conversationTitle(c)}` })
+            : undefined
+        }
+      >
+        {c ? <ConversationAvatar c={c} size={32} /> : <Skeleton className="size-8 rounded-full" />}
+        <span className="min-w-0">
+          <span className="block truncate text-title-s">{c ? conversationTitle(c) : "…"}</span>
+          {typingNames.length > 0 ? (
+            <span className="block animate-fade-in truncate text-caption text-brand-text">
+              {t({ en: "typing…", km: "កំពុងវាយ…" })}
+            </span>
+          ) : c?.type === "regular" && c.otherUserOnline ? (
+            <span className="block truncate text-caption text-success">{t({ en: "Active now", km: "កំពុងសកម្ម" })}</span>
+          ) : null}
+        </span>
+      </Link>
+      <Button
+        variant="ghost"
+        size="icon-sm"
+        aria-label={t({ en: "Minimise chat", km: "បង្រួមការជជែក" })}
+        onClick={dock.onMinimize}
+      >
+        <Minus />
+      </Button>
+      <Button
+        variant="ghost"
+        size="icon-sm"
+        aria-label={t({ en: "Close chat", km: "បិទការជជែក" })}
+        onClick={dock.onClose}
+      >
+        <X />
+      </Button>
+    </header>
   )
 }

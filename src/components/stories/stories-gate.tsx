@@ -6,8 +6,8 @@
  */
 import { useEffect } from "react"
 import { usePathname, useRouter } from "next/navigation"
-import { Loader2 } from "lucide-react"
 
+import { CreateStorySkeleton, StoryViewerSkeleton } from "@/components/clips/page-skeletons"
 import { SuspendedScreen } from "@/components/layout/app-gate"
 import { InlineError } from "@/components/shared/data-states"
 import { useSession } from "@/lib/auth/session"
@@ -31,9 +31,6 @@ export function StoriesGate({ children }: { children: React.ReactNode }) {
         <InlineError error={session.error} onRetry={session.retry} className="w-full max-w-md" />
       </div>
     )
-  return (
-    <div className="fixed inset-0 flex items-center justify-center bg-ink text-white/60" aria-busy="true">
-      <Loader2 className="size-7 animate-spin" />
-    </div>
-  )
+  // Session restoring: the page's own skeleton, so nothing jumps when it appears
+  return pathname.startsWith("/stories/create") ? <CreateStorySkeleton /> : <StoryViewerSkeleton />
 }

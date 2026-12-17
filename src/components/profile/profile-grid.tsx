@@ -10,7 +10,6 @@ import Link from "next/link"
 import { AudioLines, BarChart3, Layers, Pin, Play, Video } from "lucide-react"
 
 import { RemoteImage } from "@/components/shared/remote-image"
-import { Skeleton } from "@/components/ui/skeleton"
 import { api } from "@/lib/api"
 import { prefetch } from "@/lib/api/hooks"
 import { keys } from "@/lib/api/keys"
@@ -88,7 +87,7 @@ export function PostTile({
         className="relative block aspect-square overflow-hidden bg-subtle outline-none focus-visible:shadow-focus md:rounded-[16px]"
       >
         {tile.kind === "image" || tile.kind === "video" ? (
-          <ViewTransition name={`post-media-${post.id}`} share="morph" default="none">
+          <ViewTransition name={`post-media-${post.id}`} share={{ tab: "none", default: "morph" }} default="none">
             <span className="absolute inset-0 block transition-transform duration-large ease-enter group-hover:scale-[1.04]">
               {tile.kind === "image" ? (
                 <RemoteImage
@@ -200,14 +199,4 @@ export function ReelTile({
   )
 }
 
-export function GridSkeleton({ count = 9, tall }: { count?: number; tall?: boolean }) {
-  return (
-    <ul className="mt-4 grid grid-cols-3 gap-1 md:gap-3" aria-busy="true">
-      {Array.from({ length: count }, (_, i) => (
-        <li key={i}>
-          <Skeleton className={cn("w-full rounded-none md:rounded-[16px]", tall ? "aspect-[9/16]" : "aspect-square")} />
-        </li>
-      ))}
-    </ul>
-  )
-}
+export { TileGridSkeleton as GridSkeleton } from "./page-skeletons"

@@ -5,6 +5,7 @@ import { useParams, usePathname } from "next/navigation"
 import { cn } from "@/lib/utils"
 
 import { ChatLive } from "./chat-live"
+import { ChatSWR } from "./chat-swr"
 import { ConversationList } from "./conversation-list"
 
 /** Left pane; hidden on phones while a thread (or requests / new) is open. Also mounts the live chat handler. */
@@ -22,7 +23,9 @@ export function MessagesPane() {
       )}
     >
       <ChatLive />
-      <ConversationList activeId={activeId} />
+      <ChatSWR>
+        <ConversationList activeId={activeId} />
+      </ChatSWR>
     </div>
   )
 }

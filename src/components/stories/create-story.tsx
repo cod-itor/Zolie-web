@@ -13,6 +13,7 @@ import { Check, Globe, ImagePlus, Loader2, RotateCcw, Star, Type, X } from "luci
 import { toast } from "sonner"
 
 import { SegmentedTabs } from "@/components/shared/segmented-tabs"
+import { LogoMark } from "@/components/brand/logo"
 import { Button } from "@/components/ui/button"
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
 import { api, errorMessage } from "@/lib/api"
@@ -24,6 +25,8 @@ import { useLocale, type Copy } from "@/lib/i18n/locale"
 import { cn } from "@/lib/utils"
 import type { StickerType } from "@/types/api"
 
+import type { PenStyle, Tool } from "./story-editor"
+import { DARK_SCOPE } from "./dark-scope"
 import { StorySticker } from "./story-sticker"
 import { useNow } from "./use-now"
 import {
@@ -36,8 +39,13 @@ import {
   STORY_BACKGROUNDS,
   storyBackground,
   toStickerRequest,
+  PEN_SIZES,
+  type PenStroke,
   type StickerDraft,
+  type TextOverlay,
 } from "./story-utils"
+
+type EditorModule = typeof import("./story-editor")
 
 type Mode = "media" | "text"
 const TEXT_MAX = 500
@@ -64,6 +72,8 @@ export function CreateStory() {
   const me = useMe()
   const { mutate } = useSWRConfig()
   const now = useNow()
+  // Back to where you came from (or Home when the creator was opened directly)
+  const close = () => (window.history.length > 1 ? router.back() : router.push("/home"))
 
   const [mode, setMode] = useState<Mode>("media")
   const [file, setFile] = useState<File | null>(null)
@@ -82,6 +92,15 @@ export function CreateStory() {
   const fileRef = useRef<HTMLInputElement>(null)
   const stage = useRef<HTMLDivElement>(null)
 
+  // Photo editor (text + pen), loaded with import() when a photo is picked
+  const [editor, setEditor] = useState<EditorModule | null>(null)
+  const [overlays, setOverlays] = useState<TextOverlay[]>([])
+  const [strokes, setStrokes] = useState<PenStroke[]>([])
+  const [selected, setSelected] = useState<string | null>(null)
+  const [tool, setTool] = useState<Tool>("move")
+  const [pen, setPen] = useState<PenStyle>({ color: "#ffffff", size: PEN_SIZES[1] })
+  const editOverlays = (fn: (all: TextOverlay[]) => TextOverlay[]) => setOverlays(fn)
+
   useEffect(() => () => void (preview && URL.revokeObjectURL(preview)), [preview])
   useEffect(() => () => abort.current?.abort(), [])
 
@@ -93,13 +112,22 @@ export function CreateStory() {
       return
     }
     abort.current?.abort()
-    const ctrl = new AbortController()
-    abort.current = ctrl
     setFile(f)
     setPreview(URL.createObjectURL(f))
     setMediaId(null)
     setUploadError(null)
     setProgress(0)
+    if (k === "image") {
+      // Photos are edited locally and uploaded on Share (baked with text + drawing)
+      if (!editor) void import("./story-editor").then((m) => setEditor(m))
+      return
+    }
+    setOverlays([])
+    setStrokes([])
+    setSelected(null)
+    setTool("move")
+    const ctrl = new AbortController()
+    abort.current = ctrl
     try {
       const up = await uploadMedia(f, "story", { onProgress: setProgress, signal: ctrl.signal })
       if (!ctrl.signal.aborted) setMediaId(up.mediaId)
@@ -112,6 +140,10 @@ export function CreateStory() {
 
   function clearMedia() {
     abort.current?.abort()
+    setOverlays([])
+    setStrokes([])
+    setSelected(null)
+    setTool("move")
     setFile(null)
     setPreview(null)
     setMediaId(null)
@@ -149,19 +181,31 @@ export function CreateStory() {
   }
   const endDrag = () => (drag.current = null)
 
-  const uploading = mode === "media" && !!file && !mediaId && !uploadError
+  const isPhoto = !!file && kindOf(file) === "image"
+  const uploading = mode === "media" && !!file && !isPhoto && !mediaId && !uploadError
   const problems = stickers.map(stickerProblem).filter(Boolean)
-  const contentReady = mode === "media" ? !!mediaId : text.trim().length > 0
+  const contentReady = mode === "media" ? (isPhoto ? !!editor : !!mediaId) : text.trim().length > 0
   const canShare = contentReady && problems.length === 0 && !posting
 
   async function share() {
     if (!canShare) return
     setPosting(true)
     try {
+      let storyMediaId = mediaId
+      if (mode === "media" && isPhoto && file && editor) {
+        // A's photo editor (crop / filters → renderEdited) plugs in here once it ships; then bake text + drawing
+        setSelected(null)
+        const baked = await editor.bakeStory(file, overlays, strokes, stage.current)
+        setProgress(0)
+        const up = await uploadMedia(baked, "story", { onProgress: setProgress })
+        storyMediaId = up.mediaId
+      }
       const sentAt = Date.now()
       await api.stories.create(
         {
-          ...(mode === "media" ? { mediaId: mediaId as string } : { text: text.trim(), textBackground: background }),
+          ...(mode === "media"
+            ? { mediaId: storyMediaId as string }
+            : { text: text.trim(), textBackground: background }),
           audience,
           ...(stickers.length ? { stickers: stickers.map((s) => toStickerRequest(s, sentAt)) } : {}),
         },
@@ -187,22 +231,37 @@ export function CreateStory() {
   const isVideo = file?.type.startsWith("video/")
 
   return (
-    <div
-      lang={locale}
-      className="mx-auto flex w-full max-w-[880px] flex-col overflow-hidden bg-surface text-foreground md:rounded-[32px] md:border md:border-line md:shadow-lg"
-    >
-      <header className="flex items-center justify-between border-b border-line px-6 py-4">
+    // Immersive: the same ink stage as the story viewer (dark tokens for everything inside)
+    <div lang={locale} className="dark min-h-dvh bg-ink text-foreground" style={DARK_SCOPE}>
+      <Link
+        href="/home"
+        className="absolute top-6 left-8 hidden items-center gap-2.5 text-white md:flex"
+        aria-label="Zolie home"
+      >
+        <LogoMark className="size-9" />
+        <span className="text-[28px] leading-9 font-bold tracking-[-0.04em]">zolie</span>
+      </Link>
+      <button
+        type="button"
+        onClick={close}
+        aria-label={t({ en: "Close", km: "បិទ" })}
+        className="absolute top-5 right-6 z-20 hidden size-11 press items-center justify-center rounded-full text-white outline-none hover:bg-white/10 focus-visible:shadow-focus md:flex"
+      >
+        <X className="size-6" />
+      </button>
+      <header className="flex items-center justify-between px-4 pt-[max(12px,env(safe-area-inset-top))] pb-2 md:hidden">
         <h1 className="text-title-l">{t({ en: "New story", km: "រឿងថ្មី" })}</h1>
-        <Link
-          href="/home"
+        <button
+          type="button"
+          onClick={close}
           aria-label={t({ en: "Close", km: "បិទ" })}
-          className="flex size-10 items-center justify-center rounded-full outline-none hover:bg-subtle focus-visible:shadow-focus"
+          className="flex size-11 press items-center justify-center rounded-full outline-none hover:bg-white/10 focus-visible:shadow-focus"
         >
           <X className="size-5" />
-        </Link>
+        </button>
       </header>
 
-      <div className="grid gap-6 p-6 md:grid-cols-[290px_1fr]">
+      <div className="mx-auto flex flex-col items-center gap-6 px-4 pb-10 md:flex-row md:items-start md:justify-center md:gap-10 md:px-8 md:pt-[72px]">
         {/* Preview (stickers are draggable here) */}
         <div
           ref={stage}
@@ -210,7 +269,7 @@ export function CreateStory() {
           onPointerUp={endDrag}
           onPointerCancel={endDrag}
           className={cn(
-            "relative mx-auto aspect-[9/16] w-[250px] touch-none overflow-hidden rounded-[22px] bg-ink-raised md:w-full",
+            "[container-type:inline-size] relative aspect-[9/16] w-[min(100%,300px)] shrink-0 touch-none overflow-hidden rounded-[22px] bg-ink-raised md:h-[min(760px,calc(100dvh-112px))] md:w-auto md:rounded-[28px]",
             mode === "text" && bg.className,
           )}
           style={mode === "text" && bg.color ? { background: bg.color } : undefined}
@@ -258,6 +317,19 @@ export function CreateStory() {
             </p>
           )}
 
+          {mode === "media" && isPhoto && editor && (
+            <editor.OverlayLayer
+              overlays={overlays}
+              onOverlays={editOverlays}
+              strokes={strokes}
+              onStrokes={setStrokes}
+              selected={selected}
+              onSelect={setSelected}
+              tool={tool}
+              pen={pen}
+            />
+          )}
+
           {stickers.map((s) => (
             <div
               key={s.type}
@@ -294,7 +366,16 @@ export function CreateStory() {
                 </Button>
               </div>
               <div className="absolute inset-x-3 bottom-3 text-white" aria-live="polite">
-                {uploadError ? (
+                {isPhoto ? (
+                  posting ? (
+                    <span className="block h-1.5 overflow-hidden rounded-full bg-white/30">
+                      <span
+                        className="block h-full origin-left rounded-full bg-white transition-transform duration-standard"
+                        style={{ transform: `scaleX(${progress})` }}
+                      />
+                    </span>
+                  ) : null
+                ) : uploadError ? (
                   <Button size="sm" variant="glass" className="bg-black/50" onClick={() => file && void pick(file)}>
                     <RotateCcw /> {t({ en: "Retry upload", km: "ផ្ទុកឡើងម្តងទៀត" })}
                   </Button>
@@ -326,7 +407,8 @@ export function CreateStory() {
           />
         </div>
 
-        <div className="flex min-w-0 flex-col gap-5">
+        <div className="flex w-full max-w-[440px] min-w-0 flex-col gap-5 md:max-h-[calc(100dvh-112px)] md:overflow-y-auto md:rounded-[28px] md:bg-ink-raised md:p-6">
+          <h1 className="hidden text-title-l md:block">{t({ en: "New story", km: "រឿងថ្មី" })}</h1>
           <SegmentedTabs
             ariaLabel={t({ en: "Story type", km: "ប្រភេទរឿង" })}
             value={mode}
@@ -361,7 +443,28 @@ export function CreateStory() {
                 ? t({ en: "Change photo or video", km: "ប្តូររូបថត ឬវីដេអូ" })
                 : t({ en: "Choose photo or video", km: "ជ្រើសរូបថត ឬវីដេអូ" })}
             </Button>
-          ) : (
+          ) : null}
+          {mode === "media" && isPhoto && editor ? (
+            <editor.OverlayToolbar
+              overlays={overlays}
+              onOverlays={editOverlays}
+              selected={selected}
+              onSelect={setSelected}
+              strokes={strokes}
+              onStrokes={setStrokes}
+              tool={tool}
+              onTool={setTool}
+              pen={pen}
+              onPen={setPen}
+            />
+          ) : mode === "media" && file && !isPhoto ? (
+            <p className="text-caption text-faint">
+              {t({
+                en: "Text and drawing work on photos. Videos are shared as they are.",
+                km: "អត្ថបទ និងការគូរ ប្រើបានលើរូបថត។ វីដេអូត្រូវបានចែករំលែកដូចដើម។",
+              })}
+            </p>
+          ) : mode === "media" ? null : (
             <div className="flex flex-col gap-3">
               <label htmlFor="story-text" className="sr-only">
                 {t({ en: "Story text", km: "អត្ថបទរឿង" })}

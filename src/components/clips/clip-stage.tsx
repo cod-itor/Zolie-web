@@ -4,7 +4,7 @@
  * One clip: poster → video (mounted only near the visible clip, played only while visible),
  * overlays, action rail and caption. Watch time goes to the shared WatchBuffer.
  */
-import { useEffect, useRef, useState } from "react"
+import { memo, useEffect, useRef, useState } from "react"
 import Link from "next/link"
 import {
   Bookmark,
@@ -41,6 +41,7 @@ import { useApi } from "@/lib/api/hooks"
 import { keys } from "@/lib/api/keys"
 import { compactNumber } from "@/lib/format"
 import { useLocale } from "@/lib/i18n/locale"
+import { useWatch } from "@/lib/realtime/realtime"
 import { cn } from "@/lib/utils"
 import type { ReelResponse } from "@/types/api"
 
@@ -60,7 +61,8 @@ export interface ClipActions {
   refetch: (reel: ReelResponse) => void
 }
 
-export function ClipStage({
+/** Memoised: a swipe re-renders only the clips whose active / near state changed. */
+export const ClipStage = memo(function ClipStage({
   reel,
   active,
   near,
@@ -90,8 +92,11 @@ export function ClipStage({
   const [paused, setPaused] = useState(false)
   /** Real state of the <video> (an off-screen or not-yet-started clip is not playing) */
   const [playing, setPlaying] = useState(false)
+  const [frameReady, setFrameReady] = useState(false)
   const [bursts, setBursts] = useState<{ id: number; x: number; y: number }[]>([])
   const ready = reel.status === "ready"
+  // Live counts / new comments for the clip on screen (server watch set)
+  useWatch("reel", reel.id, active)
   const playable = near && ready && !!reel.videoUrl
 
   // Play only the visible clip; pause when it scrolls away or the tab is hidden
@@ -157,7 +162,11 @@ export function ClipStage({
   return (
     <div className="group relative size-full overflow-hidden bg-black text-white">
       {/* Poster first (blurred fill behind for non-9:16 videos), video on top once near */}
-      {(near || priority) && (
+      {/* Poster (or a shimmer when there is none) until the video has its first frame */}
+      {!frameReady && !reel.thumbnailUrl && (
+        <div className="shimmer absolute inset-0 bg-ink-raised" aria-hidden="true" />
+      )}
+      {(near || priority) && reel.thumbnailUrl && (
         <RemoteImage
           src={reel.thumbnailUrl}
           alt=""
@@ -181,11 +190,15 @@ export function ClipStage({
           playsInline
           disablePictureInPicture
           onTimeUpdate={onTimeUpdate}
+          onLoadedData={() => setFrameReady(true)}
           onPlay={() => setPlaying(true)}
           onPause={() => setPlaying(false)}
           onEmptied={() => setPlaying(false)}
           onError={() => actions.refetch(reel)}
-          className="absolute inset-0 size-full object-cover"
+          className={cn(
+            "absolute inset-0 size-full object-cover transition-opacity duration-standard",
+            frameReady || reel.thumbnailUrl ? "opacity-100" : "opacity-0",
+          )}
           aria-label={reel.caption ?? t({ en: "Clip", km: "ក្លីប" })}
         />
       )}
@@ -346,7 +359,7 @@ export function ClipStage({
       </div>
     </div>
   )
-}
+})
 
 /** Follow button for the clip's author. ReelResponse has no follow status, so it comes from the profile. */
 function AuthorFollow({ reel }: { reel: ReelResponse }) {

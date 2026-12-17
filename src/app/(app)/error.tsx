@@ -2,9 +2,7 @@
 
 import { useEffect } from "react"
 
-import { RotateCw } from "lucide-react"
-
-import { ErrorState } from "@/components/shared/bits"
+import { RouteErrorState } from "@/components/shared/route-states"
 import { useOnline } from "@/hooks/use-online"
 
 /** Shown when a page in the app fails to load (Figma: Home · Error). */
@@ -24,17 +22,8 @@ export default function AppError({ error, retry }: { error: unknown; retry: () =
   }, [online, retry])
 
   return (
-    <main className="flex min-h-[70dvh] items-center justify-center px-4">
-      {online ? (
-        <ErrorState
-          icon={<RotateCw />}
-          title="Something went wrong"
-          description="This page didn’t load properly. Try again — if it keeps happening, let us know from Help."
-          onRetry={retry}
-        />
-      ) : (
-        <ErrorState onRetry={retry} />
-      )}
+    <main className="flex min-h-[70dvh] items-center justify-center px-4 py-6 md:px-6">
+      <RouteErrorState retry={retry} online={online} />
     </main>
   )
 }

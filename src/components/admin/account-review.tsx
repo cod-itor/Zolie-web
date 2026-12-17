@@ -13,11 +13,11 @@ import { ArrowLeft, Loader2, RotateCw, UserX } from "lucide-react"
 import { toast } from "sonner"
 
 import { EmptyState } from "@/components/shared/bits"
+import { AdminUserBodySkeleton } from "@/components/events/page-skeletons"
 import { InlineError } from "@/components/shared/data-states"
 import { RelativeTime } from "@/components/shared/relative-time"
 import { UserAvatar } from "@/components/shared/user-avatar"
 import { Button } from "@/components/ui/button"
-import { Skeleton } from "@/components/ui/skeleton"
 import { api } from "@/lib/api"
 import { errorMessage, hasCode } from "@/lib/api/errors"
 import { useApi } from "@/lib/api/hooks"
@@ -65,16 +65,7 @@ export function AccountReview() {
         </div>
       )
     }
-    return (
-      <div aria-busy="true" className="px-4 pt-5 md:px-8 md:pt-7">
-        <Skeleton className="h-5 w-28" />
-        <Skeleton className="mt-4 h-[124px] rounded-[24px]" />
-        <div className="mt-4 grid gap-4 lg:grid-cols-[1fr_320px] xl:grid-cols-[1fr_360px]">
-          <Skeleton className="h-[260px] rounded-[24px]" />
-          <Skeleton className="h-[200px] rounded-[24px]" />
-        </div>
-      </div>
-    )
+    return <AdminUserBodySkeleton />
   }
   return <Review account={data} onChange={(a) => void mutate(a, { revalidate: true })} />
 }

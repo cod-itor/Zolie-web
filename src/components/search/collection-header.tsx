@@ -14,7 +14,6 @@ import { textBackground } from "@/components/feed/post-utils"
 import { staggerStyle } from "@/components/shared/data-states"
 import { RemoteImage } from "@/components/shared/remote-image"
 import { SegmentedTabs } from "@/components/shared/segmented-tabs"
-import { Skeleton } from "@/components/ui/skeleton"
 import { prefetch } from "@/lib/api/hooks"
 import { keys } from "@/lib/api/keys"
 import { api } from "@/lib/api"
@@ -73,7 +72,7 @@ export function PostTile({
         aria-label={post.caption?.slice(0, 80) || post.author.displayName}
         className="group relative block aspect-square overflow-hidden rounded-[18px] bg-subtle outline-none focus-visible:shadow-focus"
       >
-        <ViewTransition name={`post-media-${post.id}`} share="morph" default="none">
+        <ViewTransition name={`post-media-${post.id}`} share={{ tab: "none", default: "morph" }} default="none">
           <span className="absolute inset-0 block">
             {first && first.kind !== "audio" ? (
               first.kind === "video" && !first.url ? (
@@ -194,23 +193,7 @@ export function ReelGrid({ reels, firstLoad }: { reels: ReelResponse[]; firstLoa
   )
 }
 
-export function GridSkeleton({ count = 9, tall = false }: { count?: number; tall?: boolean }) {
-  return (
-    <ul
-      className={cn(
-        "mt-4 grid gap-2",
-        tall ? "grid-cols-2 sm:grid-cols-3 lg:grid-cols-4" : "grid-cols-2 sm:grid-cols-3",
-      )}
-      aria-busy="true"
-    >
-      {Array.from({ length: count }, (_, i) => (
-        <li key={i}>
-          <Skeleton className={cn("w-full rounded-[18px]", tall ? "aspect-[9/16]" : "aspect-square")} />
-        </li>
-      ))}
-    </ul>
-  )
-}
+export { GridSkeleton } from "@/components/feed/page-skeletons"
 
 /** Calm empty line for a grid tab. */
 export function GridEmpty({ text }: { text: Copy }) {

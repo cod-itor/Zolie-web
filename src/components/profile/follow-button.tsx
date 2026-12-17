@@ -24,6 +24,10 @@ import { useLocale } from "@/lib/i18n/locale"
 import { cn } from "@/lib/utils"
 import type { FollowStatus, ProfileResponse } from "@/types/api"
 
+/** Run after the browser has painted the current frame (rAF → task). */
+const afterPaint = (fn: () => void) =>
+  typeof requestAnimationFrame === "function" ? requestAnimationFrame(() => setTimeout(fn, 0)) : setTimeout(fn, 0)
+
 /** Pure: the next status we show right away when the button is pressed. */
 export function nextFollowStatus(current: FollowStatus): FollowStatus {
   return current === "none" ? "following" : "none"
@@ -75,11 +79,18 @@ export function FollowButton({
   }
 
   /** Patch every cached profile of this user (keys.profile = ["profile", username]). */
+  /**
+   * Patch every cached profile of this user — after the next paint, so the button's own morph is the
+   * only work in the tap's frame (the profile header + counts re-render a frame later).
+   */
   const patchProfiles = (to: FollowStatus) =>
-    void mutate<ProfileResponse>(
-      (key) => Array.isArray(key) && key[0] === "profile",
-      (p) => (p && p.id === userId ? withFollowStatus(p, to) : p),
-      { revalidate: false },
+    afterPaint(
+      () =>
+        void mutate<ProfileResponse>(
+          (key) => Array.isArray(key) && key[0] === "profile",
+          (p) => (p && p.id === userId ? withFollowStatus(p, to) : p),
+          { revalidate: false },
+        ),
     )
 
   async function toggle() {

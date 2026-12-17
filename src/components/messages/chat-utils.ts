@@ -15,6 +15,8 @@ import type {
 
 /** Backend limits (ConversationServiceImpl.MAX_TEXT, NoteServiceImpl.MAX_TEXT, GroupChatServiceImpl) */
 export const MAX_MESSAGE = 2000
+/** First page size of a thread (same everywhere: thread, hover prefetch, reconnect resync) */
+export const MESSAGE_PAGE = 30
 export const MAX_NOTE = 60
 export const MAX_GROUP_TITLE = 80
 export const MAX_GROUP_MEMBERS = 50

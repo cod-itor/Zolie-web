@@ -1,6 +1,6 @@
 "use client"
 
-import { useId, useState } from "react"
+import { memo, useId, useState } from "react"
 
 import { Button } from "@/components/ui/button"
 import { compactNumber, dayLabel, fullNumber, shortDate } from "@/lib/format"
@@ -28,7 +28,7 @@ function labelIndexes(n: number) {
  * Area + 2px line, crosshair tooltip on hover/arrow keys (role="slider"), and a table view.
  * Loaded with next/dynamic from insights-view.tsx (kept out of the main bundle).
  */
-export function ReachChart({
+export const ReachChart = memo(function ReachChart({
   data,
   title,
   unit,
@@ -238,7 +238,7 @@ export function ReachChart({
       )}
     </section>
   )
-}
+})
 
 function Dot({ left, top }: { left: number; top: number }) {
   return (

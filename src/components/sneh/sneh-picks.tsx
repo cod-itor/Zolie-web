@@ -7,7 +7,7 @@
  * motion), the next one steps forward; the decision is sent at the same time and rolled back on failure.
  * Keyboard: ← pass, → like, I intro. Drag the card sideways to decide too.
  */
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react"
+import { memo, useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react"
 import Link from "next/link"
 import { useSWRConfig } from "swr"
 import { Clock, Heart, MessageSquareText, SearchX, SlidersHorizontal, X } from "lucide-react"
@@ -23,6 +23,7 @@ import { cn } from "@/lib/utils"
 import type { DatingCardResponse, DiscoveryResponse } from "@/types/api"
 
 import { SnehCard, SnehCardSkeleton } from "./sneh-card"
+import { SnehPicksBodySkeleton } from "@/components/events/page-skeletons"
 import { DAILY_PICKS, picksLeftNow, remainingCards, snehKeys, untilLabel } from "./sneh-data"
 import { IntroDialog, LocationPrompt, MatchDialog, type IntroOutcome } from "./sneh-dialogs"
 
@@ -46,14 +47,15 @@ export function SnehPicks() {
   const { t, locale } = useLocale()
   const { mutate: mutateKey } = useSWRConfig()
   const discovery = useApi(snehKeys.discovery, () => api.dating.discovery(10), {
-    // Never reshuffle the stack under someone’s finger
+    // Poll every 60 s while visible (SWR pauses when the tab is hidden); cards already decided stay out
+    // of the stack, so a poll never reshuffles it under someone’s finger.
+    refreshInterval: 60_000,
     revalidateOnFocus: false,
     revalidateOnReconnect: false,
     revalidateIfStale: true,
   })
   const data = discovery.data
   const [acted, setActed] = useState<Set<string>>(new Set())
-  const [used, setUsed] = useState(0)
   const [leaving, setLeaving] = useState<{ id: string; dir: 1 | -1 } | null>(null)
   const [introFor, setIntroFor] = useState<DatingCardResponse | null>(null)
   const [match, setMatch] = useState<{ card: DatingCardResponse; conversationId: string | null } | null>(null)
@@ -62,11 +64,10 @@ export function SnehPicks() {
 
   const cards = remainingCards(data, acted)
   const top = cards[0]
-  const picksLeft = picksLeftNow(data, used)
+  const picksLeft = picksLeftNow(data, acted)
 
   const reload = useCallback(async () => {
     await discovery.mutate()
-    setUsed(0)
   }, [discovery])
 
   // When the last card of this batch is decided and picks are left today → ask for the next cards
@@ -90,7 +91,6 @@ export function SnehPicks() {
 
   const remove = useCallback((id: string) => {
     setActed((s) => new Set(s).add(id))
-    setUsed((n) => n + 1)
   }, [])
   const restore = useCallback((id: string) => {
     setActed((s) => {
@@ -98,7 +98,6 @@ export function SnehPicks() {
       next.delete(id)
       return next
     })
-    setUsed((n) => Math.max(0, n - 1))
   }, [])
 
   const decide = useCallback(
@@ -137,6 +136,16 @@ export function SnehPicks() {
     },
     [leaving, locale, mutateKey, reduced, refillAfter, reload, remove, restore, t],
   )
+
+  // Stable handlers so the memoized cards don’t re-render on every parent render
+  const decideRef = useRef(decide)
+  useEffect(() => {
+    decideRef.current = decide
+  })
+  const onPassCard = useCallback((c: DatingCardResponse) => void decideRef.current(c, "pass"), [])
+  const onLikeCard = useCallback((c: DatingCardResponse) => void decideRef.current(c, "like"), [])
+  const mutateDiscovery = discovery.mutate
+  const refreshDiscovery = useCallback(() => void mutateDiscovery(), [mutateDiscovery])
 
   function introSent(card: DatingCardResponse, outcome: IntroOutcome) {
     setIntroFor(null)
@@ -191,12 +200,7 @@ export function SnehPicks() {
     if (discovery.error) {
       return <InlineError className="mt-5" error={discovery.error} onRetry={() => void discovery.mutate()} />
     }
-    return (
-      <div className="mt-5 flex flex-col items-center gap-5">
-        <div className="h-[62px] w-full rounded-[20px] bg-subtle" />
-        <SnehCardSkeleton />
-      </div>
-    )
+    return <SnehPicksBodySkeleton />
   }
 
   const next = untilLabel(data.nextPicksAt, now)
@@ -230,10 +234,10 @@ export function SnehPicks() {
                   isTop={card.userId === top.userId}
                   leaving={leaving?.id === card.userId ? leaving.dir : null}
                   reduced={reduced}
-                  onPass={() => void decide(card, "pass")}
-                  onLike={() => void decide(card, "like")}
-                  onIntro={() => setIntroFor(card)}
-                  onExpired={() => void discovery.mutate()}
+                  onPass={onPassCard}
+                  onLike={onLikeCard}
+                  onIntro={setIntroFor}
+                  onExpired={refreshDiscovery}
                 />
               ))}
           </div>
@@ -290,8 +294,12 @@ function PicksBar({ picksLeft, next }: { picksLeft: number; next: string | null 
   )
 }
 
-/** One card in the stack: drag to decide, flings out when decided, steps forward when it becomes the top. */
-function SwipeCard({
+/**
+ * One card in the stack: drag to decide, flings out when decided, steps forward when it becomes the top.
+ * Dragging never re-renders React: pointer moves are coalesced into one rAF write of `transform` (and the
+ * stamps’ opacity) straight on the element, with no layout reads, so it stays at 60 fps.
+ */
+const SwipeCard = memo(function SwipeCard({
   card,
   isTop,
   leaving,
@@ -305,40 +313,61 @@ function SwipeCard({
   isTop: boolean
   leaving: 1 | -1 | null
   reduced: boolean
-  onPass: () => void
-  onLike: () => void
-  onIntro: () => void
+  onPass: (card: DatingCardResponse) => void
+  onLike: (card: DatingCardResponse) => void
+  onIntro: (card: DatingCardResponse) => void
   onExpired: () => void
 }) {
   const { t } = useLocale()
-  const [dx, setDx] = useState(0)
-  const [dragging, setDragging] = useState(false)
-  const start = useRef<{ x: number; id: number } | null>(null)
-  const moved = useRef(false)
+  const el = useRef<HTMLDivElement>(null)
+  const likeStamp = useRef<HTMLSpanElement>(null)
+  const passStamp = useRef<HTMLSpanElement>(null)
+  const drag = useRef<{ x: number; id: number; dx: number; moved: boolean; frame: number } | null>(null)
+  const suppressClick = useRef(false)
+
+  const paint = () => {
+    const d = drag.current
+    if (!d) return
+    d.frame = 0
+    const node = el.current
+    if (node) node.style.transform = `translate3d(${d.dx}px,0,0) rotate(${d.dx / 18}deg)`
+    if (likeStamp.current) likeStamp.current.style.opacity = String(Math.max(0, Math.min(1, d.dx / SWIPE_PX)))
+    if (passStamp.current) passStamp.current.style.opacity = String(Math.max(0, Math.min(1, -d.dx / SWIPE_PX)))
+  }
+  const release = (decide: boolean) => {
+    const d = drag.current
+    drag.current = null
+    if (!d) return
+    if (d.frame) cancelAnimationFrame(d.frame)
+    const node = el.current
+    if (node) node.style.transition = ""
+    if (decide && d.dx > SWIPE_PX) return onLike(card)
+    if (decide && d.dx < -SWIPE_PX) return onPass(card)
+    // Spring back
+    if (node) node.style.transform = ""
+    if (likeStamp.current) likeStamp.current.style.opacity = "0"
+    if (passStamp.current) passStamp.current.style.opacity = "0"
+  }
 
   const style: React.CSSProperties = leaving
     ? {
-        transform: `translateX(${leaving * 130}%) rotate(${leaving * 16}deg)`,
+        transform: `translate3d(${leaving * 130}%,0,0) rotate(${leaving * 16}deg)`,
         opacity: 0,
         transition: reduced
           ? "none"
           : `transform ${FLING_MS}ms var(--ease-exit), opacity ${FLING_MS}ms var(--ease-exit)`,
       }
     : isTop
-      ? {
-          transform: dx ? `translateX(${dx}px) rotate(${dx / 18}deg)` : undefined,
-          transition: dragging ? "none" : "transform var(--motion-large) var(--ease-spring)",
-        }
+      ? { transition: "transform var(--motion-large) var(--ease-spring)" }
       : {
-          transform: "translateY(14px) scale(0.95)",
+          transform: "translate3d(0,14px,0) scale(0.95)",
           opacity: 0.6,
           transition: "transform var(--motion-large) var(--ease-enter), opacity var(--motion-large) var(--ease-enter)",
         }
-  const like = Math.max(0, Math.min(1, dx / SWIPE_PX))
-  const nope = Math.max(0, Math.min(1, -dx / SWIPE_PX))
 
   return (
     <div
+      ref={el}
       className={cn(
         "relative w-full will-change-transform [grid-area:1/1]",
         isTop ? "z-10 touch-pan-y" : "pointer-events-none z-0",
@@ -349,64 +378,58 @@ function SwipeCard({
       inert={!isTop}
       onPointerDown={(e) => {
         if (!isTop || leaving || e.button !== 0) return
-        start.current = { x: e.clientX, id: e.pointerId }
-        moved.current = false
+        drag.current = { x: e.clientX, id: e.pointerId, dx: 0, moved: false, frame: 0 }
+        suppressClick.current = false
       }}
       onPointerMove={(e) => {
-        if (!start.current || start.current.id !== e.pointerId) return
-        const d = e.clientX - start.current.x
-        if (!moved.current && Math.abs(d) < 8) return
-        if (!moved.current) {
-          moved.current = true
-          setDragging(true)
-          ;(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId)
+        const d = drag.current
+        if (!d || d.id !== e.pointerId) return
+        const dx = e.clientX - d.x
+        if (!d.moved) {
+          if (Math.abs(dx) < 8) return
+          d.moved = true
+          suppressClick.current = true
+          e.currentTarget.setPointerCapture(e.pointerId)
+          e.currentTarget.style.transition = "none"
         }
-        setDx(d)
+        d.dx = dx
+        if (!d.frame) d.frame = requestAnimationFrame(paint)
       }}
-      onPointerUp={() => {
-        if (!start.current) return
-        start.current = null
-        setDragging(false)
-        if (dx > SWIPE_PX) onLike()
-        else if (dx < -SWIPE_PX) onPass()
-        else setDx(0)
-      }}
-      onPointerCancel={() => {
-        start.current = null
-        setDragging(false)
-        setDx(0)
-      }}
+      onPointerUp={() => release(true)}
+      onPointerCancel={() => release(false)}
       onClickCapture={(e) => {
         // A drag is not a tap on the photo pager
-        if (moved.current) {
+        if (suppressClick.current) {
           e.preventDefault()
           e.stopPropagation()
-          moved.current = false
+          suppressClick.current = false
         }
       }}
     >
       <SnehCard
         card={card}
         priority={isTop}
-        onPass={onPass}
-        onLike={onLike}
-        onIntro={onIntro}
+        onPass={() => onPass(card)}
+        onLike={() => onLike(card)}
+        onIntro={() => onIntro(card)}
         onExpired={onExpired}
         disabled={!!leaving}
       />
       {isTop && (
         <>
           <span
+            ref={likeStamp}
             aria-hidden="true"
             className="pointer-events-none absolute top-8 left-6 -rotate-12 rounded-[12px] border-4 border-success px-3 py-1 text-[28px] font-extrabold text-success"
-            style={{ opacity: leaving === 1 ? 1 : like }}
+            style={{ opacity: leaving === 1 ? 1 : 0 }}
           >
             <Heart className="inline size-6 fill-current" /> {t({ en: "LIKE", km: "ចូលចិត្ត" })}
           </span>
           <span
+            ref={passStamp}
             aria-hidden="true"
             className="pointer-events-none absolute top-8 right-6 rotate-12 rounded-[12px] border-4 border-white bg-black/30 px-3 py-1 text-[28px] font-extrabold text-white"
-            style={{ opacity: leaving === -1 ? 1 : nope }}
+            style={{ opacity: leaving === -1 ? 1 : 0 }}
           >
             <X className="inline size-6" /> {t({ en: "PASS", km: "រំលង" })}
           </span>
@@ -414,7 +437,7 @@ function SwipeCard({
       )}
     </div>
   )
-}
+})
 
 function DoneForToday({ next }: { next: string | null }) {
   const { t, locale } = useLocale()

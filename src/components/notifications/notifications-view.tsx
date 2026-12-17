@@ -11,7 +11,7 @@
  *   • follow requests inline: GET /me/follow-requests + accept / decline (optimistic), then "Follow back"
  *   • tapping an unread row marks it (and everything older — POST /notifications/read {upToId}) read
  */
-import { useMemo, useState } from "react"
+import { useDeferredValue, useMemo, useState } from "react"
 import { useRouter } from "next/navigation"
 import Link from "next/link"
 import { useSWRConfig } from "swr"
@@ -27,6 +27,7 @@ import {
   Lock,
   MessageCircle,
   MessageSquareText,
+  Search,
   Settings,
   ShieldAlert,
   Sparkles,
@@ -37,11 +38,12 @@ import { FollowButton } from "@/components/profile/follow-button"
 import { AvatarStack } from "@/components/shared/user-avatar"
 import { EmptyState } from "@/components/shared/bits"
 import { SegmentedTabs } from "@/components/shared/segmented-tabs"
+import { NotificationRowsSkeleton } from "@/components/messages/page-skeletons"
 import { InlineError, ListFooter, staggerStyle, useFirstLoad } from "@/components/shared/data-states"
 import { RelativeTime } from "@/components/shared/relative-time"
+import { RemoteImage } from "@/components/shared/remote-image"
 import { UserAvatar } from "@/components/shared/user-avatar"
 import { Button } from "@/components/ui/button"
-import { Skeleton } from "@/components/ui/skeleton"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { api } from "@/lib/api"
 import { useApi, useCursorList, type CursorList } from "@/lib/api/hooks"
@@ -53,7 +55,9 @@ import { cn } from "@/lib/utils"
 import type { NotificationResponse, NotificationType, UnreadCountResponse, UserSummaryResponse } from "@/types/api"
 
 type Decision = "accepted" | "declined"
-interface RowActions {
+export interface RowActions {
+  /** Called after a tap on the row or one of its links (the dropdown closes itself) */
+  navigate?: () => void
   pendingRequests: Set<string>
   decided: Record<string, Decision>
   decide: (u: UserSummaryResponse, accept: boolean) => void
@@ -160,10 +164,10 @@ function hrefFor(n: NotificationResponse): string {
 
 const fetchPage = (cursor: string | null) => api.notifications.list({ cursor, limit: 30 })
 /** Same key + fetcher everywhere (view + phone header), so both read one SWR cache. */
-const useNotificationList = () => useCursorList(keys.notifications, fetchPage)
+export const useNotificationList = () => useCursorList(keys.notifications, fetchPage)
 
 /** Mark all read: POST /notifications/read {upToId: newest} — optimistic, with rollback. */
-function useMarkAllRead(list: CursorList<NotificationResponse>) {
+export function useMarkAllRead(list: CursorList<NotificationResponse>) {
   const { t, locale } = useLocale()
   const { mutate } = useSWRConfig()
   const unread = list.items.filter((n) => !n.read)
@@ -231,25 +235,24 @@ const startOfToday = () => {
   return d.getTime()
 }
 
-export function NotificationsView() {
+/** Ids that arrived live this session (they slide in instead of just appearing) */
+const livePushed = new Set<string>()
+
+/**
+ * Everything a notification row can do, shared by the page and the bell dropdown:
+ * live STOMP pushes into the shared list, follow-request accept / decline (optimistic),
+ * and "tap marks read" (POST /notifications/read {upToId}).
+ */
+export function useNotificationActions(list: CursorList<NotificationResponse>, onNavigate?: () => void) {
   const { t, locale } = useLocale()
   const { mutate } = useSWRConfig()
-  const [filter, setFilter] = useState("all")
-  const list = useNotificationList()
-  const { markAllRead, hasUnread } = useMarkAllRead(list)
-  // Only the first page staggers in; later pages and live pushes just appear
-  const firstLoad = useFirstLoad(!list.isLoading && list.items.length > 0)
 
   // Live: a pushed notification goes to the top and the badge count is set from the server's number
   useRealtime("notifications", ({ notification, unreadCount }) => {
+    livePushed.add(notification.id)
     list.update((items) => (items.some((n) => n.id === notification.id) ? items : [notification, ...items]))
     void mutate<UnreadCountResponse>(keys.unreadNotifications, { unreadCount }, { revalidate: false })
   })
-
-  const types = FILTERS.find((f) => f.id === filter)?.types
-  const visible = useMemo(() => list.items.filter((n) => !types || types.includes(n.type)), [list.items, types])
-  const today = visible.filter((n) => new Date(n.createdAt).getTime() >= startOfToday())
-  const earlier = visible.filter((n) => new Date(n.createdAt).getTime() < startOfToday())
 
   // Follow requests (same key + fetcher as D's privacy settings)
   const requests = useCursorList(keys.followRequests, (cursor) => api.me.followRequests({ cursor, limit: 20 }))
@@ -303,7 +306,26 @@ export function NotificationsView() {
     })
   }
 
-  const actions: RowActions = { pendingRequests, decided, decide, open }
+  const actions: RowActions = { pendingRequests, decided, decide, open, navigate: onNavigate }
+  return { actions, requests, decided, decide }
+}
+
+export function NotificationsView() {
+  const { t } = useLocale()
+  const [filter, setFilter] = useState("all")
+  const list = useNotificationList()
+  const { markAllRead, hasUnread } = useMarkAllRead(list)
+  // Only the first page staggers in; later pages and live pushes just appear
+  const firstLoad = useFirstLoad(!list.isLoading && list.items.length > 0)
+
+  const { actions, requests, decided, decide } = useNotificationActions(list)
+
+  // The tab moves on the click; the filtered list renders in a deferred (non-blocking) pass
+  const shownFilter = useDeferredValue(filter)
+  const types = FILTERS.find((f) => f.id === shownFilter)?.types
+  const visible = useMemo(() => list.items.filter((n) => !types || types.includes(n.type)), [list.items, types])
+  const today = visible.filter((n) => new Date(n.createdAt).getTime() >= startOfToday())
+  const earlier = visible.filter((n) => new Date(n.createdAt).getTime() < startOfToday())
 
   return (
     <>
@@ -327,14 +349,15 @@ export function NotificationsView() {
         </div>
       </div>
 
-      <FilterTabs value={filter} onChange={setFilter} />
+      {/* Filters return with the first notification (design audit §5) */}
+      {list.items.length > 0 && <FilterTabs value={filter} onChange={setFilter} />}
 
-      {(filter === "all" || filter === "follows") && (
+      {(shownFilter === "all" || shownFilter === "follows") && (
         <FollowRequests list={requests} decided={decided} decide={decide} />
       )}
 
       {list.isLoading ? (
-        <ListSkeleton />
+        <NotificationRowsSkeleton />
       ) : list.error && list.items.length === 0 ? (
         <InlineError className="mt-5" error={list.error} onRetry={() => void list.refresh()} />
       ) : visible.length === 0 ? (
@@ -346,6 +369,15 @@ export function NotificationsView() {
               en: "When people react, comment or follow you, you’ll see it here.",
               km: "ពេលមានគេប្រតិកម្ម បញ្ចេញមតិ ឬតាមដានអ្នក អ្នកនឹងឃើញវានៅទីនេះ។",
             })}
+            action={
+              list.items.length === 0 ? (
+                <Button asChild className="press max-md:h-11">
+                  <Link href="/search">
+                    <Search /> {t({ en: "Find people to follow", km: "ស្វែងរកមនុស្សដើម្បីតាមដាន" })}
+                  </Link>
+                </Button>
+              ) : undefined
+            }
           />
         </div>
       ) : (
@@ -368,7 +400,7 @@ export function NotificationsView() {
               actions={actions}
             />
           )}
-          <ListFooter list={list} />
+          <ListFooter list={list} skeleton={<NotificationRowsSkeleton count={1} />} />
         </>
       )}
     </>
@@ -402,19 +434,36 @@ function Group({
   firstLoad: boolean
   actions: RowActions
 }) {
+  const { locale } = useLocale()
   return (
     <section aria-label={title} className="mt-5 rounded-[24px] border border-line bg-surface p-2">
-      <h2 className="px-3 pt-3 pb-2 text-overline text-muted-foreground uppercase">{title}</h2>
+      <h2
+        lang={locale}
+        className={cn("px-3 pt-3 pb-2 text-overline text-muted-foreground", locale === "en" && "uppercase")}
+      >
+        {title}
+      </h2>
       <ul className="flex flex-col gap-1">
         {items.map((n, i) => (
-          <Row key={n.id} n={n} style={staggerStyle(offset + i, firstLoad)} actions={actions} />
+          <NotificationRow key={n.id} n={n} style={staggerStyle(offset + i, firstLoad)} actions={actions} />
         ))}
       </ul>
     </section>
   )
 }
 
-function Row({ n, style, actions }: { n: NotificationResponse; style?: React.CSSProperties; actions: RowActions }) {
+export function NotificationRow({
+  n,
+  style,
+  actions,
+  compact,
+}: {
+  n: NotificationResponse
+  style?: React.CSSProperties
+  actions: RowActions
+  /** Dropdown layout: smaller avatar and text */
+  compact?: boolean
+}) {
   const { t, locale } = useLocale()
   const actor = n.actor
   const decision = actor ? actions.decided[actor.id] : undefined
@@ -426,19 +475,24 @@ function Row({ n, style, actions }: { n: NotificationResponse; style?: React.CSS
     <li
       style={style}
       className={cn(
-        "relative flex items-center gap-3 rounded-[18px] px-3 py-3 transition-colors duration-standard",
+        "relative flex items-center gap-3 rounded-[18px] transition-colors duration-standard",
+        compact ? "px-2.5 py-2.5" : "px-3 py-3",
         style && "animate-enter stagger",
+        !style && livePushed.has(n.id) && "animate-enter",
         !n.read && "bg-brand-soft/70",
       )}
     >
       <Link
         href={hrefFor(n)}
-        onClick={() => actions.open(n)}
-        className="absolute inset-0 rounded-[18px] outline-none focus-visible:shadow-focus"
+        onClick={() => {
+          actions.open(n)
+          actions.navigate?.()
+        }}
+        className="absolute inset-0 rounded-[18px] outline-none hover:bg-hover/60 focus-visible:shadow-focus"
         aria-label={text}
       />
       <span className="relative shrink-0">
-        <UserAvatar src={n.actor?.avatarUrl} alt="" size={48} />
+        <UserAvatar src={n.actor?.avatarUrl} alt="" size={compact ? 40 : 48} />
         {badge && (
           <span
             className={cn(
@@ -451,7 +505,7 @@ function Row({ n, style, actions }: { n: NotificationResponse; style?: React.CSS
         )}
       </span>
       <span className="min-w-0 flex-1">
-        <span lang={locale} className="block text-body-m text-muted-foreground">
+        <span lang={locale} className={cn("block text-muted-foreground", compact ? "text-body-s" : "text-body-m")}>
           {text}
         </span>
         <span className="block text-caption text-faint">
@@ -461,7 +515,7 @@ function Row({ n, style, actions }: { n: NotificationResponse; style?: React.CSS
       <span className="relative z-10 flex shrink-0 items-center gap-2">
         {(n.type === "match" || n.type === "message") && n.targetType === "conversation" && n.targetId && (
           <Button size="sm" variant="ghost" className="text-brand-text" asChild>
-            <Link href={`/messages/${n.targetId}`}>
+            <Link href={`/messages/${n.targetId}`} onClick={actions.navigate}>
               <MessageSquareText /> {t({ en: "Say hi", km: "និយាយសួស្តី" })}
             </Link>
           </Button>
@@ -482,30 +536,18 @@ function Row({ n, style, actions }: { n: NotificationResponse; style?: React.CSS
           </span>
         )}
         {showFollowBack && <FollowBack user={actor!} />}
-        {!n.read && (
-          <span
-            className="size-2 animate-pop rounded-full bg-primary"
-            aria-label={t({ en: "Unread", km: "មិនទាន់អាន" })}
-          />
-        )}
+        {!showRequest && !showFollowBack && <TargetThumb n={n} />}
+        {/* Keeps its space when read (fades + shrinks) so marking read never shifts the row */}
+        <span
+          className={cn(
+            "size-2 rounded-full bg-primary transition-[opacity,transform] duration-standard",
+            n.read ? "scale-50 opacity-0" : "scale-100 opacity-100",
+          )}
+          aria-label={n.read ? undefined : t({ en: "Unread", km: "មិនទាន់អាន" })}
+          aria-hidden={n.read}
+        />
       </span>
     </li>
-  )
-}
-
-function ListSkeleton() {
-  return (
-    <div className="mt-5 flex flex-col gap-3 rounded-[24px] border border-line bg-surface p-4" aria-busy="true">
-      {Array.from({ length: 7 }, (_, i) => (
-        <div key={i} className="flex items-center gap-3 px-1 py-1.5">
-          <Skeleton className="size-12 rounded-full" />
-          <div className="flex flex-1 flex-col gap-2">
-            <Skeleton className="h-3.5 w-3/4 rounded-full" />
-            <Skeleton className="h-3 w-20 rounded-full" />
-          </div>
-        </div>
-      ))}
-    </div>
   )
 }
 
@@ -602,5 +644,20 @@ function FollowRequests({
         </div>
       </div>
     </section>
+  )
+}
+
+/** Small preview of the post / clip a notification is about (shared keys.post / keys.reel cache). */
+function TargetThumb({ n }: { n: NotificationResponse }) {
+  const postId = n.targetType === "post" ? n.targetId : null
+  const reelId = n.targetType === "reel" ? n.targetId : null
+  const post = useApi(postId ? keys.post(postId) : null, () => api.posts.get(postId!))
+  const reel = useApi(reelId ? keys.reel(reelId) : null, () => api.reels.get(reelId!))
+  const src = post.data?.media.find((m) => m.kind === "image")?.url ?? reel.data?.thumbnailUrl ?? null
+  if (!src) return null
+  return (
+    <span className="relative size-11 shrink-0 animate-fade-in overflow-hidden rounded-[10px] bg-subtle">
+      <RemoteImage src={src} alt="" fill sizes="88px" className="object-cover" />
+    </span>
   )
 }

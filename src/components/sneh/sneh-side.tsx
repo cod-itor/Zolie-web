@@ -4,13 +4,11 @@ import Link from "next/link"
 import { ShieldCheck } from "lucide-react"
 
 import { RemoteImage } from "@/components/shared/remote-image"
-import { api } from "@/lib/api"
-import { useApi } from "@/lib/api/hooks"
 import { useLocale } from "@/lib/i18n/locale"
 
-import { snehKeys } from "./sneh-data"
 import { useEligibility } from "./sneh-gate"
 import { useMatches } from "./sneh-matches"
+import { useLikesCount } from "./use-sneh-live"
 
 /** Sneh right rail: newest matches (same cache as /sneh/matches), likes this week, safety tips. */
 export function SnehSide() {
@@ -79,7 +77,7 @@ function RailMatches() {
 
 function RailLikes() {
   const { t, locale } = useLocale()
-  const count = useApi(snehKeys.likesCount, () => api.dating.receivedLikesCount())
+  const count = useLikesCount(true)
   const n = count.data?.count ?? 0
   if (!n) return null
   return (

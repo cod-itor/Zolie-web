@@ -96,7 +96,10 @@ export function SnehSetup() {
         </div>
       )}
       {!editing && (
-        <p lang={locale} className="mt-4 text-overline text-muted-foreground uppercase">
+        <p
+          lang={locale}
+          className="mt-4 text-overline text-muted-foreground uppercase [&:lang(km)]:tracking-normal [&:lang(km)]:normal-case"
+        >
           {t({ en: `Step ${index + 1} of ${STEPS.length}`, km: `ជំហាន ${index + 1} នៃ ${STEPS.length}` })}
         </p>
       )}
@@ -600,7 +603,7 @@ function PromptsStep({
                     ),
                   )
                 }
-                className="w-full rounded-[10px] bg-transparent text-overline text-brand-text uppercase outline-none focus-visible:shadow-focus"
+                className="w-full rounded-[10px] bg-transparent text-overline text-brand-text uppercase outline-none focus-visible:shadow-focus [&:lang(km)]:tracking-normal [&:lang(km)]:normal-case"
               >
                 <option value="">{t({ en: "Pick a prompt…", km: "ជ្រើសសំណួរ…" })}</option>
                 {prompts.data?.map((p) => (

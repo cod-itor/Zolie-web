@@ -5,10 +5,10 @@
  * search (?q=), notes row, new chat / new group. Rows glide to the top when a live message
  * arrives (ChatLive patches the SWR cache), and hovering a row prefetches the thread.
  */
-import { useEffect, useState } from "react"
+import { useDeferredValue, useEffect, useState } from "react"
 import { unstable_serialize as serialize, useSWRConfig, type Cache } from "swr"
 import Link from "next/link"
-import { BellOff, Heart, MessageSquareText, Pencil, Search, Users, X } from "lucide-react"
+import { BellOff, Heart, MessageSquareText, Pencil, Search, StickyNote, Users, X } from "lucide-react"
 
 import { CountBadge, EmptyState } from "@/components/shared/bits"
 import { SegmentedTabs } from "@/components/shared/segmented-tabs"
@@ -16,7 +16,7 @@ import { InlineError, ListFooter, staggerStyle, useFirstLoad } from "@/component
 import { RelativeTime } from "@/components/shared/relative-time"
 import { UserAvatar } from "@/components/shared/user-avatar"
 import { Button } from "@/components/ui/button"
-import { Skeleton } from "@/components/ui/skeleton"
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { api } from "@/lib/api"
 import { prefetch, useCursorList } from "@/lib/api/hooks"
 import { keys } from "@/lib/api/keys"
@@ -30,10 +30,11 @@ import { NewChatDialog, NewGroupDialog } from "./chat-dialogs"
 import { infKey, isGoneError } from "./chat-live"
 import { useFlip } from "./chat-motion"
 import { isGone, markGone, useGoneSet, useTyping } from "./chat-store"
-import { conversationAvatar, conversationTitle, previewText } from "./chat-utils"
-import { NotesRow } from "./notes-row"
+import { conversationAvatar, conversationTitle, MESSAGE_PAGE, previewText } from "./chat-utils"
+import { NotesRow, ShareNoteDialog } from "./notes-row"
+import { ConversationRowsSkeleton } from "./page-skeletons"
 
-export const MESSAGE_PAGE = 30
+export { MESSAGE_PAGE } from "./chat-utils"
 
 const FOLDER_TABS: { id: ConversationFolder; label: Copy }[] = [
   { id: "inbox", label: { en: "Inbox", km: "ប្រអប់សារ" } },
@@ -74,18 +75,29 @@ const folderFetcher = (folder: ConversationFolder, q?: string) => (cursor: strin
 export function ConversationList({ activeId }: { activeId?: string }) {
   const { t } = useLocale()
   const [folder, setFolder] = useState<ConversationFolder>("inbox")
+  // The tab indicator moves on the click; the list swaps in a deferred (non-blocking) render
+  const shown = useDeferredValue(folder)
   const [q, setQ] = useState("")
   const query = useDebounced(q.trim())
   const [newChat, setNewChat] = useState(false)
   const [newGroup, setNewGroup] = useState(false)
+  const [shareNote, setShareNote] = useState(false)
 
   const list = useCursorList(
-    query ? ["conversations-search", folder, query] : keys.conversations(folder),
-    folderFetcher(folder, query || undefined),
+    query ? ["conversations-search", shown, query] : keys.conversations(shown),
+    folderFetcher(shown, query || undefined),
   )
   // Counts for the tabs (the unread first page is also what the nav badge reads)
   const unread = useCursorList(keys.conversations("unread"), folderFetcher("unread"))
   const requests = useCursorList(keys.conversations("requests"), folderFetcher("requests"))
+  // Inbox / Unread / Requests are loaded above; warm Sneh too so every folder switch is instant
+  useEffect(() => {
+    const id = setTimeout(
+      () => prefetch([...keys.conversations("dating"), "page", null], () => folderFetcher("dating")(null)),
+      1500,
+    )
+    return () => clearTimeout(id)
+  }, [])
   const firstLoad = useFirstLoad(!list.isLoading && list.items.length > 0)
   // Chats that turned out to be gone (ended Sneh match, removed from a group) leave the list at once
   const goneIds = useGoneSet()
@@ -99,27 +111,28 @@ export function ConversationList({ activeId }: { activeId?: string }) {
 
   return (
     <div className="flex h-full flex-col">
-      <div className="flex items-center justify-between px-5 pt-6 pb-3">
+      {/* md+: room for the shell's fixed notification bell (top-right) while this column touches it */}
+      <div className="flex items-center justify-between px-5 pt-6 pb-3 md:pr-16 lg:pr-5">
         <h1 className="text-h2">{t({ en: "Messages", km: "សារ" })}</h1>
-        <div className="flex gap-2">
-          <Button
-            variant="secondary"
-            size="icon"
-            className="press bg-subtle text-foreground"
-            aria-label={t({ en: "New group", km: "ក្រុមថ្មី" })}
-            onClick={() => setNewGroup(true)}
-          >
-            <Users />
-          </Button>
-          <Button
-            size="icon"
-            className="press"
-            aria-label={t({ en: "New message", km: "សារថ្មី" })}
-            onClick={() => setNewChat(true)}
-          >
-            <Pencil />
-          </Button>
-        </div>
+        {/* The one filled brand button of this view: New message · New group · Share a note */}
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button size="icon" className="press max-md:size-11" aria-label={t({ en: "New", km: "ថ្មី" })}>
+              <Pencil />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="min-w-52">
+            <DropdownMenuItem onSelect={() => setNewChat(true)}>
+              <Pencil /> {t({ en: "New message", km: "សារថ្មី" })}
+            </DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => setNewGroup(true)}>
+              <Users /> {t({ en: "New group", km: "ក្រុមថ្មី" })}
+            </DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => setShareNote(true)}>
+              <StickyNote /> {t({ en: "Share a note", km: "ចែករំលែកកំណត់ចំណាំ" })}
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
       </div>
 
       <div className="px-4">
@@ -151,7 +164,7 @@ export function ConversationList({ activeId }: { activeId?: string }) {
       <FolderTabs value={folder} onChange={setFolder} counts={counts} />
 
       <div className="flex-1 overflow-y-auto px-2.5 pb-4">
-        {folder === "requests" && !query && list.items.length > 0 && (
+        {shown === "requests" && !query && list.items.length > 0 && (
           <p className="px-3 pt-1 pb-2 text-caption text-faint">
             {t({
               en: "People you don’t follow. They won’t know you’ve seen it until you accept.",
@@ -163,11 +176,11 @@ export function ConversationList({ activeId }: { activeId?: string }) {
           </p>
         )}
         {list.isLoading ? (
-          <ListSkeleton />
+          <ConversationRowsSkeleton />
         ) : list.error && list.items.length === 0 ? (
           <InlineError className="mx-2 mt-2" compact error={list.error} onRetry={() => void list.refresh()} />
         ) : items.length === 0 ? (
-          <EmptyFolder folder={folder} searching={!!query} onNew={() => setNewChat(true)} />
+          <EmptyFolder folder={shown} searching={!!query} onNew={() => setNewChat(true)} />
         ) : (
           <ul aria-label={t({ en: "Conversations", km: "ការជជែក" })} className="relative">
             {items.map((c, i) => (
@@ -182,11 +195,12 @@ export function ConversationList({ activeId }: { activeId?: string }) {
             ))}
           </ul>
         )}
-        {!list.isLoading && <ListFooter list={list} />}
+        {!list.isLoading && <ListFooter list={list} skeleton={<ConversationRowsSkeleton count={1} />} />}
       </div>
 
       <NewChatDialog open={newChat} onOpenChange={setNewChat} />
       <NewGroupDialog open={newGroup} onOpenChange={setNewGroup} />
+      <ShareNoteDialog open={shareNote} onOpenChange={setShareNote} />
     </div>
   )
 }
@@ -201,6 +215,8 @@ function FolderTabs({
   counts: Partial<Record<ConversationFolder, number>>
 }) {
   const { t, locale } = useLocale()
+  // Sneh tab appears once Sneh is set up (design audit §5)
+  const snehReady = !!useMaybeMe()?.dating?.status
   return (
     <div className="mx-4 mt-3 mb-2">
       <SegmentedTabs
@@ -208,7 +224,7 @@ function FolderTabs({
         ariaLabel={t({ en: "Folders", km: "ថត" })}
         value={value}
         onChange={onChange}
-        items={FOLDER_TABS.map((f) => ({
+        items={FOLDER_TABS.filter((f) => f.id !== "dating" || snehReady).map((f) => ({
           id: f.id,
           lang: locale,
           label: t(f.label),
@@ -267,6 +283,7 @@ function ConversationRow({ c, active }: { c: ConversationResponse; active: boole
       aria-current={active ? "page" : undefined}
       onMouseEnter={() => prefetchThread(cache, c.id)}
       onFocus={() => prefetchThread(cache, c.id)}
+      onTouchStart={() => prefetchThread(cache, c.id)}
       className={cn(
         "flex items-center gap-3 rounded-[18px] px-3 py-3 transition-colors duration-micro outline-none focus-visible:shadow-focus",
         active ? "bg-brand-soft" : "hover:bg-subtle",
@@ -361,33 +378,17 @@ function EmptyFolder({
   }
   return (
     <EmptyState
-      className="animate-fade-in py-10"
+      className={cn("animate-fade-in py-10", folder === "inbox" && "lg:hidden")}
       icon={<MessageSquareText />}
       title={t(copy[folder].title)}
       description={t(copy[folder].text)}
       action={
         folder === "inbox" ? (
-          <Button className="press" onClick={onNew}>
+          <Button variant="outline" className="press max-md:h-11" onClick={onNew}>
             <Pencil /> {t({ en: "New message", km: "សារថ្មី" })}
           </Button>
         ) : undefined
       }
     />
-  )
-}
-
-function ListSkeleton() {
-  return (
-    <div className="flex flex-col gap-1 px-1" aria-busy="true">
-      {Array.from({ length: 7 }, (_, i) => (
-        <div key={i} className="flex items-center gap-3 px-2 py-3">
-          <Skeleton className="size-12 rounded-full" />
-          <div className="flex flex-1 flex-col gap-2">
-            <Skeleton className="h-3.5 w-32 rounded-full" />
-            <Skeleton className="h-3 w-48 rounded-full" />
-          </div>
-        </div>
-      ))}
-    </div>
   )
 }

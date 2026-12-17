@@ -20,6 +20,7 @@ import { keys } from "@/lib/api/keys"
 import { optimistic } from "@/lib/api/optimistic"
 import { useMe, useSession } from "@/lib/auth/session"
 import { useLocale } from "@/lib/i18n/locale"
+import { useRealtime } from "@/lib/realtime/realtime"
 import type { AudienceRule, UserSummaryResponse } from "@/types/api"
 
 import { warmProfile } from "@/components/profile/followers-list"
@@ -29,6 +30,7 @@ import { SegmentRow, ToggleRow } from "./settings-controls"
 import { LinkRow, SettingsCard, SettingsPage } from "./settings-ui"
 import { AUDIENCE_OPTIONS } from "./settings-utils"
 import { useSaveSettings } from "./use-settings"
+import { PersonRowSkeleton } from "@/components/profile/page-skeletons"
 
 export function PrivacySettings() {
   const { t } = useLocale()
@@ -144,6 +146,10 @@ function FollowRequests() {
   const { me, setMe } = useSession()
   const list = useCursorList(keys.followRequests, (cursor) => api.me.followRequests({ cursor, limit: 20 }))
   const [leaving, setLeaving] = useState<Record<string, "accepted" | "declined">>({})
+  // Event-driven: a new request (STOMP notification) refreshes this list without polling
+  useRealtime("notifications", ({ notification }) => {
+    if (notification.type === "follow_request") void list.refresh()
+  })
 
   if (!list.isLoading && list.items.length === 0 && !list.error) return null
 
@@ -233,7 +239,7 @@ function FollowRequests() {
           })}
         </ul>
       )}
-      <ListFooter list={list} />
+      <ListFooter list={list} skeleton={<PersonRowSkeleton />} />
     </SettingsCard>
   )
 }

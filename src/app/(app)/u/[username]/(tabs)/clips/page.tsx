@@ -1,4 +1,4 @@
-import { ProfileRoute } from "../profile-page"
+import { ProfileRoute } from "../../profile-page"
 
 export const metadata = { title: "Profile" }
 

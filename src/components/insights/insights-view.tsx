@@ -7,15 +7,16 @@
  * stays on screen while the next one loads (keepPreviousData) and the cards dim slightly meanwhile.
  * Top posts prefetch the post page on hover.
  */
-import { useState } from "react"
+import { memo, useDeferredValue, useEffect, useMemo, useState } from "react"
 import dynamic from "next/dynamic"
 import Link from "next/link"
 import { useRouter, useSearchParams } from "next/navigation"
 import { BarChart3, Eye, MapPin, UserPlus, Users } from "lucide-react"
 
+import { InsightsBodySkeleton } from "@/components/profile/page-skeletons"
 import { accountKeys } from "@/components/profile/profile-utils"
 import { EmptyState } from "@/components/shared/bits"
-import { InlineError } from "@/components/shared/data-states"
+import { InlineError, staggerStyle, useFirstLoad } from "@/components/shared/data-states"
 import { SegmentedTabs } from "@/components/shared/segmented-tabs"
 import { Skeleton } from "@/components/ui/skeleton"
 import { api } from "@/lib/api"
@@ -28,7 +29,7 @@ import type { DailyInsightResponse, InsightsResponse, PostType } from "@/types/a
 
 const ReachChart = dynamic(() => import("./reach-chart").then((m) => m.ReachChart), {
   ssr: false,
-  loading: () => <Skeleton className="h-[290px] rounded-[24px]" />,
+  loading: () => <Skeleton className="h-[296px] rounded-[24px] md:h-[328px]" />,
 })
 
 export const RANGES = [7, 14, 28, 90] as const
@@ -86,20 +87,71 @@ export function InsightsView() {
   const router = useRouter()
   const sp = useSearchParams()
   const range = parseRange(sp.get("range"))
+  // The tab indicator follows the tap at once; the URL/data catch up in a transition
+  const [pendingRange, setPendingRange] = useState<Range | null>(null)
+  const [seenRange, setSeenRange] = useState(range)
+  if (seenRange !== range) {
+    setSeenRange(range)
+    setPendingRange(null)
+  }
   const [metric, setMetric] = useState<Metric>("reach")
+  // Chart re-renders with the deferred metric, so the segmented control never waits for it
+  const chartMetric = useDeferredValue(metric)
   const { data, error, isLoading, isValidating, mutate } = useApi(accountKeys.insights(range), () =>
     api.me.insights(range),
   )
+  const firstLoad = useFirstLoad(!!data)
   const stale = !!data && data.days !== range && isValidating
-  const m = METRICS.find((x) => x.id === metric)!
+  const m = METRICS.find((x) => x.id === chartMetric)!
+
+  // Warm the other ranges once the first one is on screen → range switches render from cache
+  const loaded = !!data
+  useEffect(() => {
+    if (!loaded) return
+    const id = setTimeout(() => {
+      for (const r of RANGES) if (r !== range) prefetch(accountKeys.insights(r), () => api.me.insights(r))
+    }, 600)
+    return () => clearTimeout(id)
+    // once per mount is enough; SWR dedupes
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loaded])
+
+  const daily = data?.daily
+  const sparks = useMemo(
+    () =>
+      daily
+        ? {
+            reach: daily.map((d) => d.reach),
+            visits: daily.map((d) => d.profileVisits),
+            followers: daily.map((d) => d.newFollowers),
+          }
+        : null,
+    [daily],
+  )
+  const chartData = useMemo(() => (daily ? series(daily, chartMetric) : []), [daily, chartMetric])
+  const metricItems = useMemo(() => METRICS.map((x) => ({ id: x.id, lang: locale, label: t(x.label) })), [locale, t])
+  const controls = useMemo(
+    () => (
+      <SegmentedTabs<Metric>
+        ariaLabel={t({ en: "Metric", km: "រង្វាស់" })}
+        value={metric}
+        onChange={setMetric}
+        items={metricItems}
+      />
+    ),
+    [metric, metricItems, t],
+  )
 
   return (
     <div className="flex flex-col gap-4" lang={locale}>
       <div className="flex md:-mt-16 md:justify-end">
         <SegmentedTabs<`${Range}`>
           ariaLabel={t({ en: "Date range", km: "ចន្លោះពេល" })}
-          value={`${range}`}
-          onChange={(v) => router.replace(v === "14" ? "/insights" : `/insights?range=${v}`, { scroll: false })}
+          value={`${pendingRange ?? range}`}
+          onChange={(v) => {
+            setPendingRange(Number(v) as Range)
+            router.replace(v === "14" ? "/insights" : `/insights?range=${v}`, { scroll: false })
+          }}
           items={RANGES.map((r) => ({
             id: `${r}` as const,
             lang: locale,
@@ -109,7 +161,7 @@ export function InsightsView() {
       </div>
 
       {isLoading && !data ? (
-        <InsightsSkeleton />
+        <InsightsBodySkeleton />
       ) : error && !data ? (
         <InlineError error={error} onRetry={() => void mutate()} />
       ) : data ? (
@@ -122,40 +174,28 @@ export function InsightsView() {
               label={t({ en: "Accounts reached", km: "គណនីដែលបានឈានដល់" })}
               icon={<Users />}
               value={data.accountsReached}
-              spark={data.daily.map((d) => d.reach)}
+              spark={sparks!.reach}
               i={0}
             />
             <StatCard
               label={t({ en: "Profile visits", km: "ការចូលមើលប្រវត្តិរូប" })}
               icon={<Eye />}
               value={data.profileVisits}
-              spark={data.daily.map((d) => d.profileVisits)}
+              spark={sparks!.visits}
               i={1}
             />
             <StatCard
               label={t({ en: "New followers", km: "អ្នកតាមដានថ្មី" })}
               icon={<UserPlus />}
               value={data.newFollowers}
-              spark={data.daily.map((d) => d.newFollowers)}
+              spark={sparks!.followers}
               prefix="+"
               i={2}
             />
           </div>
 
           {data.daily.length > 0 ? (
-            <ReachChart
-              data={series(data.daily, metric)}
-              title={t(m.title)}
-              unit={t(m.unit)}
-              controls={
-                <SegmentedTabs<Metric>
-                  ariaLabel={t({ en: "Metric", km: "រង្វាស់" })}
-                  value={metric}
-                  onChange={setMetric}
-                  items={METRICS.map((x) => ({ id: x.id, lang: locale, label: t(x.label) }))}
-                />
-              }
-            />
+            <ReachChart data={chartData} title={t(m.title)} unit={t(m.unit)} controls={controls} />
           ) : null}
 
           <div className="grid gap-4 lg:grid-cols-[1fr_288px]">
@@ -176,7 +216,11 @@ export function InsightsView() {
               ) : (
                 <ol className="-mx-2 flex flex-col">
                   {data.topPosts.map((p, i) => (
-                    <li key={p.postId} className="animate-enter stagger" style={{ "--i": i } as React.CSSProperties}>
+                    <li
+                      key={p.postId}
+                      className={firstLoad ? "animate-enter stagger" : undefined}
+                      style={staggerStyle(i, firstLoad)}
+                    >
                       <Link
                         href={`/post/${p.postId}`}
                         onMouseEnter={() => prefetch(keys.post(p.postId), () => api.posts.get(p.postId))}
@@ -244,7 +288,7 @@ export function InsightsView() {
   )
 }
 
-function Sparkline({ values, className }: { values: number[]; className?: string }) {
+const Sparkline = memo(function Sparkline({ values, className }: { values: number[]; className?: string }) {
   if (values.length < 2) return null
   const min = Math.min(...values)
   const max = Math.max(...values)
@@ -272,9 +316,9 @@ function Sparkline({ values, className }: { values: number[]; className?: string
       />
     </svg>
   )
-}
+})
 
-function StatCard({
+const StatCard = memo(function StatCard({
   label,
   icon,
   value,
@@ -307,21 +351,4 @@ function StatCard({
       </div>
     </div>
   )
-}
-
-function InsightsSkeleton() {
-  return (
-    <div aria-busy="true" className="flex flex-col gap-4">
-      <div className="grid gap-3 md:gap-4 lg:grid-cols-3">
-        {[0, 1, 2].map((i) => (
-          <Skeleton key={i} className="h-[120px] rounded-[24px]" />
-        ))}
-      </div>
-      <Skeleton className="h-[290px] rounded-[24px]" />
-      <div className="grid gap-4 lg:grid-cols-[1fr_288px]">
-        <Skeleton className="h-[260px] rounded-[24px]" />
-        <Skeleton className="h-[260px] rounded-[24px]" />
-      </div>
-    </div>
-  )
-}
+})

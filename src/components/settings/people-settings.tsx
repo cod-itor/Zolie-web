@@ -27,6 +27,7 @@ import { cn } from "@/lib/utils"
 import type { UserSummaryResponse } from "@/types/api"
 
 import { SettingsCard, SettingsPage } from "./settings-ui"
+import { PersonRowSkeleton } from "@/components/profile/page-skeletons"
 
 function PersonRow({
   u,
@@ -164,7 +165,7 @@ export function BlockedAccounts() {
               ))}
             </ul>
           )}
-          <ListFooter list={list} />
+          <ListFooter list={list} skeleton={<PersonRowSkeleton />} />
         </div>
       </SettingsCard>
     </SettingsPage>
@@ -243,7 +244,7 @@ export function CloseFriends() {
             ))}
           </ul>
         )}
-        <ListFooter list={list} />
+        <ListFooter list={list} skeleton={<PersonRowSkeleton />} />
       </SettingsCard>
 
       <SettingsCard title={{ en: "Add people", km: "បន្ថែមមនុស្ស" }}>
@@ -283,7 +284,7 @@ export function CloseFriends() {
             ))}
           </ul>
         )}
-        {query.length < 2 && <ListFooter list={followers} />}
+        {query.length < 2 && <ListFooter list={followers} skeleton={<PersonRowSkeleton />} />}
       </SettingsCard>
     </SettingsPage>
   )

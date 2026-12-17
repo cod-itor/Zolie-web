@@ -2,7 +2,8 @@
 
 /**
  * Protects the signed-in app routes. The Firebase session lives in the browser, so this runs client-side:
- * - loading        → shell-shaped skeleton (no layout shift when the page appears)
+ * - loading        → the route's page skeleton inside the shell (route-skeleton.tsx); the sidebar and bottom
+ *                    bar keep the member shell when this browser was signed in last time (session-hint.ts)
  * - signed-out     → public pages (posts, profiles, events, clips, tags, places, sounds) open in guest
  *                    mode with join prompts; everything else goes to /login?next=…; /home → /guest
  * - needs-profile  → /signup/profile (Firebase account without a Zolie profile, e.g. first Google sign-in)
@@ -16,13 +17,13 @@ import { LogOut, ShieldAlert } from "lucide-react"
 import { InlineError } from "@/components/shared/data-states"
 import { GuestGate } from "@/components/guest/guest-gate"
 import { DeletionBanner } from "@/components/layout/deletion-banner"
+import { RouteSkeleton } from "@/components/layout/route-skeleton"
 import { LogoMark } from "@/components/brand/logo"
 import { Button } from "@/components/ui/button"
-import { Skeleton } from "@/components/ui/skeleton"
 import { useSession } from "@/lib/auth/session"
 import { useLocale } from "@/lib/i18n/locale"
 
-const PUBLIC_PREFIXES = ["/post", "/u", "/events", "/clips", "/tag", "/place", "/sounds"]
+const PUBLIC_PREFIXES = ["/guest", "/post", "/u", "/events", "/clips", "/tag", "/place", "/sounds"]
 const PRIVATE_EXCEPTIONS = [
   /^\/events\/new$/,
   /^\/events\/[^/]+\/edit$/,
@@ -62,23 +63,7 @@ export function AppGate({ children }: { children: React.ReactNode }) {
         <InlineError error={session.error} onRetry={session.retry} />
       </div>
     )
-  return <ShellSkeleton />
-}
-
-function ShellSkeleton() {
-  return (
-    <div className="mx-auto flex max-w-[1180px] gap-6 px-4 pt-6 md:px-6" aria-busy="true" aria-label="Loading">
-      <div className="flex min-w-0 flex-1 flex-col gap-5 lg:max-w-[600px]">
-        <Skeleton className="h-[92px] rounded-[24px]" />
-        <Skeleton className="h-[420px] rounded-[24px]" />
-        <Skeleton className="h-[320px] rounded-[24px]" />
-      </div>
-      <div className="hidden w-[320px] shrink-0 flex-col gap-5 xl:flex">
-        <Skeleton className="h-[180px] rounded-[24px]" />
-        <Skeleton className="h-[260px] rounded-[24px]" />
-      </div>
-    </div>
-  )
+  return <RouteSkeleton pathname={pathname} />
 }
 
 export function SuspendedScreen() {

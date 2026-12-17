@@ -9,8 +9,8 @@ import { useSWRConfig } from "swr"
 import { Camera, CircleX, Heart, MapPin, MessageSquareQuote, Pause, Pencil, SlidersHorizontal } from "lucide-react"
 
 import { InlineError } from "@/components/shared/data-states"
+import { SnehProfileBodySkeleton } from "@/components/events/page-skeletons"
 import { Button } from "@/components/ui/button"
-import { Skeleton } from "@/components/ui/skeleton"
 import { api } from "@/lib/api"
 import { useApi } from "@/lib/api/hooks"
 import { optimistic } from "@/lib/api/optimistic"
@@ -75,7 +75,7 @@ export function SnehStatus() {
   if (!p) {
     if (profile.error)
       return <InlineError className="mt-5" error={profile.error} onRetry={() => void profile.mutate()} />
-    return <Skeleton className="mt-5 h-[640px] rounded-[28px]" />
+    return <SnehProfileBodySkeleton />
   }
 
   async function setStatus(next: (typeof OPTIONS)[number]) {

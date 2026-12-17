@@ -1,6 +1,6 @@
 "use client"
 
-import { ViewTransition } from "react"
+import { memo, ViewTransition } from "react"
 import Link from "next/link"
 import { useSWRConfig } from "swr"
 import { Check, Clock, MapPin, Star } from "lucide-react"
@@ -8,7 +8,6 @@ import { Check, Clock, MapPin, Star } from "lucide-react"
 import { RemoteImage } from "@/components/shared/remote-image"
 import { AvatarStack } from "@/components/shared/user-avatar"
 import { Button } from "@/components/ui/button"
-import { Skeleton } from "@/components/ui/skeleton"
 import { prefetch } from "@/lib/api/hooks"
 import { useLocale } from "@/lib/i18n/locale"
 import { cn } from "@/lib/utils"
@@ -33,14 +32,14 @@ export function EventCover({
 }) {
   if (!event.coverUrl) {
     return (
+      // No cover: a calm brand-soft surface with the category mark (never the Sunrise gradient)
       <span
         aria-hidden="true"
-        className={cn(
-          "absolute inset-0 flex items-center justify-center bg-[linear-gradient(135deg,var(--zo-brand-primary),#f43f6e)] text-[56px]",
-          className,
-        )}
+        className={cn("absolute inset-0 flex items-center justify-center bg-brand-soft", className)}
       >
-        {categoryOf(event.category).emoji}
+        <span className="flex size-16 items-center justify-center rounded-[20px] bg-surface/70 text-[30px] shadow-sm">
+          {categoryOf(event.category).emoji}
+        </span>
       </span>
     )
   }
@@ -117,7 +116,7 @@ export function RsvpToggle({
 }
 
 /** Event card (Figma: Event card / Card layout). Used by the events list, landing and right rail. */
-export function EventCard({
+export const EventCard = memo(function EventCard({
   event,
   className,
   interactive = true,
@@ -157,12 +156,12 @@ export function EventCard({
         // Seed the detail page with what we already have, so it opens instantly (and the cover morphs)
         onClick={() => void mutate(eventKey(event.id), (cur?: EventResponse) => cur ?? event, { revalidate: false })}
       >
-        <ViewTransition name={`event-cover-${event.id}`} share="morph" default="none">
+        <ViewTransition name={`event-cover-${event.id}`} share={{ tab: "none", default: "morph" }} default="none">
           <div className="relative aspect-[253/143] overflow-hidden rounded-[18px] bg-subtle">
             <EventCover
               event={event}
               priority={priority}
-              sizes="(min-width: 1280px) 300px, (min-width: 640px) 45vw, 100vw"
+              sizes="(min-width: 640px) 304px, calc(100vw - 48px)"
               className="transition-transform duration-large ease-enter group-hover:scale-[1.03]"
             />
             <span className="absolute top-2.5 left-2.5 flex w-11 flex-col items-center rounded-[12px] bg-white py-1 leading-none text-ink shadow-sm">
@@ -200,22 +199,6 @@ export function EventCard({
       {interactive && <RsvpButtons event={event} onChange={onChange} className="px-1.5" />}
     </article>
   )
-}
+})
 
-export function EventCardSkeleton() {
-  return (
-    <div className="flex flex-col gap-3 rounded-[24px] border border-line bg-surface p-2 pb-3" aria-hidden="true">
-      <Skeleton className="aspect-[253/143] rounded-[18px]" />
-      <div className="flex flex-col gap-2 px-1.5">
-        <Skeleton className="h-5 w-3/4 rounded-full" />
-        <Skeleton className="h-3.5 w-1/2 rounded-full" />
-        <Skeleton className="h-3.5 w-2/3 rounded-full" />
-        <Skeleton className="h-3.5 w-1/3 rounded-full" />
-      </div>
-      <div className="grid grid-cols-2 gap-2 px-1.5">
-        <Skeleton className="h-10 rounded-full" />
-        <Skeleton className="h-10 rounded-full" />
-      </div>
-    </div>
-  )
-}
+export { EventCardSkeleton } from "./page-skeletons"

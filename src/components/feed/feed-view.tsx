@@ -2,11 +2,13 @@
 
 /**
  * The home feed: GET /feed/home (signed in) or GET /feed/public (guest), cursor paging with
- * infinite scroll, first-load stagger, and a "new posts" pill backed by a quiet poll of the
- * first page (every 20 s while the tab is visible). The backend has one feed per viewer, so
- * there are no Following / Nearby tabs.
+ * infinite scroll and first-load stagger. Event-driven: the live "feed" queue announces new posts
+ * (fetched once, shown behind a "new posts" pill) and removed posts (dropped from every cached list).
+ * Without live events, a quiet poll of the first page every 20 s backs the pill instead.
+ * One like re-renders only that card: items are memoized and callbacks are stable.
+ * The backend has one feed per viewer, so there are no Following / Nearby tabs.
  */
-import { useMemo, useState } from "react"
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react"
 import Link from "next/link"
 import { ArrowUp, Compass, Search, UserPlus } from "lucide-react"
 
@@ -16,14 +18,50 @@ import { Button } from "@/components/ui/button"
 import { api } from "@/lib/api"
 import { useApi, useCursorList } from "@/lib/api/hooks"
 import { keys } from "@/lib/api/keys"
+import { useMaybeMe } from "@/lib/auth/session"
 import { useLocale } from "@/lib/i18n/locale"
+import { useLiveEvents, useRealtime } from "@/lib/realtime/realtime"
 import type { PostResponse } from "@/types/api"
 
 import { PostCard } from "./post-card"
+import { usePostCache } from "./feed-cache"
 import { newHeadIds, replaceById } from "./post-utils"
-import { PostCardSkeleton } from "./skeletons"
+import { PostCardSkeleton, PostCardSkeletonItem } from "./skeletons"
 
 const PAGE = 10
+
+// Back navigation to the feed lands where the person was: remember the scroll position when the person
+// clicks away and put it back after a history "back"/"forward" (popstate), once the cached posts are painted.
+const savedScroll: Partial<Record<"home" | "public", number>> = {}
+let lastPopState = 0
+if (typeof window !== "undefined") window.addEventListener("popstate", () => (lastPopState = Date.now()))
+
+function useFeedScrollRestore(mode: "home" | "public", ready: boolean) {
+  useEffect(() => {
+    if (!ready) return
+    const y = savedScroll[mode]
+    if (y && Date.now() - lastPopState < 3000) {
+      let tries = 0
+      const restore = () => {
+        const max = document.documentElement.scrollHeight - window.innerHeight
+        window.scrollTo(0, Math.min(y, max))
+        // Content below may still be laying out (images reserve their boxes, so this settles fast)
+        if (Math.abs(window.scrollY - y) > 4 && tries++ < 20) requestAnimationFrame(restore)
+      }
+      requestAnimationFrame(restore)
+    }
+    // Record the position when the person is about to leave (a click or Enter on a link), before the
+    // next page scrolls the window
+    const save = () => (savedScroll[mode] = window.scrollY)
+    const onKey = (e: KeyboardEvent) => e.key === "Enter" && save()
+    document.addEventListener("pointerdown", save, true)
+    document.addEventListener("keydown", onKey, true)
+    return () => {
+      document.removeEventListener("pointerdown", save, true)
+      document.removeEventListener("keydown", onKey, true)
+    }
+  }, [mode, ready])
+}
 
 export function HomeFeed({ mode }: { mode: "home" | "public" }) {
   const { t, locale } = useLocale()
@@ -32,6 +70,7 @@ export function HomeFeed({ mode }: { mode: "home" | "public" }) {
     mode === "home" ? api.feed.home({ cursor, limit: PAGE }) : api.feed.public({ cursor, limit: PAGE })
   const list = useCursorList<PostResponse>(key, fetchPage)
   const firstLoad = useFirstLoad(!list.isLoading && list.items.length > 0)
+  useFeedScrollRestore(mode, !list.isLoading && list.items.length > 0)
 
   // Posts can appear twice when paging overlaps a new post; render each once
   const posts = useMemo(() => {
@@ -39,23 +78,65 @@ export function HomeFeed({ mode }: { mode: "home" | "public" }) {
     return list.items.filter((p) => (seen.has(p.id) ? false : (seen.add(p.id), true)))
   }, [list.items])
 
-  // "New posts" pill: compare a fresh first page with what's on screen
+  // Stable handlers, so one changed post re-renders only its own card
+  const updateRef = useRef(list.update)
+  useEffect(() => {
+    updateRef.current = list.update
+  })
+  const onChange = useCallback((next: PostResponse) => updateRef.current((items) => replaceById(items, next)), [])
+  const onRemove = useCallback((id: string) => updateRef.current((items) => items.filter((x) => x.id !== id)), [])
+
+  // Live: new posts are fetched once and wait behind the pill; removed posts leave every cached list
+  const live = useLiveEvents()
+  const me = useMaybeMe()
+  const postCache = usePostCache()
+  const [incoming, setIncoming] = useState<PostResponse[]>([])
+  const asked = useRef(new Set<string>())
+  const shown = useMemo(() => new Set(posts.map((p) => p.id)), [posts])
+  const shownIds = useRef(shown)
+  useEffect(() => {
+    shownIds.current = shown
+  }, [shown])
+  useRealtime("feed", (e) => {
+    if (e.type === "post_removed") {
+      postCache.remove(e.postId)
+      setIncoming((list) => list.filter((p) => p.id !== e.postId))
+      return
+    }
+    if (e.authorId === me?.id || shownIds.current.has(e.postId) || asked.current.has(e.postId)) return
+    asked.current.add(e.postId)
+    api.posts
+      .get(e.postId)
+      .then((post) => {
+        if (mode === "public" && post.visibility !== "public") return
+        setIncoming((list) => (list.some((p) => p.id === post.id) ? list : [post, ...list]))
+      })
+      .catch(() => {})
+  })
+
+  // Fallback without live events: compare a fresh first page with what's on screen
   const head = useApi(
-    list.items.length > 0 ? [`${key[0]}-head`] : null,
+    !live && list.items.length > 0 ? [`${key[0]}-head`] : null,
     () => (mode === "home" ? api.feed.home({ limit: PAGE }) : api.feed.public({ limit: PAGE })),
     { refreshInterval: 20_000, revalidateOnFocus: true, revalidateOnMount: false, dedupingInterval: 5_000 },
   )
-  const fresh = head.data ? newHeadIds(head.data.items, posts) : []
+  const polled = useMemo(() => {
+    if (live || !head.data) return []
+    const fresh = new Set(newHeadIds(head.data.items, posts))
+    return head.data.items.filter((p) => fresh.has(p.id))
+  }, [live, head.data, posts])
+  const waiting = (live ? incoming : polled).filter((p) => !shown.has(p.id))
   const [dismissedTop, setDismissedTop] = useState<string | null>(null)
-  const showPill = fresh.length > 0 && fresh[0] !== dismissedTop
+  const showPill = waiting.length > 0 && waiting[0].id !== dismissedTop
 
   function showNew() {
-    setDismissedTop(fresh[0] ?? null)
+    setDismissedTop(waiting[0]?.id ?? null)
     const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches
     window.scrollTo({ top: 0, behavior: reduce ? "auto" : "smooth" })
     // Put the new posts on top without refetching every loaded page
-    const incoming = head.data?.items.filter((p) => fresh.includes(p.id)) ?? []
-    list.update((items) => [...incoming, ...items.filter((p) => !fresh.includes(p.id))])
+    const ids = new Set(waiting.map((p) => p.id))
+    list.update((items) => [...waiting, ...items.filter((p) => !ids.has(p.id))])
+    setIncoming([])
   }
 
   return (
@@ -69,11 +150,11 @@ export function HomeFeed({ mode }: { mode: "home" | "public" }) {
             className="pointer-events-auto inline-flex h-9 press animate-slide-up items-center gap-1.5 rounded-full bg-primary px-4 text-label-m text-white shadow-brand outline-none focus-visible:shadow-focus"
           >
             <ArrowUp className="size-4" />
-            {fresh.length >= PAGE
+            {waiting.length >= PAGE
               ? t({ en: `${PAGE}+ new posts`, km: `ការបង្ហោះថ្មី ${PAGE}+` })
               : t({
-                  en: `${fresh.length} new ${fresh.length === 1 ? "post" : "posts"}`,
-                  km: `ការបង្ហោះថ្មី ${fresh.length}`,
+                  en: `${waiting.length} new ${waiting.length === 1 ? "post" : "posts"}`,
+                  km: `ការបង្ហោះថ្មី ${waiting.length}`,
                 })}
           </button>
         </div>
@@ -88,25 +169,40 @@ export function HomeFeed({ mode }: { mode: "home" | "public" }) {
       ) : (
         <>
           {posts.map((p, i) => (
-            <div
-              key={p.id}
-              style={staggerStyle(i, firstLoad)}
-              className={firstLoad ? "animate-enter stagger" : undefined}
-            >
-              <PostCard
-                post={p}
-                priority={i === 0}
-                onChange={(next) => list.update((items) => replaceById(items, next))}
-                onRemoved={() => list.update((items) => items.filter((x) => x.id !== p.id))}
-              />
-            </div>
+            <FeedItem key={p.id} post={p} index={i} firstLoad={firstLoad} onChange={onChange} onRemove={onRemove} />
           ))}
-          <ListFooter list={list} endLabel={t({ en: "You’re all caught up ✨", km: "អ្នកបានមើលទាំងអស់ហើយ ✨" })} />
+          <ListFooter
+            list={list}
+            skeleton={<PostCardSkeletonItem />}
+            endLabel={t({ en: "You’re all caught up ✨", km: "អ្នកបានមើលទាំងអស់ហើយ ✨" })}
+          />
         </>
       )}
     </section>
   )
 }
+
+/** One feed row; re-renders only when its own post (or the first-load flag) changes. */
+const FeedItem = memo(function FeedItem({
+  post,
+  index,
+  firstLoad,
+  onChange,
+  onRemove,
+}: {
+  post: PostResponse
+  index: number
+  firstLoad: boolean
+  onChange: (p: PostResponse) => void
+  onRemove: (id: string) => void
+}) {
+  const onRemoved = useCallback(() => onRemove(post.id), [onRemove, post.id])
+  return (
+    <div style={staggerStyle(index, firstLoad)} className={firstLoad ? "animate-enter stagger" : undefined}>
+      <PostCard post={post} priority={index === 0} onChange={onChange} onRemoved={onRemoved} />
+    </div>
+  )
+})
 
 export function FeedEmpty({ mode }: { mode: "home" | "public" }) {
   const { t } = useLocale()

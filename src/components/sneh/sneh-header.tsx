@@ -4,13 +4,11 @@ import Link from "next/link"
 import { Heart, SlidersHorizontal } from "lucide-react"
 
 import { CountBadge } from "@/components/shared/bits"
-import { api } from "@/lib/api"
-import { useApi } from "@/lib/api/hooks"
 import { useLocale, type Copy } from "@/lib/i18n/locale"
 import { cn } from "@/lib/utils"
 
-import { snehKeys } from "./sneh-data"
 import { useEligibility } from "./sneh-gate"
+import { useLikesCount, useSnehLive } from "./use-sneh-live"
 
 type Tab = "picks" | "likes" | "matches" | "profile"
 
@@ -25,7 +23,8 @@ const TABS: { id: Tab; label: Copy; href: string }[] = [
 export function SnehHeader({ active }: { active: Tab }) {
   const { t, locale } = useLocale()
   const eligibility = useEligibility()
-  const count = useApi(eligibility.data?.eligible ? snehKeys.likesCount : null, () => api.dating.receivedLikesCount())
+  const count = useLikesCount(!!eligibility.data?.eligible)
+  useSnehLive()
   return (
     <>
       <div className="flex items-center gap-3">

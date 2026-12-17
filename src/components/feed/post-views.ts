@@ -5,9 +5,9 @@
  * Seen ids are batched and sent with POST /posts/views every ~10 s, when the tab is hidden and on
  * pagehide, at most 200 per request. Each id is sent once per page session.
  *
- *   const ref = usePostView(post.id)   // on the card's root element
+ *   const { ref, visible } = usePostView(post.id, { track: !guest })   // on the card's root element
  */
-import { useEffect, useRef } from "react"
+import { useEffect, useRef, useState } from "react"
 
 import { api } from "@/lib/api"
 
@@ -44,10 +44,15 @@ export function createViewQueue(send: (ids: string[], keepalive: boolean) => Pro
 let queue: ReturnType<typeof createViewQueue> | null = null
 let observer: IntersectionObserver | null = null
 const timers = new Map<Element, ReturnType<typeof setTimeout>>()
-const idOf = new WeakMap<Element, string>()
+const entryOf = new WeakMap<Element, { id: string; track: boolean; onVisible: (v: boolean) => void }>()
+
+/** At least half the card is on screen (or half the viewport, for cards taller than the screen). */
+const halfVisible = (e: IntersectionObserverEntry) =>
+  e.isIntersecting &&
+  (e.intersectionRatio >= 0.5 || (!!e.rootBounds && e.intersectionRect.height >= e.rootBounds.height * 0.5))
 
 function ensure() {
-  if (queue || typeof window === "undefined") return
+  if (observer || typeof window === "undefined") return
   queue = createViewQueue((ids, keepalive) => api.posts.recordViews(ids, { keepalive }))
   setInterval(() => queue?.flush(), FLUSH_MS)
   const flush = () => queue?.flush(true)
@@ -56,15 +61,18 @@ function ensure() {
   observer = new IntersectionObserver(
     (entries) => {
       for (const e of entries) {
-        const id = idOf.get(e.target)
-        if (!id) continue
-        if (e.isIntersecting && e.intersectionRatio >= 0.5) {
+        const entry = entryOf.get(e.target)
+        if (!entry) continue
+        const visible = halfVisible(e)
+        entry.onVisible(visible)
+        if (!entry.track) continue
+        if (visible) {
           if (!timers.has(e.target))
             timers.set(
               e.target,
               setTimeout(() => {
                 timers.delete(e.target)
-                queue?.add(id)
+                queue?.add(entry.id)
               }, DWELL_MS),
             )
         } else {
@@ -73,24 +81,29 @@ function ensure() {
         }
       }
     },
-    { threshold: [0, 0.5] },
+    { threshold: [0, 0.25, 0.5, 0.75] },
   )
 }
 
-/** Attach to a post's root element. Skip for guests (the endpoint needs an account). */
-export function usePostView<E extends Element = HTMLElement>(postId: string, enabled = true) {
+/**
+ * One shared IntersectionObserver for every post card: `visible` (≥ 50 % on screen, used to watch the post
+ * for live stats) and, when `track` is on, view counting. `observe = false` (static showcases) does nothing.
+ */
+export function usePostView<E extends Element = HTMLElement>(postId: string, { observe = true, track = true } = {}) {
   const ref = useRef<E>(null)
+  const [visible, setVisible] = useState(false)
   useEffect(() => {
     const el = ref.current
-    if (!el || !enabled) return
+    if (!el || !observe) return
     ensure()
-    idOf.set(el, postId)
+    entryOf.set(el, { id: postId, track, onVisible: setVisible })
     observer?.observe(el)
     return () => {
       observer?.unobserve(el)
+      entryOf.delete(el)
       clearTimeout(timers.get(el))
       timers.delete(el)
     }
-  }, [postId, enabled])
-  return ref
+  }, [postId, observe, track])
+  return { ref, visible: observe && visible }
 }

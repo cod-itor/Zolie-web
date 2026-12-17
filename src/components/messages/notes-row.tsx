@@ -10,11 +10,12 @@ import Link from "next/link"
 import { Loader2, Plus, Trash2 } from "lucide-react"
 import { useSWRConfig } from "swr"
 
+import { staggerStyle, useFirstLoad } from "@/components/shared/data-states"
 import { RelativeTime } from "@/components/shared/relative-time"
 import { UserAvatar } from "@/components/shared/user-avatar"
 import { Button } from "@/components/ui/button"
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
-import { Skeleton } from "@/components/ui/skeleton"
 import { api } from "@/lib/api"
 import { useApi } from "@/lib/api/hooks"
 import { keys } from "@/lib/api/keys"
@@ -26,28 +27,20 @@ import { cn } from "@/lib/utils"
 import type { NoteResponse } from "@/types/api"
 
 import { chatWithHref, firstName, MAX_NOTE } from "./chat-utils"
+import { NotesRowSkeleton } from "./page-skeletons"
 
 export function NotesRow() {
   const { t } = useLocale()
   const me = useMaybeMe()
   const { data, isLoading } = useApi(keys.notes, () => api.notes.feed())
+  const firstLoad = useFirstLoad(!!data)
   const notes = data ?? []
   const mine = notes.find((n) => n.isMine)
   const others = notes.filter((n) => !n.isMine)
 
-  if (isLoading) {
-    return (
-      <div className="mt-3 flex gap-3 px-4 pt-1" aria-busy="true">
-        {Array.from({ length: 4 }, (_, i) => (
-          <div key={i} className="flex w-[96px] shrink-0 flex-col items-center gap-2">
-            <Skeleton className="h-7 w-20 rounded-[14px]" />
-            <Skeleton className="size-[60px] rounded-full" />
-            <Skeleton className="h-3 w-12 rounded-full" />
-          </div>
-        ))}
-      </div>
-    )
-  }
+  if (isLoading) return <NotesRowSkeleton />
+  // Nothing to show but my own empty slot: hide the row ("Share a note" lives in the new-message menu)
+  if (!mine && others.length === 0) return null
 
   return (
     <ul
@@ -58,7 +51,11 @@ export function NotesRow() {
         <MyNote note={mine} avatarUrl={me?.avatarUrl ?? null} />
       </li>
       {others.map((n, i) => (
-        <li key={n.user.id} className="shrink-0 animate-enter stagger" style={{ "--i": i + 1 } as React.CSSProperties}>
+        <li
+          key={n.user.id}
+          className={firstLoad ? "shrink-0 animate-enter stagger" : "shrink-0"}
+          style={staggerStyle(i + 1, firstLoad)}
+        >
           <NoteItem note={n} />
         </li>
       ))}
@@ -130,10 +127,11 @@ function NoteItem({ note }: { note: NoteResponse }) {
   )
 }
 
-function MyNote({ note, avatarUrl }: { note: NoteResponse | undefined; avatarUrl: string | null }) {
+/** Share / change / delete my note (PUT /me/note, DELETE /me/note), optimistic. Used in the row's
+ *  popover and in the "Share a note" dialog of the new-message menu. */
+function NoteEditor({ note, onDone }: { note: NoteResponse | undefined; onDone: () => void }) {
   const { t } = useLocale()
   const { mutate } = useSWRConfig()
-  const [open, setOpen] = useState(false)
   const [text, setText] = useState(note?.text ?? "")
   const [busy, setBusy] = useState(false)
   const count = [...text].length
@@ -162,7 +160,7 @@ function MyNote({ note, avatarUrl }: { note: NoteResponse | undefined; avatarUrl
         void mutate<NoteResponse[]>(keys.notes, (cur) => [saved, ...(cur ?? []).filter((n) => !n.isMine)], {
           revalidate: false,
         })
-        setOpen(false)
+        onDone()
       },
       failMessage: t({ en: "Couldn’t share your note", km: "មិនអាចចែករំលែកកំណត់ចំណាំបានទេ" }),
     })
@@ -182,7 +180,7 @@ function MyNote({ note, avatarUrl }: { note: NoteResponse | undefined; avatarUrl
           { revalidate: false },
         )
         setText("")
-        setOpen(false)
+        onDone()
       },
       rollback: () => void mutate(keys.notes, prev, { revalidate: false }),
       request: () => api.me.deleteNote(),
@@ -191,13 +189,76 @@ function MyNote({ note, avatarUrl }: { note: NoteResponse | undefined; avatarUrl
   }
 
   return (
-    <Popover
-      open={open}
-      onOpenChange={(o) => {
-        setOpen(o)
-        if (o) setText(note?.text ?? "")
-      }}
-    >
+    <form onSubmit={save} className="flex flex-col gap-3">
+      <label className="text-title-s" htmlFor="my-note">
+        {t({ en: "Share a note", km: "ចែករំលែកកំណត់ចំណាំ" })}
+      </label>
+      <textarea
+        id="my-note"
+        value={text}
+        autoFocus
+        rows={3}
+        lang={hasKhmer(text) ? "km" : undefined}
+        onChange={(e) => setText([...e.target.value].slice(0, MAX_NOTE).join(""))}
+        placeholder={t({ en: "What’s on your mind?", km: "តើអ្នកកំពុងគិតអ្វី?" })}
+        className={cn(
+          "w-full resize-none rounded-[14px] border-[1.5px] border-line-default bg-surface px-3 py-2 outline-none focus:border-primary focus:shadow-focus",
+          hasKhmer(text) ? "font-khmer text-km-body" : "text-body-m",
+        )}
+      />
+      <p className="-mt-1 flex justify-between text-caption text-faint">
+        <span>{t({ en: "Friends see it for 24 hours", km: "មិត្តភក្តិឃើញវា ២៤ ម៉ោង" })}</span>
+        <span className={cn("tabular-nums", count >= MAX_NOTE && "text-warning")}>
+          {count}/{MAX_NOTE}
+        </span>
+      </p>
+      <div className="flex gap-2">
+        {note && (
+          <Button
+            type="button"
+            variant="destructive-soft"
+            size="icon"
+            className="max-md:size-11"
+            onClick={remove}
+            aria-label={t({ en: "Delete note", km: "លុបកំណត់ចំណាំ" })}
+          >
+            <Trash2 />
+          </Button>
+        )}
+        <Button type="submit" className="flex-1 press max-md:h-11" disabled={!text.trim() || busy}>
+          {busy && <Loader2 className="animate-spin" />}
+          {t({ en: "Share", km: "ចែករំលែក" })}
+        </Button>
+      </div>
+    </form>
+  )
+}
+
+/** "Share a note" from the new-message menu (the notes row is hidden while it would be empty). */
+export function ShareNoteDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (o: boolean) => void }) {
+  const { t } = useLocale()
+  const { data } = useApi(open ? keys.notes : null, () => api.notes.feed())
+  const mine = data?.find((n) => n.isMine)
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent size="sm">
+        <DialogHeader>
+          <DialogTitle>{t({ en: "Your note", km: "កំណត់ចំណាំអ្នក" })}</DialogTitle>
+          <DialogDescription>
+            {t({ en: "A short note your friends see above your chats.", km: "កំណត់ចំណាំខ្លីដែលមិត្តភក្តិឃើញ។" })}
+          </DialogDescription>
+        </DialogHeader>
+        {open && <NoteEditor key={mine?.text ?? "new"} note={mine} onDone={() => onOpenChange(false)} />}
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+function MyNote({ note, avatarUrl }: { note: NoteResponse | undefined; avatarUrl: string | null }) {
+  const { t } = useLocale()
+  const [open, setOpen] = useState(false)
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
         <button
           type="button"
@@ -228,47 +289,7 @@ function MyNote({ note, avatarUrl }: { note: NoteResponse | undefined; avatarUrl
         </button>
       </PopoverTrigger>
       <PopoverContent className="w-[300px]" align="start">
-        <form onSubmit={save} className="flex flex-col gap-3">
-          <label className="text-title-s" htmlFor="my-note">
-            {t({ en: "Share a note", km: "ចែករំលែកកំណត់ចំណាំ" })}
-          </label>
-          <textarea
-            id="my-note"
-            value={text}
-            autoFocus
-            rows={3}
-            lang={hasKhmer(text) ? "km" : undefined}
-            onChange={(e) => setText([...e.target.value].slice(0, MAX_NOTE).join(""))}
-            placeholder={t({ en: "What’s on your mind?", km: "តើអ្នកកំពុងគិតអ្វី?" })}
-            className={cn(
-              "w-full resize-none rounded-[14px] border-[1.5px] border-line-default bg-surface px-3 py-2 outline-none focus:border-primary focus:shadow-focus",
-              hasKhmer(text) ? "font-khmer text-km-body" : "text-body-m",
-            )}
-          />
-          <p className="-mt-1 flex justify-between text-caption text-faint">
-            <span>{t({ en: "Friends see it for 24 hours", km: "មិត្តភក្តិឃើញវា ២៤ ម៉ោង" })}</span>
-            <span className={cn("tabular-nums", count >= MAX_NOTE && "text-warning")}>
-              {count}/{MAX_NOTE}
-            </span>
-          </p>
-          <div className="flex gap-2">
-            {note && (
-              <Button
-                type="button"
-                variant="destructive-soft"
-                size="icon"
-                onClick={remove}
-                aria-label={t({ en: "Delete note", km: "លុបកំណត់ចំណាំ" })}
-              >
-                <Trash2 />
-              </Button>
-            )}
-            <Button type="submit" className="flex-1 press" disabled={!text.trim() || busy}>
-              {busy && <Loader2 className="animate-spin" />}
-              {t({ en: "Share", km: "ចែករំលែក" })}
-            </Button>
-          </div>
-        </form>
+        {open && <NoteEditor note={note} onDone={() => setOpen(false)} />}
       </PopoverContent>
     </Popover>
   )

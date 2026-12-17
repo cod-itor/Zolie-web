@@ -849,6 +849,11 @@ export interface CreateReelRequest {
   soundId?: ID
   commentsEnabled?: boolean
   taggedUserIds?: ID[]
+  /** Server-side trim (ffmpeg) — only sent when NEXT_PUBLIC_REEL_TRIM=on */
+  trimStartMs?: number
+  trimEndMs?: number
+  /** Frame used as the clip's cover */
+  coverTimeMs?: number
 }
 
 export interface StickerRequest {
@@ -942,3 +947,31 @@ export interface ModerationActionRequest {
   suspendedUntil?: ISODate
   note?: string
 }
+
+// ── Live events (STOMP) added with the event-driven backend ───────
+/** /user/queue/feed */
+export type FeedEvent =
+  { type: "new_post"; postId: ID; authorId: ID; createdAt: ISODate } | { type: "post_removed"; postId: ID }
+
+/** /user/queue/stories */
+export type StoriesEvent =
+  { type: "new_story"; storyId: ID; authorId: ID } | { type: "story_removed"; storyId: ID; authorId: ID }
+
+/** /user/queue/posts — only for items sent with SEND /app/watch {posts, reels} */
+export type PostsEvent =
+  | {
+      type: "stats"
+      targetType: "post" | "reel"
+      id: ID
+      likeCount: number
+      commentCount: number
+      topReactions: ReactionEmoji[]
+    }
+  | { type: "new_comment"; targetType: "post" | "reel"; id: ID; commentId: ID; parentId: ID | null }
+  | { type: "poll"; postId: ID; totalVotes: number; options: { id: ID; voteCount: number; percent: number }[] }
+
+/** /user/queue/media */
+export type MediaEvent = { type: "reel_status"; reelId: ID; status: "ready" | "failed" }
+
+/** /user/queue/presence (optional on the server) */
+export type PresenceEvent = { type: "presence"; userId: ID; online: boolean }

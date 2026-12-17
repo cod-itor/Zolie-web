@@ -4,6 +4,8 @@
  * /post/[id]: the post (keys.post — usually already in the cache from the feed hover, so the media
  * morphs from the feed) and its comments side by side on wide screens.
  */
+import { AuthorRowSkeleton, PostDetailBodySkeleton } from "./page-skeletons"
+import { useState } from "react"
 import { useParams, useRouter } from "next/navigation"
 import Link from "next/link"
 import { FileQuestion } from "lucide-react"
@@ -14,18 +16,18 @@ import { EmptyState } from "@/components/shared/bits"
 import { InlineError } from "@/components/shared/data-states"
 import { UserAvatar } from "@/components/shared/user-avatar"
 import { Button } from "@/components/ui/button"
-import { Skeleton } from "@/components/ui/skeleton"
 import { api, hasCode } from "@/lib/api"
 import { useApi } from "@/lib/api/hooks"
 import { keys } from "@/lib/api/keys"
 import { useMaybeMe } from "@/lib/auth/session"
 import { fullNumber } from "@/lib/format"
 import { useLocale } from "@/lib/i18n/locale"
+import { useRealtime } from "@/lib/realtime/realtime"
 import type { PostResponse } from "@/types/api"
 
 import { CommentsPanel } from "./comments"
+import { usePostCache } from "./feed-cache"
 import { PostCard } from "./post-card"
-import { PostCardSkeleton } from "./skeletons"
 
 export function PostDetail() {
   const { id } = useParams<{ id: string }>()
@@ -37,8 +39,17 @@ export function PostDetail() {
   const author = post?.author.username
   const profile = useApi(post && me && !post.isMine ? keys.profile(author!) : null, () => api.users.profile(author!))
 
-  if (error && !post) {
-    if (hasCode(error, "NOT_FOUND", "FORBIDDEN")) {
+  // Live: the post was deleted or hidden from us while it was open
+  const [removed, setRemoved] = useState(false)
+  const postCache = usePostCache()
+  useRealtime("feed", (e) => {
+    if (e.type !== "post_removed" || e.postId !== id) return
+    setRemoved(true)
+    postCache.remove(id)
+  })
+
+  if (removed || (error && !post)) {
+    if (removed || hasCode(error, "NOT_FOUND", "FORBIDDEN")) {
       return (
         <div className="animate-fade-in rounded-[24px] border border-line bg-surface">
           <EmptyState
@@ -60,18 +71,7 @@ export function PostDetail() {
     return <InlineError error={error} onRetry={() => void refresh()} />
   }
 
-  if (!post) {
-    return (
-      <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_400px] lg:items-start">
-        <PostCardSkeleton />
-        <div className="flex flex-col gap-4 rounded-[24px] border border-line bg-surface p-5">
-          <Skeleton className="h-5 w-32 rounded-full" />
-          <Skeleton className="h-16 w-full rounded-[18px]" />
-          <Skeleton className="h-16 w-4/5 rounded-[18px]" />
-        </div>
-      </div>
-    )
-  }
+  if (!post) return <PostDetailBodySkeleton />
 
   const setPost = (p: PostResponse) => void mutate(keys.post(id), p, { revalidate: false })
 
@@ -83,6 +83,8 @@ export function PostDetail() {
         aria-labelledby="comments-h"
         className="scroll-mt-20 rounded-[24px] border border-line bg-surface p-5 lg:sticky lg:top-6"
       >
+        {/* Reserve the author row while it loads, so the comments don't jump */}
+        {!profile.data && profile.isLoading && <AuthorRowSkeleton />}
         {profile.data && !profile.data.isMe && (
           <div className="mb-4 flex animate-fade-in items-center gap-3 border-b border-line pb-4">
             <UserAvatar src={profile.data.avatarUrl} alt="" size={40} />

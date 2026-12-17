@@ -113,3 +113,76 @@ export function clipFileProblem(file: { type: string; size: number }, durationMs
   if (durationMs && durationMs > CLIP_MAX_MS) return "too_long"
   return null
 }
+
+// ── Clip editor (trim + cover) ──
+
+/**
+ * Server-side trim / cover is behind a flag until the backend ships it (NEXT_PUBLIC_REEL_TRIM=on).
+ * Outside production builds, localStorage "zolie:reel-trim" = "on" previews the UI.
+ */
+export function reelTrimEnabled(): boolean {
+  if (process.env.NEXT_PUBLIC_REEL_TRIM === "on") return true
+  if (process.env.NODE_ENV === "production" || typeof window === "undefined") return false
+  try {
+    return localStorage.getItem("zolie:reel-trim") === "on"
+  } catch {
+    return false
+  }
+}
+export const TRIM_MIN_MS = 1000
+
+export type ClipEdits = { trimStartMs: number; trimEndMs: number; coverTimeMs: number }
+
+export const defaultEdits = (durationMs: number): ClipEdits => ({
+  trimStartMs: 0,
+  trimEndMs: Math.min(durationMs, CLIP_MAX_MS),
+  coverTimeMs: 0,
+})
+
+/**
+ * Move one trim handle. Keeps start < end by at least `minMs`, the kept range ≤ 90 s
+ * (the other handle follows when needed), and the cover frame inside the range.
+ */
+export function moveTrim(
+  edits: ClipEdits,
+  handle: "start" | "end",
+  ms: number,
+  durationMs: number,
+  minMs = TRIM_MIN_MS,
+): ClipEdits {
+  const t = Math.round(Math.min(durationMs, Math.max(0, ms)))
+  let { trimStartMs: s, trimEndMs: e } = edits
+  if (handle === "start") {
+    s = Math.min(t, e - minMs)
+    s = Math.max(0, s)
+    if (e - s > CLIP_MAX_MS) e = s + CLIP_MAX_MS
+  } else {
+    e = Math.max(t, s + minMs)
+    e = Math.min(durationMs, e)
+    if (e - s > CLIP_MAX_MS) s = e - CLIP_MAX_MS
+  }
+  return { trimStartMs: s, trimEndMs: e, coverTimeMs: Math.min(e, Math.max(s, edits.coverTimeMs)) }
+}
+
+/** Cover time clamped into the kept range. */
+export const setCover = (edits: ClipEdits, ms: number): ClipEdits => ({
+  ...edits,
+  coverTimeMs: Math.round(Math.min(edits.trimEndMs, Math.max(edits.trimStartMs, ms))),
+})
+
+/** Evenly spaced thumbnail times (middle of each slot). */
+export function frameTimes(durationMs: number, count = 10): number[] {
+  if (durationMs <= 0 || count <= 0) return []
+  const slot = durationMs / count
+  return Array.from({ length: count }, (_, i) => Math.round(slot * i + slot / 2))
+}
+
+/** Only the fields that differ from "whole clip, first frame" (so an untouched edit sends nothing). */
+export function trimFields(edits: ClipEdits | null, durationMs: number | undefined) {
+  if (!reelTrimEnabled() || !edits || !durationMs) return {}
+  const out: { trimStartMs?: number; trimEndMs?: number; coverTimeMs?: number } = {}
+  if (edits.trimStartMs > 0) out.trimStartMs = edits.trimStartMs
+  if (edits.trimEndMs < durationMs) out.trimEndMs = edits.trimEndMs
+  if (edits.coverTimeMs > 0) out.coverTimeMs = edits.coverTimeMs
+  return out
+}

@@ -7,8 +7,10 @@
  */
 import { useEffect, useRef, useState } from "react"
 import Link from "next/link"
-import { AlertCircle, Heart, Loader2, Pause, Play, RotateCcw, SmilePlus, SquarePlay } from "lucide-react"
+import { AlertCircle, Copy, Flag, Heart, Loader2, Pause, Play, RotateCcw, SmilePlus, SquarePlay } from "lucide-react"
+import { toast } from "sonner"
 
+import { ReportDialog } from "@/components/report/report-flow"
 import { RemoteImage } from "@/components/shared/remote-image"
 import { UserAvatar } from "@/components/shared/user-avatar"
 import { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
@@ -63,7 +65,33 @@ export function ChatBubble({
   const km = hasKhmer(text)
   const myReaction = message.reactions.find((r) => r.userId === meId)?.emoji ?? null
   const groups = groupReactions(message, meId)
-  const canReact = !!onReact && status !== "sending" && status !== "failed"
+  // Fields the server agent is adding (reply / edit / unsend): rendered only when present
+  const extra = message as MessageResponse & MessageExtras
+  const unsent = !!(extra.unsentAt ?? extra.deletedAt)
+  const canReact = !!onReact && status !== "sending" && status !== "failed" && !unsent
+  const [reportOpen, setReportOpen] = useState(false)
+  const actions: BubbleAction[] = []
+  if (text && !unsent) {
+    actions.push({
+      key: "copy",
+      icon: Copy,
+      label: t({ en: "Copy", km: "ចម្លង" }),
+      onSelect: () =>
+        void navigator.clipboard?.writeText(text).then(
+          () => toast.success(t({ en: "Copied", km: "បានចម្លង" })),
+          () => {},
+        ),
+    })
+  }
+  if (!mine && !unsent) {
+    actions.push({
+      key: "report",
+      icon: Flag,
+      label: t({ en: "Report", km: "រាយការណ៍" }),
+      danger: true,
+      onSelect: () => setReportOpen(true),
+    })
+  }
 
   const base = cn(
     "max-w-full rounded-[20px]",
@@ -81,7 +109,16 @@ export function ChatBubble({
   )
 
   let body: React.ReactNode
-  switch (message.type) {
+  switch (unsent ? "unsent" : message.type) {
+    case "unsent":
+      body = (
+        <p className="rounded-[20px] border border-dashed border-line px-3.5 py-2 text-body-s text-faint italic">
+          {mine
+            ? t({ en: "You unsent a message", km: "អ្នកបានដកសារមួយ" })
+            : t({ en: "Message unsent", km: "សារត្រូវបានដក" })}
+        </p>
+      )
+      break
     case "image":
       body = (
         <ImageBody
@@ -154,7 +191,8 @@ export function ChatBubble({
         className,
       )}
     >
-      <ReactPicker enabled={canReact} mine={mine} current={myReaction} onPick={(e) => onReact?.(e)}>
+      {extra.replyTo && !unsent && <ReplyQuote reply={extra.replyTo} mine={mine} />}
+      <ReactPicker enabled={canReact} mine={mine} current={myReaction} onPick={(e) => onReact?.(e)} actions={actions}>
         <div
           className={cn(
             "min-w-0 select-none [-webkit-touch-callout:none] md:select-auto",
@@ -189,35 +227,91 @@ export function ChatBubble({
         </div>
       )}
 
-      {(showMeta || status === "failed" || status === "sending" || seenLabel) && (
-        <span className="flex items-center gap-1 px-1 text-caption text-faint">
-          {showMeta && <time dateTime={message.createdAt}>{bubbleTime(message.createdAt, locale)}</time>}
-          {status === "sending" && (
-            <span className="flex animate-fade-in items-center gap-1">
-              · <Loader2 className="size-3 animate-spin" /> {t({ en: "Sending…", km: "កំពុងផ្ញើ…" })}
-            </span>
-          )}
-          {status === "failed" && (
-            <span className="flex animate-fade-in items-center gap-1 text-danger">
-              <AlertCircle className="size-3.5" /> {t({ en: "Not sent", km: "មិនបានផ្ញើ" })}
-              {onRetry && (
-                <button
-                  type="button"
-                  onClick={onRetry}
-                  className="ml-1 flex items-center gap-1 rounded-full px-1.5 font-semibold text-brand-text outline-none hover:underline focus-visible:shadow-focus"
-                >
-                  <RotateCcw className="size-3" /> {t({ en: "Retry", km: "ព្យាយាមម្តងទៀត" })}
-                </button>
-              )}
-            </span>
-          )}
-          {status === "sent" && !seenLabel && (
-            <span className="animate-fade-in">· {t({ en: "Sent", km: "បានផ្ញើ" })}</span>
-          )}
-          {seenLabel && <span className="animate-fade-in font-medium text-brand-text">· {seenLabel}</span>}
-        </span>
+      {/* Status line: always mounted with a fixed height, so sending → sent → seen only cross-fades,
+          and when a newer bubble joins the run the line collapses (height) instead of jumping */}
+      <div
+        className="collapsible w-full"
+        data-collapsed={!(showMeta || status === "failed" || status === "sending" || !!seenLabel)}
+      >
+        <div className={cn("flex min-h-0 overflow-hidden", mine ? "justify-end" : "justify-start")}>
+          <span className="flex h-5 items-center gap-1 px-1 text-caption whitespace-nowrap text-faint">
+            <time dateTime={message.createdAt}>{bubbleTime(message.createdAt, locale)}</time>
+            {extra.editedAt && !unsent && <span>· {t({ en: "Edited", km: "បានកែ" })}</span>}
+            {status === "sending" && (
+              <span className="flex animate-fade-in items-center gap-1">
+                · <Loader2 className="size-3 animate-spin" /> {t({ en: "Sending…", km: "កំពុងផ្ញើ…" })}
+              </span>
+            )}
+            {status === "failed" && (
+              <span className="flex animate-fade-in items-center gap-1 text-danger">
+                <AlertCircle className="size-3.5" /> {t({ en: "Not sent", km: "មិនបានផ្ញើ" })}
+                {onRetry && (
+                  <button
+                    type="button"
+                    onClick={onRetry}
+                    className="ml-1 flex items-center gap-1 rounded-full px-1.5 font-semibold text-brand-text outline-none hover:underline focus-visible:shadow-focus"
+                  >
+                    <RotateCcw className="size-3" /> {t({ en: "Retry", km: "ព្យាយាមម្តងទៀត" })}
+                  </button>
+                )}
+              </span>
+            )}
+            {status === "sent" && !seenLabel && (
+              <span className="animate-fade-in">· {t({ en: "Sent", km: "បានផ្ញើ" })}</span>
+            )}
+            {seenLabel && <span className="animate-fade-in font-medium text-brand-text">· {seenLabel}</span>}
+          </span>
+        </div>
+      </div>
+      {reportOpen && (
+        <ReportDialog
+          target={{ type: "message", id: message.id, label: message.sender?.displayName }}
+          open={reportOpen}
+          onOpenChange={setReportOpen}
+        />
       )}
     </div>
+  )
+}
+
+/** Server fields coming with reply / edit / unsend (absent today; the UI hides what isn't there) */
+export interface MessageExtras {
+  editedAt?: string | null
+  unsentAt?: string | null
+  deletedAt?: string | null
+  replyTo?: { id: string; text: string | null; sender?: { displayName: string } | null } | null
+}
+
+interface BubbleAction {
+  key: string
+  icon: typeof Copy
+  label: string
+  danger?: boolean
+  onSelect: () => void
+}
+
+/** Quoted message above a reply; tap jumps to the original (rows carry id="msg-<id>") */
+function ReplyQuote({ reply, mine }: { reply: NonNullable<MessageExtras["replyTo"]>; mine: boolean }) {
+  const { t } = useLocale()
+  return (
+    <button
+      type="button"
+      onClick={() => {
+        const el = document.getElementById(`msg-${reply.id}`)
+        if (!el) return
+        el.scrollIntoView({ block: "center", behavior: "smooth" })
+        el.animate([{ opacity: 0.4 }, { opacity: 1 }], { duration: 600, easing: "ease-out" })
+      }}
+      className={cn(
+        "-mb-2 max-w-full rounded-[16px] border-l-[3px] border-primary bg-subtle px-3 pt-1.5 pb-3 text-left text-body-s text-muted-foreground outline-none focus-visible:shadow-focus",
+        mine ? "self-end" : "self-start",
+      )}
+    >
+      <span className="block text-label-s text-foreground">
+        {reply.sender?.displayName ?? t({ en: "Reply", km: "ឆ្លើយតប" })}
+      </span>
+      <span className="line-clamp-2 break-words">{reply.text ?? t({ en: "Message", km: "សារ" })}</span>
+    </button>
   )
 }
 
@@ -230,12 +324,14 @@ function ReactPicker({
   mine,
   current,
   onPick,
+  actions = [],
   children,
 }: {
   enabled: boolean
   mine: boolean
   current: string | null
   onPick: (emoji: string | null) => void
+  actions?: BubbleAction[]
   children: React.ReactNode
 }) {
   const { t } = useLocale()
@@ -270,7 +366,7 @@ function ReactPicker({
         <PopoverTrigger asChild>
           <button
             type="button"
-            aria-label={t({ en: "React", km: "ប្រតិកម្ម" })}
+            aria-label={t({ en: "React and more", km: "ប្រតិកម្ម និងច្រើនទៀត" })}
             className="flex size-8 shrink-0 items-center justify-center rounded-full text-muted-foreground opacity-0 transition-opacity duration-micro outline-none group-hover/bubble:opacity-100 hover:bg-subtle focus-visible:opacity-100 focus-visible:shadow-focus aria-expanded:opacity-100 [@media(hover:none)]:hidden"
           >
             <SmilePlus className="size-4" />
@@ -283,7 +379,7 @@ function ReactPicker({
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverAnchor asChild>{row}</PopoverAnchor>
-      <PopoverContent side="top" align={mine ? "end" : "start"} className="w-auto rounded-full p-1">
+      <PopoverContent side="top" align={mine ? "end" : "start"} className="w-auto rounded-[22px] p-1">
         <div className="flex gap-0.5" role="group" aria-label={t({ en: "Reactions", km: "ប្រតិកម្ម" })}>
           {CHAT_REACTIONS.map((e, i) => (
             <button
@@ -304,6 +400,27 @@ function ReactPicker({
             </button>
           ))}
         </div>
+        {actions.length > 0 && (
+          <div className="mt-1 flex flex-col border-t border-line pt-1" role="menu">
+            {actions.map((a) => (
+              <button
+                key={a.key}
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setOpen(false)
+                  a.onSelect()
+                }}
+                className={cn(
+                  "flex h-10 items-center gap-2.5 rounded-[14px] px-3 text-label-m outline-none hover:bg-subtle focus-visible:shadow-focus max-md:h-11",
+                  a.danger && "text-danger",
+                )}
+              >
+                <a.icon className="size-4" /> {a.label}
+              </button>
+            ))}
+          </div>
+        )}
       </PopoverContent>
     </Popover>
   )

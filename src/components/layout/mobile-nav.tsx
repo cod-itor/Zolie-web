@@ -7,10 +7,14 @@ import { cn } from "@/lib/utils"
 
 import { CountBadge } from "@/components/shared/bits"
 import { useSession } from "@/lib/auth/session"
+import { useAuthHint, useHintUsername } from "@/lib/auth/session-hint"
 import { useLocale } from "@/lib/i18n/locale"
 
 import { CreateMenu } from "./create-menu"
 import { useNavBadges } from "./use-nav-badges"
+
+/** Tab navigations skip shared-element morphs (see route-fade.tsx) */
+const TAB = ["tab"]
 
 /** Routes that are full-screen on phones (no bottom bar). */
 const HIDE_ON = [
@@ -28,21 +32,20 @@ export function MobileNav({ pathname }: { pathname: string }) {
   const { status, me } = useSession()
   const { t } = useLocale()
   const badges = useNavBadges()
+  const hint = useAuthHint()
   if (HIDE_ON.some((r) => r.test(pathname))) return null
-  if (status === "signed-out") return <GuestMobileNav pathname={pathname} />
+  // Restoring the session: a known guest gets the guest bar at once; everyone else the member bar
+  if (status === "signed-out" || (status === "loading" && hint === false)) return <GuestMobileNav pathname={pathname} />
+  if (status === "loading") return <MobileNavRestoring pathname={pathname} />
   if (status !== "ready" || !me) return null
-  const ITEMS = [
-    { label: t({ en: "Home", km: "ទំព័រដើម" }), href: "/home", icon: House, badge: 0 },
-    { label: t({ en: "Clips", km: "ក្លីប" }), href: "/clips", icon: SquarePlay, badge: 0 },
-    { label: t({ en: "Messages", km: "សារ" }), href: "/messages", icon: MessageSquareText, badge: badges.messages },
-    { label: t({ en: "Profile", km: "ប្រវត្តិរូប" }), href: `/u/${me.username}`, icon: User, badge: 0 },
-  ]
+  const ITEMS = memberItems(t, `/u/${me.username}`, badges.messages)
   const left = ITEMS.slice(0, 2)
   const right = ITEMS.slice(2)
   const item = (it: (typeof ITEMS)[number]) => {
     const active = pathname === it.href || pathname.startsWith(`${it.href}/`)
     return (
       <Link
+        transitionTypes={TAB}
         key={it.href}
         href={it.href}
         aria-label={it.label}
@@ -82,6 +85,63 @@ export function MobileNav({ pathname }: { pathname: string }) {
   )
 }
 
+type T = ReturnType<typeof useLocale>["t"]
+const memberItems = (t: T, profileHref: string, messages: number) => [
+  { label: t({ en: "Home", km: "ទំព័រដើម" }), href: "/home", icon: House, badge: 0 },
+  { label: t({ en: "Clips", km: "ក្លីប" }), href: "/clips", icon: SquarePlay, badge: 0 },
+  { label: t({ en: "Messages", km: "សារ" }), href: "/messages", icon: MessageSquareText, badge: messages },
+  { label: t({ en: "Profile", km: "ប្រវត្តិរូប" }), href: profileHref, icon: User, badge: 0 },
+]
+
+/**
+ * The member bar while the session is restoring: same look and positions as the real bar (so nothing
+ * moves when it becomes interactive), links to the known sections, Create waits for the session.
+ */
+function MobileNavRestoring({ pathname }: { pathname: string }) {
+  const { t } = useLocale()
+  const lastUsername = useHintUsername()
+  // Profile: the last signed-in profile when known; otherwise a placeholder until the session is back
+  const items = memberItems(t, lastUsername ? `/u/${lastUsername}` : "/u", 0)
+  const cell = (it: (typeof items)[number]) => {
+    const active = it.href !== "/u" && (pathname === it.href || pathname.startsWith(`${it.href}/`))
+    const cls = cn(
+      "relative flex h-12 items-center justify-center gap-2 rounded-full",
+      active ? "bg-brand-soft px-4 text-on-soft" : "w-12 text-foreground",
+    )
+    const inner = (
+      <>
+        <it.icon className="size-6" strokeWidth={active ? 2.1 : 1.8} />
+        {active && <span className="text-label-l">{it.label}</span>}
+      </>
+    )
+    return it.href === "/u" ? (
+      <span key={it.href} aria-hidden="true" className={cls}>
+        {inner}
+      </span>
+    ) : (
+      <Link transitionTypes={TAB} key={it.href} href={it.href} aria-label={it.label} className={cls}>
+        {inner}
+      </Link>
+    )
+  }
+  return (
+    <nav
+      aria-label="Main"
+      aria-busy="true"
+      className="fixed inset-x-4 bottom-[max(16px,env(safe-area-inset-bottom))] z-40 flex h-16 items-center justify-between rounded-full border border-line bg-surface/95 px-2.5 shadow-lg backdrop-blur-md md:hidden"
+    >
+      {items.slice(0, 2).map(cell)}
+      <span
+        aria-hidden="true"
+        className="flex size-12 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-brand"
+      >
+        <Plus className="size-6" />
+      </span>
+      {items.slice(2).map(cell)}
+    </nav>
+  )
+}
+
 /** Phones, signed out: Explore, Clips, Join, Events, Log in */
 export function GuestMobileNav({ pathname }: { pathname: string }) {
   const { t } = useLocale()
@@ -95,6 +155,7 @@ export function GuestMobileNav({ pathname }: { pathname: string }) {
     const active = pathname === it.href || pathname.startsWith(`${it.href}/`)
     return (
       <Link
+        transitionTypes={TAB}
         key={it.href}
         href={it.href}
         aria-label={it.label}
@@ -116,6 +177,7 @@ export function GuestMobileNav({ pathname }: { pathname: string }) {
     >
       {items.slice(0, 2).map(link)}
       <Link
+        transitionTypes={TAB}
         href="/signup"
         aria-label={t({ en: "Join Zolie", km: "ចូលរួម Zolie" })}
         className="flex size-12 press items-center justify-center rounded-full bg-primary text-primary-foreground shadow-brand outline-none focus-visible:shadow-focus"

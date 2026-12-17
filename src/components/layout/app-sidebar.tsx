@@ -41,10 +41,11 @@ import {
 import { Skeleton } from "@/components/ui/skeleton"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { useSession } from "@/lib/auth/session"
+import { useAuthHint, useHintUsername } from "@/lib/auth/session-hint"
 import { useLocale } from "@/lib/i18n/locale"
 
 import { CreateMenu } from "./create-menu"
-import { isActive, navItems } from "./nav-config"
+import { guestNavItems, isActive, navItems } from "./nav-config"
 import { useSidebar } from "./sidebar-state"
 import { useNavBadges } from "./use-nav-badges"
 
@@ -75,7 +76,19 @@ export function AppSidebar({ pathname }: { pathname: string }) {
   const { expanded, toggle, closeOverlay } = useSidebar()
   const badges = useNavBadges()
   const signedIn = status === "ready" && !!me
-  const items = navItems(me ? `/u/${me.username}` : "/login").filter((i) => !(i.adultOnly && me?.ageGroup === "teen"))
+  // Session still restoring: a browser that was signed in last time keeps the member shell (skeletons in
+  // the member-only spots) instead of flashing the guest buttons; a known guest gets the guest shell at once.
+  const hint = useAuthHint()
+  const lastUsername = useHintUsername()
+  const restoring = status === "loading" && hint !== false
+  const items = (
+    signedIn || restoring
+      ? navItems(
+          // while restoring: the last signed-in profile (never a bare /u, which would 404 on prefetch)
+          me ? `/u/${me.username}` : lastUsername ? `/u/${lastUsername}` : "/login",
+        )
+      : guestNavItems()
+  ).filter((i) => !(i.adultOnly && me?.ageGroup === "teen"))
   const toggleLabel = expanded
     ? t({ en: "Collapse sidebar", km: "បង្រួមរបារចំហៀង" })
     : t({ en: "Expand sidebar", km: "ពង្រីករបារចំហៀង" })
@@ -97,7 +110,7 @@ export function AppSidebar({ pathname }: { pathname: string }) {
           <div className="flex h-12 items-center gap-2 sb-closed:h-auto sb-closed:flex-col sb-closed:gap-3">
             <Link
               transitionTypes={TAB}
-              href={signedIn ? "/home" : "/guest"}
+              href={signedIn || restoring ? "/home" : "/guest"}
               aria-label="Zolie home"
               className="flex min-w-0 flex-1 items-center gap-2.5 rounded-[14px] px-1.5 outline-none focus-visible:shadow-focus sb-closed:flex-none sb-closed:px-0"
             >
@@ -185,16 +198,25 @@ export function AppSidebar({ pathname }: { pathname: string }) {
                 <span className={cn(label, "text-label-l")}>{t({ en: "Create", km: "បង្កើត" })}</span>
               </button>
             </CreateMenu>
+          ) : restoring ? (
+            <Skeleton className="mt-4 h-12 w-full rounded-full" />
           ) : null}
 
           <div className="mt-auto flex flex-col gap-1 pt-4">
-            {status === "loading" ? (
-              <div className="flex items-center gap-3 p-1.5" aria-hidden="true">
-                <Skeleton className="size-9 shrink-0 rounded-full" />
-                <span className="flex flex-1 flex-col gap-1.5 sb-closed:hidden">
-                  <Skeleton className="h-3 w-3/4 rounded-full" />
-                  <Skeleton className="h-2.5 w-1/2 rounded-full" />
-                </span>
+            {restoring ? (
+              // Same footprint as Settings row + account button below
+              <div aria-hidden="true" className="flex flex-col gap-1">
+                <div className="flex h-12 items-center gap-3.5 px-3.5">
+                  <Skeleton className="size-6 shrink-0 rounded-md" />
+                  <Skeleton className="h-3.5 w-24 rounded-full sb-closed:hidden" />
+                </div>
+                <div className="flex items-center gap-3 rounded-[16px] p-1.5 sb-open:border sb-open:border-line sb-open:p-2">
+                  <Skeleton className="size-9 shrink-0 rounded-full" />
+                  <span className="flex flex-1 flex-col gap-1.5 sb-closed:hidden">
+                    <Skeleton className="h-3 w-3/4 rounded-full" />
+                    <Skeleton className="h-2.5 w-1/2 rounded-full" />
+                  </span>
+                </div>
               </div>
             ) : signedIn ? (
               <>

@@ -9,7 +9,7 @@
  *   • like / save / share optimistic, comments via CommentsPanel, report, delete own clip
  *   • watch time batched to POST /reels/views
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react"
 import Link from "next/link"
 import { useSearchParams } from "next/navigation"
 import { useSWRConfig } from "swr"
@@ -34,6 +34,7 @@ import { useApi, useCursorList } from "@/lib/api/hooks"
 import { keys } from "@/lib/api/keys"
 import { optimistic } from "@/lib/api/optimistic"
 import { useMaybeMe } from "@/lib/auth/session"
+import { useLiveEvents, useRealtime } from "@/lib/realtime/realtime"
 import { compactNumber } from "@/lib/format"
 import { useLocale, type Copy } from "@/lib/i18n/locale"
 import { DEFAULT_REACTION } from "@/lib/reactions"
@@ -41,6 +42,7 @@ import { cn } from "@/lib/utils"
 import type { ReelResponse } from "@/types/api"
 
 import { ClipStage, type ClipActions } from "./clip-stage"
+import { CLIPS_ASIDE, CLIPS_COLUMN, CLIPS_MAIN, ClipAsideSkeleton, ClipSkeleton } from "./page-skeletons"
 import { applyLike, patchById, reconcileLike, reconcileSave, removeById, withFirst } from "./clip-utils"
 import { useReelViews } from "./use-reel-views"
 
@@ -64,15 +66,21 @@ export function ClipsFeed() {
 
   const [tab, setTab] = useState<Tab>("for_you")
   const list = useCursorList(keys.reelsFeed(tab), (cursor) => api.reels.feed(tab, { cursor, limit: PAGE }))
+  const live = useLiveEvents()
   const deep = useApi(deepId ? keys.reel(deepId) : null, () => api.reels.get(deepId as string), {
-    // A freshly uploaded clip opens while it is still processing: keep checking until it's ready
-    refreshInterval: (r) => (r?.status === "processing" ? 3000 : 0),
+    // A freshly uploaded clip opens while it is still processing: the `media` event says when it's
+    // ready; without live events, keep checking every 3 s
+    refreshInterval: (r) => (!live && r?.status === "processing" ? 3000 : 0),
   })
   const pinned = tab === "for_you" ? deep.data : null
   const items = useMemo(() => withFirst(list.items, pinned), [list.items, pinned])
 
   const [active, setActive] = useState(0)
   const current = items[Math.min(active, Math.max(0, items.length - 1))] ?? null
+  // The desktop side panel (profile + comments fetches) follows the clip once scrolling settles,
+  // so swiping through clips does no network or panel work mid-swipe
+  const settledId = useSettled(current?.id ?? null, 300)
+  const asideReel = items.find((r) => r.id === settledId) ?? current
   const [muted, setMuted] = useState(true)
   const views = useReelViews(signedIn)
   const scroller = useRef<HTMLDivElement>(null)
@@ -83,6 +91,7 @@ export function ClipsFeed() {
   const [collectFor, setCollectFor] = useState<ReelResponse | null>(null)
   const [deleteFor, setDeleteFor] = useState<ReelResponse | null>(null)
   const commentsReel = commentsId ? (items.find((r) => r.id === commentsId) ?? null) : null
+  const deferredCommentsId = useDeferredValue(commentsId)
 
   // Deep link to a clip that doesn't exist (deleted, private): say so once, keep the feed
   const deepMissing = !!deepId && hasCode(deep.error, "NOT_FOUND", "FORBIDDEN")
@@ -91,13 +100,48 @@ export function ClipsFeed() {
   }, [deepMissing, t])
 
   // ── cache edits: the feed page(s) + the single-clip key read by deep links ──
+  // `list` is a new object every render; read it through a ref so `patch` / `actions` stay stable
+  // and the memoised clips don't re-render on every swipe
+  const listRef = useRef(list)
+  useEffect(() => {
+    listRef.current = list
+  })
   const patch = useCallback(
     (id: string, fn: (r: ReelResponse) => ReelResponse) => {
-      list.update((all) => patchById(all, id, fn))
+      listRef.current.update((all) => patchById(all, id, fn))
       void mutate<ReelResponse>(keys.reel(id), (r) => (r ? fn(r) : r), { revalidate: false })
     },
-    [list, mutate],
+    [mutate],
   )
+  const toggleMute = useCallback(() => setMuted((m) => !m), [])
+
+  // ── live events (written into the cache, no refetch of the feed) ──
+  const countedComments = useRef(new Set<string>())
+  useRealtime("posts", (e) => {
+    if (!("targetType" in e) || e.targetType !== "reel") return
+    if (e.type === "stats") {
+      // Server counts are the truth; keep my own like / save state
+      patch(e.id, (r) => ({ ...r, likeCount: e.likeCount, commentCount: e.commentCount }))
+    } else if (e.type === "new_comment") {
+      if (countedComments.current.has(e.commentId)) return
+      countedComments.current.add(e.commentId)
+      if (!e.parentId) patch(e.id, (r) => ({ ...r, commentCount: r.commentCount + 1 }))
+      // Refresh the open comments list for that clip only (A's CommentsPanel, cursor list)
+      void mutate((key) => {
+        if (!Array.isArray(key)) return false
+        const base = key[0] === "$inf$" ? (key[1] as unknown[]) : key
+        return Array.isArray(base) && base[0] === "comments" && base[1] === "reel" && base[2] === e.id
+      })
+    }
+  })
+  const { mutate: refreshDeep } = deep
+  useRealtime("reconnected", () => deepId && void refreshDeep())
+  useRealtime("media", (e) => {
+    if (e.type !== "reel_status") return
+    patch(e.reelId, (r) => ({ ...r, status: e.status }))
+    // Ready: fetch that one clip for its video / thumbnail URLs
+    if (e.status === "ready") void mutate(keys.reel(e.reelId))
+  })
 
   const refetching = useRef(new Set<string>())
   const actions: ClipActions = useMemo(
@@ -259,8 +303,8 @@ export function ClipsFeed() {
   const empty = !loading && !failed && items.length === 0
 
   return (
-    <main className="md:mx-auto md:flex md:max-w-[1176px] md:gap-10 md:px-6 md:pt-5 md:pb-6 xl:px-10">
-      <div className="md:flex md:flex-1 md:flex-col md:items-center lg:flex-none xl:ml-20">
+    <main className={CLIPS_MAIN}>
+      <div className={CLIPS_COLUMN}>
         {/* Tablet + desktop header */}
         <div className="mb-4 hidden w-full items-center gap-2 md:flex">
           <SegmentedTabs
@@ -303,24 +347,30 @@ export function ClipsFeed() {
                   aria-label={`${r.author.username} · ${i + 1}`}
                   className="relative h-dvh snap-start snap-always md:h-full"
                 >
-                  <ClipStage
-                    reel={r}
-                    active={i === active}
-                    near={Math.abs(i - active) <= 1}
-                    priority={i === 0}
-                    muted={muted}
-                    onToggleMute={() => setMuted((m) => !m)}
-                    views={signedIn ? views : null}
-                    actions={actions}
-                    signedIn={signedIn}
-                  />
+                  {Math.abs(i - active) <= 2 ? (
+                    <ClipStage
+                      reel={r}
+                      active={i === active}
+                      near={Math.abs(i - active) <= 1}
+                      priority={i === 0}
+                      muted={muted}
+                      onToggleMute={toggleMute}
+                      views={signedIn ? views : null}
+                      actions={actions}
+                      signedIn={signedIn}
+                    />
+                  ) : (
+                    // Far from the screen: an empty frame keeps the scroll height; nothing else is mounted
+                    <div className="size-full bg-black" aria-hidden="true" />
+                  )}
                 </section>
               ))
             )}
             {items.length > 0 && list.isLoadingMore && (
-              <div className="flex h-24 snap-end items-center justify-center text-white/70" aria-busy="true">
-                <span className="size-6 animate-spin rounded-full border-2 border-white/30 border-t-white" />
-              </div>
+              // Next page: a clip-shaped placeholder you can already swipe to
+              <section className="relative h-dvh snap-start md:h-full" aria-busy="true">
+                <ClipSkeleton />
+              </section>
             )}
           </div>
 
@@ -352,17 +402,18 @@ export function ClipsFeed() {
         </p>
       </div>
 
-      {current && (
-        <aside
-          ref={asideRef}
-          aria-label={t({ en: "About this clip", km: "អំពីក្លីបនេះ" })}
-          className="hidden w-[360px] shrink-0 flex-col gap-5 lg:flex"
-        >
+      {loading && (
+        <aside className={CLIPS_ASIDE} aria-busy="true">
+          <ClipAsideSkeleton />
+        </aside>
+      )}
+      {asideReel && (
+        <aside ref={asideRef} aria-label={t({ en: "About this clip", km: "អំពីក្លីបនេះ" })} className={CLIPS_ASIDE}>
           <ClipAside
-            key={current.id}
-            reel={current}
+            key={asideReel.id}
+            reel={asideReel}
             signedIn={signedIn}
-            onCount={(d) => patch(current.id, (r) => ({ ...r, commentCount: Math.max(0, r.commentCount + d) }))}
+            onCount={(d) => patch(asideReel.id, (r) => ({ ...r, commentCount: Math.max(0, r.commentCount + d) }))}
           />
         </aside>
       )}
@@ -415,8 +466,19 @@ export function ClipsFeed() {
           <SheetDescription className="sr-only">
             {t({ en: "Comments on this clip", km: "មតិលើក្លីបនេះ" })}
           </SheetDescription>
-          {commentsReel && (
-            <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-4">
+          {commentsReel && deferredCommentsId !== commentsReel.id && (
+            // The sheet paints first; the comments list mounts in a deferred render right after
+            <div className="flex flex-col gap-4 px-6 pt-2" aria-busy="true">
+              {Array.from({ length: 3 }, (_, i) => (
+                <div key={i} className="flex items-center gap-3">
+                  <Skeleton className="size-9 rounded-full" />
+                  <Skeleton className="h-10 flex-1 rounded-[16px]" />
+                </div>
+              ))}
+            </div>
+          )}
+          {commentsReel && deferredCommentsId === commentsReel.id && (
+            <div className="min-h-0 flex-1 animate-fade-in overflow-y-auto px-4 pb-4">
               <CommentsPanel
                 kind="reel"
                 targetId={commentsReel.id}
@@ -599,24 +661,12 @@ function EmptyClips({ tab, signedIn }: { tab: Tab; signedIn: boolean }) {
   )
 }
 
-/** Matches the stage: dark frame, rail on the right, caption lines bottom-left. */
-export function ClipSkeleton() {
-  return (
-    <div className="relative h-dvh overflow-hidden bg-ink md:h-full" aria-busy="true">
-      <div className="shimmer absolute inset-0 opacity-30" />
-      <div className="absolute right-3 bottom-[112px] flex flex-col items-center gap-4 md:bottom-5">
-        {Array.from({ length: 4 }, (_, i) => (
-          <Skeleton key={i} className="size-10 rounded-full bg-white/15" />
-        ))}
-      </div>
-      <div className="absolute bottom-[112px] left-4 flex w-1/2 flex-col gap-2 md:bottom-5">
-        <div className="flex items-center gap-2">
-          <Skeleton className="size-8 rounded-full bg-white/15" />
-          <Skeleton className="h-4 w-24 rounded-full bg-white/15" />
-        </div>
-        <Skeleton className="h-3.5 w-full rounded-full bg-white/15" />
-        <Skeleton className="h-3.5 w-2/3 rounded-full bg-white/15" />
-      </div>
-    </div>
-  )
+/** `value`, updated only after it stopped changing for `ms` (first value immediately). */
+function useSettled<T>(value: T, ms: number): T {
+  const [settled, setSettled] = useState(value)
+  useEffect(() => {
+    const id = setTimeout(() => setSettled(value), ms)
+    return () => clearTimeout(id)
+  }, [value, ms])
+  return settled
 }

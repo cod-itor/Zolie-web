@@ -6,7 +6,7 @@ import { Eye, Link as LinkIcon, Sparkles } from "lucide-react"
 import { UserAvatar } from "@/components/shared/user-avatar"
 import { useLocale } from "@/lib/i18n/locale"
 
-import { AuthShell, SetupSteps, StepBar } from "./auth-shell"
+import { AuthShell, StepBar } from "./auth-shell"
 import { InterestsForm, ProfileForm } from "./forms"
 
 export function ProfileSetup() {
@@ -40,7 +40,6 @@ export function ProfileSetup() {
               </p>
             </div>
           </section>
-          <SetupSteps current={1} />
         </>
       }
     >
@@ -81,7 +80,6 @@ export function InterestsSetup() {
               )}
             </ul>
           </section>
-          <SetupSteps current={3} />
         </>
       }
     >

@@ -6,6 +6,7 @@
  * own content), report, and an optimistic composer with reply mode. Sending shows the comment
  * right away in a "sending" state; failures roll back and give the text back.
  */
+import { CommentsSkeleton } from "./page-skeletons"
 import { useEffect, useRef, useState } from "react"
 import Link from "next/link"
 import { CornerDownRight, Ellipsis, Flag, Heart, Loader2, MessageCircleOff, Send, Trash2, X } from "lucide-react"
@@ -19,16 +20,19 @@ import { RelativeTime } from "@/components/shared/relative-time"
 import { RichText } from "@/components/shared/rich-text"
 import { UserAvatar } from "@/components/shared/user-avatar"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
-import { Skeleton } from "@/components/ui/skeleton"
 import { api, errorMessage, hasCode } from "@/lib/api"
+import { useSWRConfig } from "swr"
+
 import { useCursorList } from "@/lib/api/hooks"
 import { keys } from "@/lib/api/keys"
 import { newClientId, optimistic } from "@/lib/api/optimistic"
 import { useMaybeMe } from "@/lib/auth/session"
 import { compactNumber } from "@/lib/format"
 import { useLocale } from "@/lib/i18n/locale"
+import { useRealtime } from "@/lib/realtime/realtime"
 import type { CommentResponse, MeResponse } from "@/types/api"
 
+import { listKey } from "./feed-cache"
 import { canDeleteComment, failSlowly, removedByDelete, replaceById, toggleCommentLike } from "./post-utils"
 
 type Kind = "post" | "reel"
@@ -82,12 +86,40 @@ export function CommentsPanel({
   // Replies the viewer just wrote, shown under their parent before/while the replies list loads
   const [myReplies, setMyReplies] = useState<Record<string, CommentResponse[]>>({})
   const [openReplies, setOpenReplies] = useState<Record<string, boolean>>({})
+  const { mutate } = useSWRConfig()
+  // Live: someone else commented while this panel is open → insert it (or its reply) in place
+  const sending = useRef(0)
+  const mine = useRef(new Set<string>())
+  const [arrived, setArrived] = useState<Set<string>>(() => new Set())
+  useRealtime("posts", (e) => {
+    if (e.type !== "new_comment" || e.targetType !== kind || e.id !== targetId) return
+    if (mine.current.has(e.commentId) || sending.current > 0) return
+    if (e.parentId) {
+      const parentId = e.parentId
+      list.update((items) => items.map((c) => (c.id === parentId ? { ...c, replyCount: c.replyCount + 1 } : c)))
+      onCountChange?.(1)
+      // Only that thread, and only if it is open
+      if (openReplies[parentId]) void mutate(listKey(keys.replies(parentId)))
+      return
+    }
+    if (list.items.some((c) => c.id === e.commentId)) return
+    fetchComments(kind, targetId, null)
+      .then((page) => {
+        const c = page.items.find((x) => x.id === e.commentId)
+        if (!c || c.isMine) return
+        setArrived((s) => new Set(s).add(c.id))
+        list.update((items) => (items.some((x) => x.id === c.id) ? items : [c, ...items]))
+        onCountChange?.(1)
+      })
+      .catch(() => {})
+  })
 
   async function submit(text: string): Promise<boolean> {
     if (!me) return false
     const parent = replyTo
     const draft = draftComment(me, text, parent?.id ?? null, ownsContent)
     onCountChange?.(1)
+    sending.current += 1
     if (parent) {
       setMyReplies((r) => ({ ...r, [parent.id]: [...(r[parent.id] ?? []), draft] }))
       setOpenReplies((o) => ({ ...o, [parent.id]: true }))
@@ -98,13 +130,16 @@ export function CommentsPanel({
     }
     try {
       const saved = await failSlowly(() => sendComment(kind, targetId, text, parent?.id))
+      mine.current.add(saved.id)
       if (parent) {
         setMyReplies((r) => ({ ...r, [parent.id]: (r[parent.id] ?? []).map((c) => (c.id === draft.id ? saved : c)) }))
       } else {
         list.update((items) => items.map((c) => (c.id === draft.id ? saved : c)))
       }
+      sending.current -= 1
       return true
     } catch (e) {
+      sending.current -= 1
       onCountChange?.(-1)
       if (parent) {
         setMyReplies((r) => ({ ...r, [parent.id]: (r[parent.id] ?? []).filter((c) => c.id !== draft.id) }))
@@ -156,6 +191,7 @@ export function CommentsPanel({
             <CommentItem
               key={c.id}
               comment={c}
+              arrived={arrived.has(c.id)}
               ownsContent={ownsContent}
               style={staggerStyle(i, firstLoad)}
               onChange={(next) => list.update((items) => replaceById(items, next))}
@@ -177,7 +213,7 @@ export function CommentsPanel({
           ))}
         </ul>
       )}
-      <ListFooter list={list} />
+      <ListFooter list={list} skeleton={<CommentsSkeleton count={1} />} />
       {commentsEnabled ? (
         <CommentComposer
           me={me}
@@ -280,6 +316,7 @@ function CommentItem({
   onDeleted,
   onReply,
   children,
+  arrived = false,
 }: {
   comment: CommentResponse
   nested?: boolean
@@ -289,6 +326,8 @@ function CommentItem({
   onDeleted: (c: CommentResponse) => void
   onReply?: (c: CommentResponse) => void
   children?: React.ReactNode
+  /** Came in live from someone else: bubble in */
+  arrived?: boolean
 }) {
   const { t, locale } = useLocale()
   const gate = useAuthGate()
@@ -339,7 +378,7 @@ function CommentItem({
   return (
     <li
       style={style}
-      className={cn("collapsible", style && "animate-enter stagger", pending && "animate-bubble-in")}
+      className={cn("collapsible", style && "animate-enter stagger", (pending || arrived) && "animate-bubble-in")}
       data-collapsed={removing}
     >
       <div className={cn("flex min-h-0 gap-3 overflow-hidden", nested && "ml-1")}>
@@ -560,21 +599,5 @@ export function CommentComposer({
         </label>
       </div>
     </form>
-  )
-}
-
-function CommentsSkeleton() {
-  return (
-    <div className="flex flex-col gap-4" aria-busy="true">
-      {Array.from({ length: 4 }, (_, i) => (
-        <div key={i} className="flex gap-3">
-          <Skeleton className="size-10 shrink-0 rounded-full" />
-          <div className="flex flex-1 flex-col gap-2">
-            <Skeleton className="h-16 w-full max-w-[85%] rounded-[18px]" />
-            <Skeleton className="h-3 w-24 rounded-full" />
-          </div>
-        </div>
-      ))}
-    </div>
   )
 }

@@ -1,53 +1,55 @@
 "use client"
 
 /**
- * Guest browsing (/guest): public feed (GET /feed/public, no token) inside the same 3-column shell.
- * Signed-in visitors are sent to /home. Every action that needs an account opens the join prompt.
+ * Guest browsing (/guest): the public feed (GET /feed/public, no token) inside the normal app shell, so a
+ * guest sees the same frame here as on /events, /post or /u (the shell switches the nav to its guest mode,
+ * and the app gate wraps the page in <GuestGate> for the join prompts).
+ * Members never see this page: while the session restores the gate shows the feed skeleton, and once it's
+ * ready they're sent to /home — nothing guest-only is rendered for them in between.
  */
 import { useEffect } from "react"
-import { usePathname, useRouter } from "next/navigation"
+import { useRouter } from "next/navigation"
 
 import { HomeFeed } from "@/components/feed/feed-view"
-import { GuestGate } from "@/components/guest/guest-gate"
-import { GuestMobileHeader, GuestSidebar } from "@/components/guest/guest-shell"
-import { GuestMobileNav } from "@/components/layout/mobile-nav"
+import { GuestMobileHeader } from "@/components/guest/guest-shell"
 import { PageWithRail } from "@/components/layout/page-columns"
 import { JoinCard } from "@/components/layout/right-rail"
+import { RouteSkeleton } from "@/components/layout/route-skeleton"
 import { useSession } from "@/lib/auth/session"
 import { useLocale } from "@/lib/i18n/locale"
 
 export function GuestExplore() {
   const { status } = useSession()
   const router = useRouter()
-  const { t } = useLocale()
-  const pathname = usePathname()
+  const { t, locale } = useLocale()
   useEffect(() => {
     if (status === "ready") router.replace("/home")
   }, [status, router])
 
+  if (status !== "signed-out") return <RouteSkeleton pathname="/home" />
+
   return (
-    <GuestGate>
-      <div className="flex min-h-dvh bg-background">
-        <GuestSidebar />
-        <div className="min-w-0 flex-1 pb-28 md:pb-0">
-          <GuestMobileHeader />
-          <PageWithRail>
-            <div id="main" className="flex flex-col gap-5">
-              <header>
-                <h1 className="text-h1 text-foreground">{t({ en: "Explore Zolie", km: "រុករក Zolie" })}</h1>
-                <p className="text-body-m text-muted-foreground">
-                  {t({ en: "You’re browsing as a guest", km: "អ្នកកំពុងមើលជាភ្ញៀវ" })}
-                </p>
-              </header>
-              <div className="xl:hidden">
-                <JoinCard />
-              </div>
-              <HomeFeed mode="public" />
-            </div>
-          </PageWithRail>
+    <>
+      <GuestMobileHeader />
+      <PageWithRail>
+        <div className="flex flex-col gap-5">
+          <header>
+            <h1 lang={locale} className="text-h2 text-foreground md:text-h1">
+              {t({ en: "Explore Zolie", km: "រុករក Zolie" })}
+            </h1>
+            <p lang={locale} className="text-body-m text-muted-foreground">
+              {t({
+                en: "What people across Cambodia are sharing right now",
+                km: "អ្វីដែលមនុស្សទូទាំងកម្ពុជាកំពុងចែករំលែកឥឡូវនេះ",
+              })}
+            </p>
+          </header>
+          <div className="xl:hidden">
+            <JoinCard />
+          </div>
+          <HomeFeed mode="public" />
         </div>
-      </div>
-      <GuestMobileNav pathname={pathname} />
-    </GuestGate>
+      </PageWithRail>
+    </>
   )
 }

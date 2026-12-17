@@ -1,13 +1,16 @@
 "use client"
 
 import { forwardRef, useId, useState } from "react"
-import { Eye, EyeOff, type LucideIcon } from "lucide-react"
+import { Check, Eye, EyeOff, type LucideIcon } from "lucide-react"
 import { cn } from "@/lib/utils"
 
 import { Button } from "@/components/ui/button"
 import { useHydrated } from "@/hooks/use-hydrated"
+import { useLocale } from "@/lib/i18n/locale"
 
 import { InputOTP, InputOTPGroup, InputOTPSlot } from "@/components/ui/input-otp"
+
+import a from "./auth.module.css"
 
 /** Text field with label, leading icon, hint/error (Figma: Input — Default/Focus/Filled/Error). */
 export const TextField = forwardRef<
@@ -32,13 +35,18 @@ export const TextField = forwardRef<
       </label>
       <div
         className={cn(
-          "flex h-12 items-center gap-2.5 rounded-md border bg-subtle px-4 transition-[border-color,box-shadow,background-color] focus-within:bg-surface",
+          "group/field flex h-12 items-center gap-2.5 rounded-md border bg-subtle px-4 transition-[border-color,box-shadow,background-color] focus-within:bg-surface",
           error
             ? "border-danger focus-within:shadow-[0_0_0_4px_rgb(220_38_38/0.18)]"
             : "border-line focus-within:border-primary focus-within:shadow-focus",
         )}
       >
-        {Icon && <Icon className="size-5 shrink-0 text-muted-foreground" aria-hidden="true" />}
+        {Icon && (
+          <Icon
+            className="size-5 shrink-0 text-muted-foreground transition-colors duration-standard group-focus-within/field:text-brand-text"
+            aria-hidden="true"
+          />
+        )}
         <input
           ref={ref}
           id={fieldId}
@@ -70,6 +78,7 @@ export const PasswordField = forwardRef<
   HTMLInputElement,
   Omit<React.ComponentProps<typeof TextField>, "type" | "trailing">
 >(function PasswordField(props, ref) {
+  const { t } = useLocale()
   const [show, setShow] = useState(false)
   return (
     <TextField
@@ -80,11 +89,13 @@ export const PasswordField = forwardRef<
         <button
           type="button"
           onClick={() => setShow((s) => !s)}
-          aria-label={show ? "Hide password" : "Show password"}
+          aria-label={
+            show ? t({ en: "Hide password", km: "លាក់ពាក្យសម្ងាត់" }) : t({ en: "Show password", km: "បង្ហាញពាក្យសម្ងាត់" })
+          }
           aria-pressed={show}
           className="flex size-8 items-center justify-center rounded-full text-muted-foreground outline-none hover:text-foreground focus-visible:shadow-focus"
         >
-          {show ? <EyeOff className="size-5" /> : <Eye className="size-5" />}
+          {show ? <EyeOff className="size-5 animate-pop" /> : <Eye className="size-5 animate-pop" />}
         </button>
       }
     />
@@ -101,23 +112,37 @@ export function passwordStrength(pw: string) {
   return s
 }
 
+const STRENGTH = [
+  { en: "Too short", km: "ខ្លីពេក" },
+  { en: "Weak", km: "ខ្សោយ" },
+  { en: "Okay", km: "មធ្យម" },
+  { en: "Good", km: "ល្អ" },
+  { en: "Strong", km: "ខ្លាំង" },
+]
+
+/** Four segments that fill in (scaleX) as the password gets stronger; the label ticks when the level changes. */
 export function StrengthMeter({ value }: { value: string }) {
+  const { t, locale } = useLocale()
   if (!value) return null
   const s = passwordStrength(value)
-  const label = ["Too short", "Weak", "Okay", "Good", "Strong"][s]
+  const good = s >= 3
   return (
     <div className="-mt-1 flex items-center gap-2" aria-live="polite">
       <div className="flex flex-1 gap-1">
         {[0, 1, 2, 3].map((i) => (
-          <span
-            key={i}
-            className={cn("h-1 flex-1 rounded-full", i < s ? (s >= 3 ? "bg-success" : "bg-sun") : "bg-subtle")}
-          />
+          <span key={i} className="relative h-1 flex-1 overflow-hidden rounded-full bg-subtle">
+            <span
+              className={cn("absolute inset-0 rounded-full", a.meterFill, good ? "bg-success" : "bg-sun")}
+              style={{ transform: i < s ? "scaleX(1)" : "scaleX(0)", transitionDelay: `${i * 50}ms` }}
+            />
+          </span>
         ))}
       </div>
-      <span className={cn("text-caption", s >= 3 ? "text-success" : "text-warning")}>
-        {label}
-        {value.length >= 12 ? " · 12+ characters" : ""}
+      <span lang={locale} className={cn("overflow-hidden text-caption", good ? "text-success" : "text-warning")}>
+        <span key={s} className={a.tick}>
+          {t(STRENGTH[s])}
+        </span>
+        {value.length >= 12 ? t({ en: " · 12+ characters", km: " · ១២+ តួអក្សរ" }) : ""}
       </span>
     </div>
   )
@@ -128,42 +153,62 @@ export function CodeInput({
   value,
   onChange,
   error,
+  success,
   onComplete,
   autoFocus = true,
 }: {
   value: string
   onChange: (v: string) => void
   error?: boolean
+  /** the code was accepted: boxes turn green and a check pops in */
+  success?: boolean
   onComplete?: (v: string) => void
   autoFocus?: boolean
 }) {
   return (
-    <InputOTP
-      maxLength={6}
-      value={value}
-      onChange={onChange}
-      onComplete={onComplete}
-      inputMode="numeric"
-      pattern="^[0-9]*$"
-      autoFocus={autoFocus}
-      aria-label="6-digit code"
-    >
-      <InputOTPGroup className="gap-2 sm:gap-2.5">
-        {Array.from({ length: 6 }, (_, i) => (
-          <InputOTPSlot
-            key={i}
-            index={i}
-            aria-invalid={error || undefined}
-            className={cn(
-              "h-[60px] w-[44px] rounded-[14px] border border-line bg-subtle text-[24px] font-bold text-foreground sm:w-[52px]",
-              "first:rounded-[14px] first:border-l last:rounded-[14px]",
-              "data-[active=true]:border-2 data-[active=true]:border-primary data-[active=true]:bg-surface data-[active=true]:ring-0",
-              error && "border-danger bg-danger-soft text-danger",
-            )}
-          />
-        ))}
-      </InputOTPGroup>
-    </InputOTP>
+    <div className="relative w-fit">
+      <InputOTP
+        maxLength={6}
+        value={value}
+        onChange={onChange}
+        onComplete={onComplete}
+        inputMode="numeric"
+        pattern="^[0-9]*$"
+        autoFocus={autoFocus}
+        aria-label="6-digit code"
+      >
+        {/* a wrong code shakes the row once (the class is added each time the error appears) */}
+        <InputOTPGroup className={cn("gap-2 sm:gap-2.5", error && a.shake)}>
+          {Array.from({ length: 6 }, (_, i) => (
+            <InputOTPSlot
+              // re-mount a box when its digit changes, so the pop plays for every digit typed
+              key={`${i}-${value[i] ?? ""}`}
+              index={i}
+              aria-invalid={error || undefined}
+              className={cn(
+                "h-[60px] w-[44px] rounded-[14px] border border-line bg-subtle text-[24px] font-bold text-foreground sm:w-[52px]",
+                "first:rounded-[14px] first:border-l last:rounded-[14px]",
+                "data-[active=true]:border-2 data-[active=true]:border-primary data-[active=true]:bg-surface data-[active=true]:ring-0",
+                value[i] && a.otpPop,
+                error && "border-danger bg-danger-soft text-danger",
+                success && "border-success bg-success-soft text-success",
+              )}
+            />
+          ))}
+        </InputOTPGroup>
+      </InputOTP>
+      {success && (
+        <span
+          aria-hidden="true"
+          className={cn(
+            "absolute -top-2.5 -right-2.5 flex size-7 items-center justify-center rounded-full bg-success text-white shadow-md",
+            a.successBadge,
+          )}
+        >
+          <Check className="size-4" strokeWidth={3} />
+        </span>
+      )}
+    </div>
   )
 }
 
@@ -205,7 +250,8 @@ export function GoogleMark() {
  * Submit button that stays disabled until React has hydrated, so a fast click can never fall
  * back to the browser's native form submit (which would reload the page with the fields).
  */
-export function SubmitButton({ disabled, ...props }: React.ComponentProps<typeof Button>) {
+export function SubmitButton({ disabled, className, ...props }: React.ComponentProps<typeof Button>) {
   const hydrated = useHydrated()
-  return <Button type="submit" disabled={!hydrated || disabled} {...props} />
+  // a.submit: sheen on hover, and the busy spinner sits at the left edge so the label never shifts
+  return <Button type="submit" disabled={!hydrated || disabled} className={cn(a.submit, className)} {...props} />
 }

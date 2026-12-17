@@ -11,7 +11,7 @@ import { useSyncExternalStore } from "react"
 
 type Listener = () => void
 
-class Store<T> {
+export class Store<T> {
   private value: T
   private listeners = new Set<Listener>()
   constructor(initial: T) {
@@ -30,7 +30,7 @@ class Store<T> {
   }
 }
 
-function useStore<T, S>(store: Store<T>, select: (v: T) => S): S {
+export function useStore<T, S>(store: Store<T>, select: (v: T) => S): S {
   return useSyncExternalStore(
     store.subscribe,
     () => select(store.get()),

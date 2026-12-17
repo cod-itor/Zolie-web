@@ -11,7 +11,7 @@ import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { useSWRConfig } from "swr"
 import { toast } from "sonner"
-import { ArrowLeft, Ellipsis, FolderOpen, Loader2, Pencil, Plus, Trash2, X } from "lucide-react"
+import { ArrowLeft, Bookmark, Ellipsis, FolderOpen, Loader2, Pencil, Plus, Trash2, X } from "lucide-react"
 
 import { MobileHeader } from "@/components/layout/mobile-header"
 import { EmptyState } from "@/components/shared/bits"
@@ -28,7 +28,9 @@ import { useMaybeMe } from "@/lib/auth/session"
 import { useLocale } from "@/lib/i18n/locale"
 import type { CollectionResponse } from "@/types/api"
 
+import { CollectionSkeleton, TileGridSkeleton, TileRowSkeleton } from "./page-skeletons"
 import { PostTile, ReelTile } from "./profile-grid"
+import { SavedGrid } from "./saved-grid"
 import {
   accountKeys,
   bumpCollection,
@@ -68,8 +70,27 @@ export function CollectionsGrid({ username }: { username: string }) {
   return (
     <>
       <ul className="mt-4 grid grid-cols-2 gap-3 md:grid-cols-4">
+        {/* Saved = the default collection (everything you bookmark), always first */}
+        <li className={firstLoad ? "animate-enter stagger" : undefined}>
+          <Link
+            href={`/u/${username}/collections/saved`}
+            className="group block rounded-[20px] outline-none focus-visible:shadow-focus"
+          >
+            <span className="flex aspect-square items-center justify-center rounded-[20px] bg-brand-soft text-brand-text transition-transform duration-standard ease-enter group-hover:scale-[1.02]">
+              <Bookmark className="size-9" aria-hidden="true" />
+            </span>
+            <span className="mt-2 block truncate text-title-s">{t({ en: "Saved", km: "បានរក្សាទុក" })}</span>
+            <span className="block text-caption text-faint" lang={locale}>
+              {t({ en: "Everything you save", km: "អ្វីៗដែលអ្នករក្សាទុក" })}
+            </span>
+          </Link>
+        </li>
         {data?.map((c, i) => (
-          <li key={c.id} style={staggerStyle(i, firstLoad)} className={firstLoad ? "animate-enter stagger" : undefined}>
+          <li
+            key={c.id}
+            style={staggerStyle(i + 1, firstLoad)}
+            className={firstLoad ? "animate-enter stagger" : undefined}
+          >
             <Link
               href={`/u/${username}/collections/${c.id}`}
               className="group block rounded-[20px] outline-none focus-visible:shadow-focus"
@@ -82,7 +103,9 @@ export function CollectionsGrid({ username }: { username: string }) {
               </span>
               <span className="mt-2 block truncate text-title-s">{c.name}</span>
               <span className="block text-caption text-faint" lang={locale}>
-                {t({ en: `${c.itemCount} saved`, km: `បានរក្សាទុក ${c.itemCount}` })}
+                {c.itemCount > 0
+                  ? t({ en: `${c.itemCount} saved`, km: `បានរក្សាទុក ${c.itemCount}` })
+                  : t({ en: "Empty", km: "ទទេ" })}
               </span>
             </Link>
           </li>
@@ -253,6 +276,9 @@ export function CollectionDetail({ id, username }: { id: string; username: strin
     })
   }
 
+  // Nothing cached yet → the same full-page skeleton the app gate shows (no jump on hand-over)
+  if (collections.isLoading && !collections.data && list.isLoading) return <CollectionSkeleton />
+
   return (
     <>
       <MobileHeader title={collection?.name ?? t({ en: "Collection", km: "បណ្តុំ" })} backHref={back} />
@@ -269,13 +295,19 @@ export function CollectionDetail({ id, username }: { id: string; username: strin
                 <h1 className="truncate text-h2">{collection.name}</h1>
                 <p className="text-caption text-faint" lang={locale}>
                   {t({
-                    en: `${collection.itemCount} saved · only you can see this`,
-                    km: `បានរក្សាទុក ${collection.itemCount} · មានតែអ្នកឃើញ`,
+                    en:
+                      collection.itemCount > 0
+                        ? `${collection.itemCount} saved · only you can see this`
+                        : "Only you can see this",
+                    km: collection.itemCount > 0 ? `បានរក្សាទុក ${collection.itemCount} · មានតែអ្នកឃើញ` : "មានតែអ្នកឃើញ",
                   })}
                 </p>
               </>
             ) : collections.isLoading ? (
-              <Skeleton className="h-8 w-48 rounded-full" />
+              <div className="flex flex-col gap-1.5">
+                <Skeleton className="h-8 w-48 rounded-full" />
+                <Skeleton className="h-4 w-56 rounded-full" />
+              </div>
             ) : (
               <h1 className="text-h2">{t({ en: "Collection", km: "បណ្តុំ" })}</h1>
             )}
@@ -305,13 +337,7 @@ export function CollectionDetail({ id, username }: { id: string; username: strin
         </header>
 
         {list.isLoading ? (
-          <ul className="mt-4 grid grid-cols-3 gap-1 md:gap-3" aria-busy="true">
-            {Array.from({ length: 6 }, (_, i) => (
-              <li key={i}>
-                <Skeleton className="aspect-square rounded-none md:rounded-[16px]" />
-              </li>
-            ))}
-          </ul>
+          <TileGridSkeleton count={6} />
         ) : list.error && entries.length === 0 ? (
           <InlineError className="mt-4" error={list.error} onRetry={() => void list.refresh()} />
         ) : entries.length === 0 ? (
@@ -369,7 +395,7 @@ export function CollectionDetail({ id, username }: { id: string; username: strin
                 )
               })}
             </ul>
-            <ListFooter list={list} />
+            <ListFooter list={list} skeleton={<TileRowSkeleton />} />
           </>
         )}
       </main>
@@ -432,6 +458,32 @@ export function CollectionDetail({ id, username }: { id: string; username: strin
           </DialogFooter>
         </DialogContent>
       </Dialog>
+    </>
+  )
+}
+
+/** /u/{me}/collections/saved — the default collection: everything bookmarked (GET /me/saved). */
+export function SavedCollection({ username }: { username: string }) {
+  const { t, locale } = useLocale()
+  const me = useMaybeMe()
+  const back = `/u/${me?.username ?? username}/collections`
+  return (
+    <>
+      <MobileHeader title={t({ en: "Saved", km: "បានរក្សាទុក" })} backHref={back} />
+      <main className="mx-auto max-w-[834px] px-4 pt-2 pb-12 md:px-0 md:pt-8">
+        <header className="flex items-center gap-2">
+          <Button variant="ghost" size="icon" className="press max-md:hidden" asChild>
+            <Link href={back} aria-label={t({ en: "Back to collections", km: "ត្រឡប់ទៅបណ្តុំ" })}>
+              <ArrowLeft />
+            </Link>
+          </Button>
+          <div className="min-w-0 flex-1" lang={locale}>
+            <h1 className="truncate text-h2">{t({ en: "Saved", km: "បានរក្សាទុក" })}</h1>
+            <p className="text-caption text-faint">{t({ en: "Only you can see this", km: "មានតែអ្នកឃើញ" })}</p>
+          </div>
+        </header>
+        <SavedGrid />
+      </main>
     </>
   )
 }

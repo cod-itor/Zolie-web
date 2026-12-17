@@ -85,7 +85,7 @@ function TagPosts({ tag }: { tag: string }) {
   return (
     <>
       <PostGrid posts={list.items} firstLoad={firstLoad} />
-      <ListFooter list={list} />
+      <ListFooter list={list} skeleton={<GridSkeleton count={3} />} />
     </>
   )
 }
@@ -103,7 +103,7 @@ function TagClips({ tag }: { tag: string }) {
   return (
     <>
       <ReelGrid reels={list.items} firstLoad={firstLoad} />
-      <ListFooter list={list} />
+      <ListFooter list={list} skeleton={<GridSkeleton count={4} tall />} />
     </>
   )
 }

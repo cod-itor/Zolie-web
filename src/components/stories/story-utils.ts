@@ -157,3 +157,124 @@ export function storyKind(
   if (s.media) return s.media.kind === "video" ? "video" : "image"
   return "text"
 }
+
+// ── Live updates (`stories` events) ──
+
+/** A new story arrived: bump that person's ring (unseen unless it's mine) or add a new ring. */
+export function ringsAfterNewStory(
+  rings: StoryRingResponse[],
+  story: Pick<StoryResponse, "author" | "audience">,
+  meId: string | null | undefined,
+): StoryRingResponse[] {
+  const mine = story.author.id === meId
+  const cf = story.audience === "close_friends"
+  if (rings.some((r) => r.user.id === story.author.id)) {
+    return rings.map((r) =>
+      r.user.id === story.author.id
+        ? {
+            ...r,
+            storyCount: r.storyCount + 1,
+            hasUnseen: mine ? r.hasUnseen : true,
+            isCloseFriends: r.isCloseFriends || cf,
+          }
+        : r,
+    )
+  }
+  return [...rings, { user: story.author, hasUnseen: !mine, isCloseFriends: cf, storyCount: 1 }]
+}
+
+/**
+ * A story was removed. With the person's cached stories (after removal) the ring is exact;
+ * without them the count just goes down by one. The ring disappears at zero.
+ */
+export function ringsAfterRemoved(
+  rings: StoryRingResponse[],
+  authorId: string,
+  remaining?: Pick<StoryResponse, "seen" | "audience">[] | null,
+): StoryRingResponse[] {
+  return rings.flatMap((r) => {
+    if (r.user.id !== authorId) return [r]
+    const count = remaining ? remaining.length : r.storyCount - 1
+    if (count <= 0) return []
+    return [
+      remaining
+        ? {
+            ...r,
+            storyCount: count,
+            hasUnseen: r.hasUnseen && remaining.some((s) => !s.seen),
+            isCloseFriends: remaining.some((s) => s.audience === "close_friends"),
+          }
+        : { ...r, storyCount: count },
+    ]
+  })
+}
+
+// ── Story editor overlays (text + pen), baked into the photo on publish ──
+
+export const STORY_FONTS = [
+  { id: "modern", label: "Aa", family: "var(--font-jakarta)", weight: 800, style: "normal" },
+  { id: "khmer", label: "អក", family: "var(--font-kantumruy)", weight: 700, style: "normal" },
+  { id: "display", label: "អក្សរ", family: "var(--font-koulen)", weight: 400, style: "normal" },
+  { id: "serif", label: "Aa", family: "Georgia, 'Times New Roman', serif", weight: 700, style: "italic" },
+  { id: "mono", label: "Aa", family: "ui-monospace, SFMono-Regular, Menlo, monospace", weight: 700, style: "normal" },
+] as const
+export type StoryFontId = (typeof STORY_FONTS)[number]["id"]
+export const storyFont = (id: StoryFontId) => STORY_FONTS.find((f) => f.id === id) ?? STORY_FONTS[0]
+
+export const STORY_COLORS = ["#ffffff", "#0d0620", "#f5a524", "#f43f6e", "#7b2ff2", "#22c55e", "#3b82f6"] as const
+export const PEN_SIZES = [0.008, 0.016, 0.03] as const
+
+/** Positions are 0–1 of the 9:16 frame; `size` is the font size as a fraction of the frame width. */
+export type TextOverlay = {
+  id: string
+  text: string
+  font: StoryFontId
+  color: string
+  pill: boolean
+  x: number
+  y: number
+  size: number
+  rotation: number
+}
+/** Points are 0–1 of the frame; `size` is the line width as a fraction of the frame width. */
+export type PenStroke = { color: string; size: number; points: [number, number][] }
+
+export const TEXT_SIZE = { min: 0.04, max: 0.2, initial: 0.08 }
+
+export const newTextOverlay = (id: string, index: number): TextOverlay => ({
+  id,
+  text: "",
+  font: "modern",
+  color: "#ffffff",
+  pill: false,
+  x: 0.5,
+  y: [0.3, 0.45, 0.2, 0.55][index % 4],
+  size: TEXT_SIZE.initial,
+  rotation: 0,
+})
+
+/** Text colour on a pill: dark text on light pills and the other way round. */
+export function pillColors(color: string): { bg: string; fg: string } {
+  const hex = color.replace("#", "")
+  const [r, g, b] = [0, 2, 4].map((i) => parseInt(hex.slice(i, i + 2), 16))
+  const light = 0.299 * r + 0.587 * g + 0.114 * b > 160
+  return { bg: color, fg: light ? "#0d0620" : "#ffffff" }
+}
+
+/** Two-finger gesture: scale by the distance ratio, rotate by the angle change (degrees). */
+export function pinch(
+  start: { dist: number; angle: number; size: number; rotation: number },
+  now: { dist: number; angle: number },
+): { size: number; rotation: number } {
+  const ratio = start.dist > 0 ? now.dist / start.dist : 1
+  const size = Math.min(TEXT_SIZE.max, Math.max(TEXT_SIZE.min, start.size * ratio))
+  let rotation = start.rotation + ((now.angle - start.angle) * 180) / Math.PI
+  rotation = ((((rotation + 180) % 360) + 360) % 360) - 180
+  return { size, rotation: Math.round(rotation) }
+}
+
+/** Output frame for baked stories: 9:16, ≤ 2048 px tall, never larger than needed. */
+export function bakeSize(imgW: number, imgH: number): { w: number; h: number } {
+  const h = Math.min(1920, Math.max(640, Math.round(Math.min(imgH, (imgW * 16) / 9))))
+  return { w: Math.round((h * 9) / 16), h }
+}

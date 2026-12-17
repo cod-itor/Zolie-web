@@ -9,6 +9,7 @@
  * The new post goes straight to the top of the home feed.
  */
 import { useEffect, useRef, useState } from "react"
+import dynamic from "next/dynamic"
 import Image from "next/image"
 import { useRouter } from "next/navigation"
 import {
@@ -18,6 +19,7 @@ import {
   Image as ImageIcon,
   LayoutGrid,
   Loader2,
+  SlidersHorizontal,
   Music,
   Plus,
   RotateCcw,
@@ -37,6 +39,7 @@ import { api, errorMessage } from "@/lib/api"
 import { newClientId } from "@/lib/api/optimistic"
 import { UPLOAD_LIMITS } from "@/lib/api/config"
 import { kindOf, uploadMedia } from "@/lib/api/upload"
+import { DEFAULT_EDITS, renderEdited, type PhotoEdits } from "@/lib/media-edit"
 import { useMaybeMe } from "@/lib/auth/session"
 import { duration } from "@/lib/format"
 import { useLocale, type Copy } from "@/lib/i18n/locale"
@@ -83,13 +86,25 @@ const SIZE_LIMIT: Record<MediaKind, { bytes: number; message: Copy }> = {
   },
 }
 
+// The photo editor loads only when someone opens it
+const PhotoEditor = dynamic(() => import("@/components/media-editor/photo-editor").then((m) => m.PhotoEditor), {
+  ssr: false,
+})
+
 interface Upload {
   key: string
+  /** The file that gets uploaded (for photos: the rendered copy) */
   file: File
+  /** Photos: the untouched original, kept until the post is shared */
+  original?: File
+  edits?: PhotoEdits
+  /** Edits the current `file` was rendered with (JSON), to skip re-rendering unchanged photos */
+  renderedWith?: string
   preview: string
   kind: MediaKind
   progress: number
-  status: "uploading" | "done" | "error"
+  /** editing = picked, waiting for the editor; rendering = baking the edits before upload */
+  status: "editing" | "rendering" | "uploading" | "done" | "error"
   mediaId?: string
   durationMs?: number
   error?: string
@@ -190,6 +205,79 @@ export function CreatePostForm({
     start(next)
   }
 
+  // ── Photo editor ────────────────────────────────────────────────
+  const [editorOpen, setEditorOpen] = useState(false)
+  const [editorIndex, setEditorIndex] = useState(0)
+  const editorSnapshot = useRef<Upload[]>([])
+  const editorItems = uploads.map((u) => ({ id: u.key, file: u.original ?? u.file }))
+  const editorEdits = Object.fromEntries(
+    uploads.filter((u) => u.kind === "image").map((u) => [u.key, u.edits ?? DEFAULT_EDITS]),
+  )
+
+  function openEditor(at = 0) {
+    editorSnapshot.current = uploads
+    setEditorIndex(at)
+    setEditorOpen(true)
+  }
+
+  /** Throw away uploads that are no longer in the list (cancel their upload, free their preview). */
+  function release(list: Upload[]) {
+    list.forEach((u) => {
+      if (u.status === "uploading") u.ctrl.abort()
+      URL.revokeObjectURL(u.preview)
+    })
+  }
+
+  function cancelEditor() {
+    setEditorOpen(false)
+    // Photos picked but never confirmed go away; the rest returns to how it was before the editor opened
+    const before = editorSnapshot.current
+    const keep = new Set(before.map((u) => u.key))
+    release(uploadsRef.current.filter((u) => !keep.has(u.key)))
+    setUploads(before)
+  }
+
+  function onEditorItems(items: { id: string }[]) {
+    setUploads((list) => items.map((it) => list.find((u) => u.key === it.id)).filter((u): u is Upload => !!u))
+  }
+
+  function onEditorEdits(next: Record<string, PhotoEdits>) {
+    setUploads((list) => list.map((u) => (next[u.key] ? { ...u, edits: next[u.key] } : u)))
+  }
+
+  /** Bake each photo's edits (EXIF orientation, metadata/GPS stripped, ≤ 2048 px), then upload. */
+  async function finishEditor() {
+    setEditorOpen(false)
+    const now = new Set(uploadsRef.current.map((u) => u.key))
+    release(editorSnapshot.current.filter((u) => !now.has(u.key)))
+    for (const u of uploadsRef.current) {
+      if (u.kind !== "image" || !u.original) continue
+      const edits = u.edits ?? DEFAULT_EDITS
+      const sig = JSON.stringify(edits)
+      if (u.renderedWith === sig && u.status !== "editing") continue
+      if (u.status === "uploading") u.ctrl.abort()
+      patch(u.key, { status: "rendering", progress: 0, mediaId: undefined, error: undefined })
+      try {
+        const file = await renderEdited(u.original, edits)
+        const next: Upload = {
+          ...u,
+          file,
+          preview: URL.createObjectURL(file),
+          renderedWith: sig,
+          status: "uploading",
+          progress: 0,
+          mediaId: undefined,
+          ctrl: new AbortController(),
+        }
+        URL.revokeObjectURL(u.preview)
+        setUploads((list) => list.map((x) => (x.key === u.key ? { ...next, edits: x.edits } : x)))
+        start(next)
+      } catch (e) {
+        patch(u.key, { status: "error", error: errorMessage(e, locale) })
+      }
+    }
+  }
+
   function addFiles(files: FileList | File[] | null) {
     if (!files) return
     const picked = Array.from(files)
@@ -213,17 +301,33 @@ export function CreatePostForm({
     if (fits.length > room && rule.max > 1) {
       toast(t({ en: `Up to ${rule.max} items per post`, km: `រហូតដល់ ${rule.max} ក្នុងមួយការបង្ហោះ` }))
     }
-    const next: Upload[] = fits.slice(0, Math.max(0, room)).map((file) => ({
-      key: newClientId(),
-      file,
-      preview: URL.createObjectURL(file),
-      kind: kindOf(file)!,
-      progress: 0,
-      status: "uploading",
-      ctrl: new AbortController(),
-    }))
+    const next: Upload[] = fits.slice(0, Math.max(0, room)).map((file) => {
+      const kind = kindOf(file)!
+      // Photos go through the editor first (and are rendered before upload); videos and audio upload now
+      return {
+        key: newClientId(),
+        file,
+        ...(kind === "image" ? { original: file, edits: DEFAULT_EDITS } : {}),
+        preview: URL.createObjectURL(file),
+        kind,
+        progress: 0,
+        status: kind === "image" ? "editing" : "uploading",
+        ctrl: new AbortController(),
+      } satisfies Upload
+    })
+    const all = rule.max === 1 ? next : [...uploads, ...next]
     setUploads((list) => (rule.max === 1 ? next : [...list, ...next]))
-    next.forEach(start)
+    next.filter((u) => u.status === "uploading").forEach(start)
+    if (next.some((u) => u.kind === "image") && !editorOpen) {
+      editorSnapshot.current = rule.max === 1 ? [] : uploads
+      setEditorIndex(
+        Math.max(
+          0,
+          all.findIndex((u) => u.key === next.find((x) => x.kind === "image")?.key),
+        ),
+      )
+      setEditorOpen(true)
+    }
   }
 
   function switchType(next: PostType) {
@@ -266,6 +370,19 @@ export function CreatePostForm({
 
   return (
     <div className={cn("flex flex-col gap-4", className)}>
+      {editorOpen && (
+        <PhotoEditor
+          open={editorOpen}
+          items={editorItems}
+          edits={editorEdits}
+          onEditsChange={onEditorEdits}
+          onItemsChange={type === "carousel" ? onEditorItems : undefined}
+          onAddFiles={type === "carousel" && uploads.length < rule.max ? () => fileRef.current?.click() : undefined}
+          initialIndex={editorIndex}
+          onDone={() => void finishEditor()}
+          onCancel={cancelEditor}
+        />
+      )}
       {/* Author + audience */}
       <div className="flex items-center gap-3">
         <UserAvatar src={me?.avatarUrl} alt="" size={40} />
@@ -387,6 +504,7 @@ export function CreatePostForm({
                   wide={type !== "carousel"}
                   onRemove={discard}
                   onRetry={retry}
+                  onEdit={() => openEditor(i)}
                 />
               ))}
               {type === "carousel" && uploads.length < rule.max && (
@@ -600,12 +718,14 @@ function UploadTile({
   wide,
   onRemove,
   onRetry,
+  onEdit,
 }: {
   upload: Upload
   index: number
   wide: boolean
   onRemove: (u: Upload) => void
   onRetry: (u: Upload) => void
+  onEdit: () => void
 }) {
   const { t, locale } = useLocale()
   const pct = Math.round(u.progress * 100)
@@ -633,6 +753,25 @@ function UploadTile({
         </div>
       )}
 
+      {(u.status === "rendering" || u.status === "editing") && (
+        <div className="absolute inset-x-0 bottom-0 flex items-center gap-2 bg-black/55 px-3 py-2 text-label-s text-white backdrop-blur-sm">
+          <Loader2 className="size-3.5 animate-spin" />
+          <span lang={locale}>
+            {u.status === "rendering"
+              ? t({ en: "Preparing…", km: "កំពុងរៀបចំ…" })
+              : t({ en: "Waiting for edits", km: "រង់ចាំការកែ" })}
+          </span>
+        </div>
+      )}
+      {u.kind === "image" && u.status !== "rendering" && (
+        <button
+          type="button"
+          onClick={onEdit}
+          className="absolute top-2 left-2 flex h-7 press items-center gap-1 rounded-full bg-black/60 px-2.5 text-label-s text-white outline-none focus-visible:shadow-focus"
+        >
+          <SlidersHorizontal className="size-3.5" /> <span lang={locale}>{t({ en: "Edit", km: "កែ" })}</span>
+        </button>
+      )}
       {u.status === "uploading" && (
         <div className="absolute inset-x-0 bottom-0 flex items-center gap-2 bg-black/55 px-3 py-2 text-label-s text-white backdrop-blur-sm">
           <span className="h-1 flex-1 overflow-hidden rounded-full bg-white/30">

@@ -5,6 +5,7 @@
  * state kept in the URL so back/forward and shared links work). With no query it shows trending
  * hashtags (GET /hashtags/trending) and popular places (GET /places/popular).
  */
+import { ChipsSkeleton, RowSkeleton, RowsSkeleton } from "@/components/feed/page-skeletons"
 import { useEffect, useRef, useState } from "react"
 import Link from "next/link"
 import { usePathname, useRouter, useSearchParams } from "next/navigation"
@@ -13,12 +14,11 @@ import { ChevronRight, Hash, Loader2, MapPin, Search, SearchX, TrendingUp, X } f
 import { PostCard } from "@/components/feed/post-card"
 import { replaceById } from "@/components/feed/post-utils"
 import { useDebounced } from "@/components/feed/feed-cache"
-import { PostCardSkeleton } from "@/components/feed/skeletons"
+import { PostCardSkeleton, PostCardSkeletonItem } from "@/components/feed/skeletons"
 import { EmptyState } from "@/components/shared/bits"
 import { InlineError, ListFooter, staggerStyle, useFirstLoad } from "@/components/shared/data-states"
 import { SegmentedTabs } from "@/components/shared/segmented-tabs"
 import { UserAvatar } from "@/components/shared/user-avatar"
-import { Skeleton } from "@/components/ui/skeleton"
 import { api, type SearchResult, type SearchType } from "@/lib/api"
 import { prefetch, useApi, useCursorList } from "@/lib/api/hooks"
 import { keys } from "@/lib/api/keys"
@@ -196,7 +196,18 @@ function Results({ q, type }: { q: string; type: SearchType }) {
           ))}
         </ul>
       )}
-      <ListFooter list={list} />
+      <ListFooter
+        list={list}
+        skeleton={
+          type === "posts" ? (
+            <PostCardSkeletonItem />
+          ) : type === "reels" ? (
+            <GridSkeleton count={4} tall />
+          ) : (
+            <RowSkeleton />
+          )
+        }
+      />
     </>
   )
 }
@@ -282,7 +293,7 @@ function Discover() {
           <TrendingUp className="size-5 text-brand-text" /> {t({ en: "Trending", km: "កំពុងពេញនិយម" })}
         </h2>
         {trending.isLoading ? (
-          <RowsSkeleton bare />
+          <RowsSkeleton bare count={3} />
         ) : trending.error && !trending.data ? (
           <InlineError compact error={trending.error} onRetry={() => void trending.mutate()} className="m-2" />
         ) : (trending.data ?? []).length === 0 ? (
@@ -302,7 +313,7 @@ function Discover() {
           <MapPin className="size-5 text-brand-text" /> {t({ en: "Popular places", km: "ទីកន្លែងពេញនិយម" })}
         </h2>
         {places.isLoading ? (
-          <RowsSkeleton bare />
+          <ChipsSkeleton />
         ) : places.error && !places.data ? (
           <InlineError compact error={places.error} onRetry={() => void places.mutate()} className="m-2" />
         ) : (
@@ -329,27 +340,6 @@ function Discover() {
           </ul>
         )}
       </section>
-    </div>
-  )
-}
-
-function RowsSkeleton({ bare = false }: { bare?: boolean }) {
-  return (
-    <div
-      className={
-        bare ? "flex flex-col gap-1 p-2" : "flex flex-col gap-1 rounded-[24px] border border-line bg-surface p-3"
-      }
-      aria-busy="true"
-    >
-      {Array.from({ length: 5 }, (_, i) => (
-        <div key={i} className="flex items-center gap-3 p-2">
-          <Skeleton className="size-12 rounded-full" />
-          <div className="flex flex-1 flex-col gap-2">
-            <Skeleton className="h-3.5 w-40 rounded-full" />
-            <Skeleton className="h-3 w-24 rounded-full" />
-          </div>
-        </div>
-      ))}
     </div>
   )
 }

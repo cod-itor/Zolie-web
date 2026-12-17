@@ -90,6 +90,24 @@ When no API URL is set, `apiFetch` answers from an in-browser fake backend (`src
 
 Demo things to try: login code — any 6 digits except `000000`; taken usernames on sign-up: `dara.pp`, `malis.m`, `visal.rides`, `zolie`, `admin`; Sneh ← / → / `I`; Clips ↑ / ↓ or J / K; stories ← / → / Space / Esc; `/guest`; `/admin/reports`.
 
+## Data freshness
+
+Stale-while-revalidate everywhere (SWR): cached data shows instantly and refreshes in the background — screens never blank while revalidating (`keepPreviousData`). Defaults in `src/lib/api/hooks.ts`: revalidate on focus (throttled 30 s) and on reconnect, dedupe window 4 s, retry with backoff (never on 4xx).
+
+| Data                                                             | How it stays fresh                                                                                                                                                    |
+| ---------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Messages, read receipts, reactions, typing, conversation changes | Live over STOMP (`/user/queue/*`), written straight into the cache; after a reconnect each cached chat resyncs from its newest page (deduped by id / clientMessageId) |
+| Notifications + unread badge                                     | Live (`/user/queue/notifications` carries the new count); badge fetched once, then every 2 min / on focus                                                             |
+| Feed "new posts"                                                 | Live `feed` events when the backend sends them; otherwise a first-page check every 20 s while the tab is visible                                                      |
+| Post / clip counters, new comments, poll results                 | Live `posts` events for the items on screen (`SEND /app/watch`)                                                                                                       |
+| Story rings                                                      | Live `stories` events (new / removed story)                                                                                                                           |
+| Clip processing → ready                                          | Live `media` event; otherwise poll every 3 s until ready                                                                                                              |
+| Sneh picks and likes-received count                              | Every 60 s while visible, plus live match / intro notifications                                                                                                       |
+| Events list                                                      | Every 5 min while visible; RSVPs update optimistically                                                                                                                |
+| Everything else (profiles, settings, search, places, sounds, …)  | On focus / reconnect and after the person's own writes                                                                                                                |
+
+After every write the cache is updated optimistically (rolled back with a toast on failure), then the affected keys are revalidated so every screen agrees without a reload. Presigned media URLs expire after an hour: an image or video that fails to load refetches its owning item once. Polling stops while the tab is hidden (SWR default), and live event queues are used automatically when the backend supports them (`NEXT_PUBLIC_LIVE_EVENTS=auto|on|off`).
+
 ## Folder structure
 
 ```

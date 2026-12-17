@@ -36,16 +36,30 @@ import { errorMessage, hasCode } from "@/lib/api/errors"
 import { useApi, useCursorList, useInvalidate } from "@/lib/api/hooks"
 import { fullNumber } from "@/lib/format"
 import { useLocale } from "@/lib/i18n/locale"
+import { cn } from "@/lib/utils"
 import type { EventResponse, RsvpStatus } from "@/types/api"
 
 import { EventCover, RsvpToggle } from "./event-card"
-import { categoryOf, eventDate, eventKey, fetchEvent, placeName, priceLabel, timeRange } from "./event-utils"
+import {
+  categoryOf,
+  eventDate,
+  eventKey,
+  fetchEvent,
+  placeName,
+  priceLabel,
+  timeRange,
+  BE_FIRST,
+  countsLine,
+} from "./event-utils"
+import { EventDetailBodySkeleton, PersonRowSkeleton } from "./page-skeletons"
 import { useRsvp } from "./use-rsvp"
+import { useEventsLive } from "./use-events-live"
 
 export function EventDetail() {
   const { id } = useParams<{ id: string }>()
   const { t } = useLocale()
   const { data: event, error, mutate } = useApi(eventKey(id), fetchEvent(id))
+  useEventsLive()
 
   if (!event) {
     if (error && hasCode(error, "NOT_FOUND", "FORBIDDEN")) {
@@ -68,7 +82,7 @@ export function EventDetail() {
       )
     }
     if (error) return <InlineError className="mt-6" error={error} onRetry={() => void mutate()} />
-    return <DetailSkeleton />
+    return <EventDetailBodySkeleton />
   }
   return <Detail event={event} onExpired={() => void mutate()} />
 }
@@ -84,9 +98,14 @@ function Detail({ event, onExpired }: { event: EventResponse; onExpired: () => v
 
   return (
     <>
-      <ViewTransition name={`event-cover-${event.id}`} share="morph" default="none">
+      <ViewTransition name={`event-cover-${event.id}`} share={{ tab: "none", default: "morph" }} default="none">
         <div className="relative aspect-[16/9] overflow-hidden rounded-[28px] bg-subtle sm:aspect-[960/380]">
-          <EventCover event={event} priority sizes="(min-width: 960px) 960px, 100vw" onExpired={onExpired} />
+          <EventCover
+            event={event}
+            priority
+            sizes="(min-width: 1024px) 896px, calc(100vw - 32px)"
+            onExpired={onExpired}
+          />
         </div>
       </ViewTransition>
       <div className="mt-4 flex animate-enter flex-wrap gap-2">
@@ -202,16 +221,32 @@ function RsvpPanel({ event }: { event: EventResponse }) {
   return (
     <>
       <aside className="flex animate-enter flex-col gap-4 rounded-[24px] border border-line bg-surface p-5 shadow-sm [animation-delay:120ms] lg:sticky lg:top-7">
-        <dl className="flex gap-6">
-          <Stat value={event.goingCount} label={t({ en: "going", km: "នឹងទៅ" })} />
-          <Stat value={event.interestedCount} label={t({ en: "interested", km: "ចាប់អារម្មណ៍" })} />
-        </dl>
-        <RsvpToggle value={rsvp} onTap={set} size="lg" className="hidden lg:grid" />
-        {rsvp === "going" && (
-          <p lang={locale} className="animate-fade-in text-caption text-success">
-            {t({ en: "You’re going · we’ll remind you before it starts", km: "អ្នកនឹងទៅ · យើងនឹងរំលឹកអ្នក" })}
+        {event.goingCount + event.interestedCount > 0 ? (
+          <dl className="flex gap-6">
+            <Stat value={event.goingCount} label={t({ en: "going", km: "នឹងទៅ" })} />
+            <Stat value={event.interestedCount} label={t({ en: "interested", km: "ចាប់អារម្មណ៍" })} />
+          </dl>
+        ) : (
+          <p lang={locale} className="flex min-h-[52px] items-center text-title-m text-foreground">
+            {t(BE_FIRST)}
           </p>
         )}
+        <RsvpToggle value={rsvp} onTap={set} size="lg" className="hidden lg:grid" />
+        {/* Always present (reserved height) so an RSVP tap never shifts the panel */}
+        <p
+          lang={locale}
+          aria-live="polite"
+          className={cn(
+            "-mt-2 min-h-5 text-caption transition-opacity duration-standard",
+            rsvp === "going" ? "text-success opacity-100" : rsvp ? "text-muted-foreground opacity-100" : "opacity-0",
+          )}
+        >
+          {rsvp === "going"
+            ? t({ en: "You’re going · we’ll remind you before it starts", km: "អ្នកនឹងទៅ · យើងនឹងរំលឹកអ្នក" })
+            : rsvp === "interested"
+              ? t({ en: "Interested · we’ll keep you posted", km: "ចាប់អារម្មណ៍ · យើងនឹងប្រាប់អ្នក" })
+              : "\u00a0"}
+        </p>
         {event.friendsGoingCount > 0 && (
           <div>
             <h3 lang={locale} className="text-title-s">
@@ -259,8 +294,7 @@ function RsvpPanel({ event }: { event: EventResponse }) {
       {/* Phones / tablets: sticky RSVP bar (above the floating bottom nav) */}
       <div className="fixed inset-x-0 bottom-0 z-40 border-t border-line bg-surface/95 px-4 pt-3 pb-[max(12px,env(safe-area-inset-bottom))] backdrop-blur-md md:bottom-0 lg:hidden">
         <p lang={locale} className="mb-2 text-caption text-faint">
-          {fullNumber(event.goingCount)} {t({ en: "going", km: "នឹងទៅ" })} · {fullNumber(event.interestedCount)}{" "}
-          {t({ en: "interested", km: "ចាប់អារម្មណ៍" })}
+          {t(countsLine(event))}
         </p>
         <RsvpToggle value={rsvp} onTap={set} />
       </div>
@@ -468,24 +502,7 @@ function AttendeeList({ eventId, status }: { eventId: string; status: RsvpStatus
           </li>
         ))}
       </ul>
-      <ListFooter list={list} />
+      <ListFooter list={list} skeleton={<PersonRowSkeleton />} />
     </>
-  )
-}
-
-function DetailSkeleton() {
-  return (
-    <div aria-busy="true">
-      <Skeleton className="aspect-[16/9] rounded-[28px] sm:aspect-[960/380]" />
-      <div className="mt-4 flex gap-2">
-        <Skeleton className="h-6 w-24 rounded-full" />
-        <Skeleton className="h-6 w-16 rounded-full" />
-      </div>
-      <Skeleton className="mt-3 h-10 w-2/3 rounded-full" />
-      <div className="mt-5 grid gap-5 lg:grid-cols-[minmax(0,1fr)_320px]">
-        <Skeleton className="h-[200px] rounded-[24px]" />
-        <Skeleton className="h-[220px] rounded-[24px]" />
-      </div>
-    </div>
   )
 }

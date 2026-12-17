@@ -17,6 +17,7 @@ import { useLocale } from "@/lib/i18n/locale"
 import type { PostResponse, ReelResponse } from "@/types/api"
 
 import { SaveToCollectionDialog } from "./collection-picker"
+import { TileRowSkeleton } from "./page-skeletons"
 import { GridSkeleton, PostTile, ReelTile } from "./profile-grid"
 import { accountKeys } from "./profile-utils"
 
@@ -90,7 +91,7 @@ export function SavedGrid() {
                   />
                 ))}
           </ul>
-          <ListFooter list={list} />
+          <ListFooter list={list} skeleton={<TileRowSkeleton tall={type === "reel"} />} />
         </>
       )}
     </>

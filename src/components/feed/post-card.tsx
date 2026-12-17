@@ -9,7 +9,7 @@
  * (so the post page and any other copy stay in sync). Hovering a link to the post seeds that cache,
  * so /post/[id] renders instantly and the media morphs with a shared <ViewTransition>.
  */
-import { useEffect, useRef, useState, ViewTransition } from "react"
+import { memo, useEffect, useRef, useState, ViewTransition } from "react"
 import Link from "next/link"
 import { useSWRConfig } from "swr"
 import {
@@ -53,6 +53,7 @@ import { prefetch } from "@/lib/api/hooks"
 import { keys } from "@/lib/api/keys"
 import { optimistic } from "@/lib/api/optimistic"
 import { useMaybeMe } from "@/lib/auth/session"
+import { useRealtime, useWatch } from "@/lib/realtime/realtime"
 import { compactNumber, fullNumber } from "@/lib/format"
 import { useLocale } from "@/lib/i18n/locale"
 import { DEFAULT_REACTION, REACTIONS } from "@/lib/reactions"
@@ -62,7 +63,15 @@ import { EditPostDialog } from "./edit-post-dialog"
 import { LikersDialog } from "./likers-dialog"
 import { PollView } from "./poll"
 import { AudioPlayer, Carousel, PostVideo, SinglePhoto, SoundChip, TextPostCard } from "./post-media"
-import { applyReaction, failSlowly, postPath, reconcileLike, VISIBILITY_LABEL } from "./post-utils"
+import {
+  applyLivePoll,
+  applyLiveStats,
+  applyReaction,
+  failSlowly,
+  postPath,
+  reconcileLike,
+  VISIBILITY_LABEL,
+} from "./post-utils"
 import { usePostView } from "./post-views"
 import { ReactionPicker } from "./reaction-picker"
 import { ShareDialog } from "./share-dialog"
@@ -71,7 +80,7 @@ import { VISIBILITY_ICON } from "./visibility-picker"
 const COLLAPSE_MS = 240
 const LONG_CAPTION = 280
 
-export function PostCard({
+export const PostCard = memo(function PostCard({
   post,
   priority,
   onChange,
@@ -119,7 +128,26 @@ export function PostCard({
   const hoverTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const longPress = useRef(false)
   const refetched = useRef(false)
-  const viewRef = usePostView<HTMLElement>(p.id, interactive && !guest && !p.isMine)
+  const { ref: viewRef, visible } = usePostView<HTMLElement>(p.id, {
+    observe: interactive,
+    track: !guest && !p.isMine,
+  })
+  // Live stats / comments / poll results for posts on screen (and the open post page)
+  useWatch("post", p.id, interactive && !guest && (variant === "detail" || visible))
+  const reacting = useRef(0)
+  useRealtime("posts", (e) => {
+    if (!interactive) return
+    const cur = latest.current
+    if (e.type === "stats" && e.targetType === "post" && e.id === cur.id) {
+      const next = applyLiveStats(cur, e, reacting.current > 0)
+      if (next !== cur) update(next)
+    } else if (e.type === "poll" && e.postId === cur.id && cur.poll) {
+      update({ ...cur, poll: applyLivePoll(cur.poll, e) })
+    } else if (e.type === "new_comment" && e.targetType === "post" && e.id === cur.id && variant === "feed") {
+      // On the post page the comments panel counts it; absolute stats correct any drift
+      update({ ...cur, commentCount: cur.commentCount + 1 })
+    }
+  })
 
   const href = postPath(p.id)
   const firstName = p.author.displayName.split(" ")[0]
@@ -158,6 +186,7 @@ export function PostCard({
     if (gate({ action: "react", name: firstName })) return
     const before = latest.current
     if (next) setBurst((b) => b + 1)
+    reacting.current += 1
     await optimistic({
       apply: () => update(applyReaction(before, next)),
       rollback: () => update(before),
@@ -166,6 +195,7 @@ export function PostCard({
       failMessage: t({ en: "Couldn’t save your reaction", km: "មិនអាចរក្សាទុកប្រតិកម្មរបស់អ្នកបានទេ" }),
       locale,
     })
+    reacting.current -= 1
   }
 
   async function toggleSave() {
@@ -386,7 +416,7 @@ export function PostCard({
 
             {/* Media */}
             <div className={cn(p.type === "poll" ? "" : "px-3")}>
-              <ViewTransition name={`post-media-${p.id}`} share="morph" default="none">
+              <ViewTransition name={`post-media-${p.id}`} share={{ tab: "none", default: "morph" }} default="none">
                 <div>
                   {p.type === "text" && (
                     <TextPostCard text={p.caption ?? ""} background={p.textBackground} textStyle={p.textStyle} />
@@ -645,7 +675,7 @@ export function PostCard({
       </div>
     </div>
   )
-}
+})
 
 function PostMenu({
   post,

@@ -5,6 +5,7 @@
  * is found with GET /places?q=<name> (or the popular list) and matched by id. The page shows the
  * place, events there (GET /events?placeId=) and public posts that mention it (GET /search?type=posts).
  */
+import { PlaceBodySkeleton } from "@/components/feed/page-skeletons"
 import { useState } from "react"
 import Link from "next/link"
 import { useParams, useSearchParams } from "next/navigation"
@@ -15,7 +16,6 @@ import { ShareDialog } from "@/components/feed/share-dialog"
 import { EmptyState } from "@/components/shared/bits"
 import { InlineError, ListFooter, staggerStyle, useFirstLoad } from "@/components/shared/data-states"
 import { Button } from "@/components/ui/button"
-import { Skeleton } from "@/components/ui/skeleton"
 import { api } from "@/lib/api"
 import { useApi, useCursorList } from "@/lib/api/hooks"
 import { keys } from "@/lib/api/keys"
@@ -46,15 +46,8 @@ export function PlaceView() {
   const loading = (!!name && byName.isLoading) || (!place && popular.isLoading)
   const error = !place && (byName.error || popular.error)
 
-  if (loading) {
-    return (
-      <div className="flex flex-col gap-4 rounded-[28px] border border-line bg-surface p-6" aria-busy="true">
-        <Skeleton className="h-9 w-56 rounded-full" />
-        <Skeleton className="h-4 w-40 rounded-full" />
-        <Skeleton className="h-10 w-64 rounded-full" />
-      </div>
-    )
-  }
+  if (loading) return <PlaceBodySkeleton />
+
   if (error) return <InlineError error={error} onRetry={() => void (byName.mutate(), popular.mutate())} />
   if (!place) {
     return (
@@ -140,7 +133,7 @@ function PlacePosts({ place }: { place: PlaceResponse }) {
         {t({ en: `Public posts that mention ${q}`, km: `ការបង្ហោះសាធារណៈដែលនិយាយពី ${q}` })}
       </p>
       <PostGrid posts={list.items} firstLoad={firstLoad} />
-      <ListFooter list={list} />
+      <ListFooter list={list} skeleton={<GridSkeleton count={3} />} />
     </>
   )
 }

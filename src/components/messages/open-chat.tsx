@@ -72,7 +72,8 @@ export function OpenChat() {
 }
 
 /** /messages/new with nobody chosen yet: search people, or pick a recent chat / someone you follow. */
-function NewChatPanel() {
+/** Search people + recent chats / people you follow; picking one opens (or creates) the 1:1 chat. */
+export function StartChat({ autoFocus = true }: { autoFocus?: boolean }) {
   const { t, locale } = useLocale()
   const router = useRouter()
   const { mutate } = useSWRConfig()
@@ -94,8 +95,22 @@ function NewChatPanel() {
   }
 
   return (
+    <div className="relative">
+      <UserPicker selected={[]} onToggle={start} autoFocus={autoFocus} idle={<SuggestedPeople onPick={start} />} />
+      {busy && (
+        <div className="absolute inset-0 flex animate-fade-in items-center justify-center bg-background/60">
+          <Loader2 className="size-6 animate-spin text-brand-text" />
+        </div>
+      )}
+    </div>
+  )
+}
+
+function NewChatPanel() {
+  const { t } = useLocale()
+  return (
     <div className="flex h-dvh min-w-0 flex-1 flex-col">
-      <header className="flex h-[76px] shrink-0 items-center gap-3 border-b border-line bg-surface px-3 md:px-5">
+      <header className="flex h-[76px] shrink-0 items-center gap-3 border-b border-line bg-surface px-3 md:px-5 md:pr-16">
         <Link
           href="/messages"
           aria-label={t({ en: "Back to chats", km: "ត្រឡប់ទៅការជជែក" })}
@@ -105,13 +120,8 @@ function NewChatPanel() {
         </Link>
         <h1 className="text-title-l">{t({ en: "New message", km: "សារថ្មី" })}</h1>
       </header>
-      <div className="relative mx-auto w-full max-w-[560px] flex-1 animate-fade-in p-4 md:p-6">
-        <UserPicker selected={[]} onToggle={start} autoFocus idle={<SuggestedPeople onPick={start} />} />
-        {busy && (
-          <div className="absolute inset-0 flex animate-fade-in items-center justify-center bg-background/60">
-            <Loader2 className="size-6 animate-spin text-brand-text" />
-          </div>
-        )}
+      <div className="mx-auto w-full max-w-[560px] flex-1 animate-fade-in p-4 md:p-6">
+        <StartChat />
       </div>
     </div>
   )

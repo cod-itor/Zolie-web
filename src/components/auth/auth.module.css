@@ -1,0 +1,332 @@
+/*
+ * Auth pages motion, in the landing page's visual language.
+ * Only transform and opacity are animated (plus `translate` for pointer parallax). Loops read
+ * `animation-play-state: var(--loop)`, which <AuthMotion> sets to paused while the tab is hidden or the panel is off
+ * screen. prefers-reduced-motion removes every animation.
+ */
+
+.panel {
+  --loop: running;
+  --px: 0;
+  --py: 0;
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-io: cubic-bezier(0.65, 0, 0.35, 1);
+}
+.panel[data-offscreen],
+:root[data-tab-hidden] .panel {
+  --loop: paused;
+}
+
+/* Aurora: soft radial gradients drifting (no blur filter, rasterised once) */
+.aurora {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+  pointer-events: none;
+  contain: strict;
+}
+.blob {
+  position: absolute;
+  border-radius: 9999px;
+  will-change: transform;
+  animation: drift var(--dur, 22s) var(--ease-io) infinite alternate;
+  animation-delay: var(--delay, 0s);
+  animation-play-state: var(--loop);
+}
+.blobA {
+  top: -20%;
+  left: -30%;
+  width: 120%;
+  aspect-ratio: 1;
+  background: radial-gradient(closest-side, rgb(124 58 237 / 0.55), transparent);
+  --dur: 24s;
+}
+.blobB {
+  bottom: -30%;
+  right: -40%;
+  width: 110%;
+  aspect-ratio: 1;
+  background: radial-gradient(closest-side, rgb(244 63 110 / 0.45), transparent);
+  --dur: 28s;
+  --delay: -8s;
+}
+.blobC {
+  bottom: -45%;
+  left: -10%;
+  width: 90%;
+  aspect-ratio: 1;
+  background: radial-gradient(closest-side, rgb(249 115 22 / 0.4), transparent);
+  --dur: 20s;
+  --delay: -4s;
+}
+
+/* Collage cards: each bobs on its own rhythm; the wrapper follows the pointer at its own depth */
+.depth {
+  translate: calc(var(--px) * var(--d, 10) * 1px) calc(var(--py) * var(--d, 10) * 1px);
+  transition: translate 600ms var(--ease-out);
+}
+.float {
+  animation: float var(--fdur, 7s) var(--ease-io) infinite alternate;
+  animation-delay: var(--fdelay, 0s);
+  animation-play-state: var(--loop);
+}
+.emoji {
+  display: inline-block;
+  animation: emoji 4.2s var(--ease-out) infinite;
+  animation-delay: calc(var(--i, 0) * 120ms);
+  animation-play-state: var(--loop);
+}
+.ring {
+  animation: spin 6s linear infinite;
+  animation-play-state: var(--loop);
+}
+
+/* Form card and step content entrances */
+.cardIn {
+  animation: card-in 520ms var(--ease-out, cubic-bezier(0.16, 1, 0.3, 1)) both;
+}
+.stepIn {
+  animation: step-in 480ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation-delay: 80ms;
+}
+
+/* Step bar: the segment for the current step fills in */
+.segFill {
+  transform-origin: left;
+}
+.segNew {
+  animation: seg-fill 650ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation-delay: 220ms;
+}
+
+/* OTP code: digit pops in, wrong code shakes, accepted code turns green with a check */
+.otpPop {
+  animation: otp-pop 260ms cubic-bezier(0.34, 1.56, 0.64, 1) both;
+}
+.shake {
+  animation: shake 420ms cubic-bezier(0.36, 0.07, 0.19, 0.97) both;
+}
+.successBadge {
+  animation: success-pop 520ms cubic-bezier(0.34, 1.56, 0.64, 1) both;
+}
+
+/* Interest chips: pop when picked; counter digit ticks up */
+.chip[aria-pressed="true"] {
+  animation: chip-pop 360ms cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+.tick {
+  display: inline-block;
+  animation: tick 320ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+.meterFill {
+  transform-origin: left;
+  transition:
+    transform 420ms cubic-bezier(0.16, 1, 0.3, 1),
+    background-color 300ms ease;
+}
+
+/* Submit button: sheen on hover, spinner sits at the left so the label never moves */
+.submit {
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+}
+.submit::after {
+  content: "";
+  position: absolute;
+  inset: -2px;
+  z-index: -1;
+  background: linear-gradient(105deg, transparent 35%, rgb(255 255 255 / 0.3) 50%, transparent 65%);
+  transform: translateX(-110%);
+  transition: transform 700ms cubic-bezier(0.16, 1, 0.3, 1);
+  pointer-events: none;
+}
+.submit:not(:disabled):hover::after,
+.submit:focus-visible::after {
+  transform: translateX(110%);
+}
+.submit :global(.animate-spin) {
+  position: absolute;
+  left: 20px;
+}
+
+/* "Log in with email code" card: a slow sheen every few seconds */
+.sheen {
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+}
+.sheen::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: linear-gradient(110deg, transparent 30%, rgb(123 47 242 / 0.1) 50%, transparent 70%);
+  transform: translateX(-100%);
+  animation: sheen 5.5s ease-in-out infinite;
+  animation-delay: 1.2s;
+  pointer-events: none;
+}
+:root[data-tab-hidden] .sheen::after {
+  animation-play-state: paused;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .blob,
+  .float,
+  .emoji,
+  .ring,
+  .cardIn,
+  .stepIn,
+  .segNew,
+  .otpPop,
+  .shake,
+  .successBadge,
+  .tick,
+  .chip[aria-pressed="true"],
+  .sheen::after {
+    animation: none !important;
+  }
+  .depth,
+  .meterFill,
+  .submit::after {
+    transition: none;
+  }
+  .depth {
+    translate: none;
+  }
+}
+
+@keyframes drift {
+  0% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(8%, 6%, 0) scale(1.08);
+  }
+  100% {
+    transform: translate3d(-6%, 10%, 0) scale(0.95);
+  }
+}
+@keyframes float {
+  from {
+    transform: translateY(0);
+  }
+  to {
+    transform: translateY(var(--fy, -10px));
+  }
+}
+@keyframes emoji {
+  0%,
+  14%,
+  100% {
+    transform: none;
+  }
+  6% {
+    transform: translateY(-5px) scale(1.18);
+  }
+}
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes card-in {
+  from {
+    opacity: 0;
+    transform: translateY(16px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes step-in {
+  from {
+    opacity: 0;
+    transform: translateX(18px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes seg-fill {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+@keyframes otp-pop {
+  0% {
+    transform: scale(0.86);
+  }
+  60% {
+    transform: scale(1.07);
+  }
+  100% {
+    transform: none;
+  }
+}
+@keyframes shake {
+  10%,
+  90% {
+    transform: translateX(-2px);
+  }
+  20%,
+  80% {
+    transform: translateX(4px);
+  }
+  30%,
+  50%,
+  70% {
+    transform: translateX(-7px);
+  }
+  40%,
+  60% {
+    transform: translateX(7px);
+  }
+}
+@keyframes success-pop {
+  from {
+    transform: scale(0.3);
+    opacity: 0;
+  }
+  to {
+    transform: none;
+    opacity: 1;
+  }
+}
+@keyframes chip-pop {
+  0% {
+    transform: scale(1);
+  }
+  40% {
+    transform: scale(1.08);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+@keyframes tick {
+  from {
+    transform: translateY(70%);
+    opacity: 0;
+  }
+  to {
+    transform: none;
+    opacity: 1;
+  }
+}
+@keyframes sheen {
+  0% {
+    transform: translateX(-100%);
+  }
+  35%,
+  100% {
+    transform: translateX(100%);
+  }
+}

@@ -15,12 +15,11 @@ import { useRouter, useSearchParams } from "next/navigation"
 import { useSWRConfig } from "swr"
 import { Search, Users } from "lucide-react"
 
-import { EmptyState } from "@/components/shared/bits"
+import { EmptyState, VerifiedBadge } from "@/components/shared/bits"
 import { SegmentedTabs } from "@/components/shared/segmented-tabs"
 import { InlineError, ListFooter, staggerStyle, useFirstLoad } from "@/components/shared/data-states"
 import { UserAvatar } from "@/components/shared/user-avatar"
 import { Button } from "@/components/ui/button"
-import { Skeleton } from "@/components/ui/skeleton"
 import { api } from "@/lib/api"
 import { prefetch, useApi, useCursorList } from "@/lib/api/hooks"
 import { keys } from "@/lib/api/keys"
@@ -30,7 +29,9 @@ import { useLocale } from "@/lib/i18n/locale"
 import { cn } from "@/lib/utils"
 import type { ProfileResponse, UserSummaryResponse } from "@/types/api"
 
+import { isVerified } from "./account-features"
 import { FollowButton } from "./follow-button"
+import { FollowersCardSkeleton, PeopleRowsSkeleton, PersonRowSkeleton } from "./page-skeletons"
 import { filterPeople, firstName } from "./profile-utils"
 
 type Tab = "followers" | "following"
@@ -47,7 +48,7 @@ export function FollowersList({ username }: { username: string }) {
   const profile = useApi(keys.profile(username), () => api.users.profile(username))
   const p = profile.data
 
-  if (profile.isLoading && !p) return <ListSkeleton header />
+  if (profile.isLoading && !p) return <FollowersCardSkeleton />
   if (!p) return <InlineError error={profile.error} onRetry={() => void profile.mutate()} />
 
   const setTab = (next: Tab) =>
@@ -149,7 +150,7 @@ function People({ profile, tab, q }: { profile: ProfileResponse; tab: Tab; q: st
     })
   }
 
-  if (list.isLoading) return <ListSkeleton />
+  if (list.isLoading) return <PeopleRowsSkeleton className="mt-3" />
   if (list.error && list.items.length === 0)
     return <InlineError className="mt-4" error={list.error} onRetry={() => void list.refresh()} />
   if (list.items.length === 0)
@@ -189,7 +190,10 @@ function People({ profile, tab, q }: { profile: ProfileResponse; tab: Tab; q: st
               >
                 <UserAvatar src={u.avatarUrl} alt="" size={44} />
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate text-title-s hover:underline">{u.displayName}</span>
+                  <span className="flex items-center gap-1 text-title-s">
+                    <span className="truncate hover:underline">{u.displayName}</span>
+                    {isVerified(u) && <VerifiedBadge className="size-3.5" />}
+                  </span>
                   <span className="block truncate text-caption text-faint">@{u.username}</span>
                 </span>
               </Link>
@@ -216,27 +220,7 @@ function People({ profile, tab, q }: { profile: ProfileResponse; tab: Tab; q: st
           </li>
         )}
       </ul>
-      <ListFooter list={list} />
+      <ListFooter list={list} skeleton={<PersonRowSkeleton />} />
     </>
-  )
-}
-
-function ListSkeleton({ header }: { header?: boolean }) {
-  return (
-    <div
-      className={cn("flex flex-col gap-3", header ? "rounded-[28px] border border-line bg-surface p-5" : "mt-4")}
-      aria-busy="true"
-    >
-      {header && <Skeleton className="mb-2 h-11 w-full rounded-full" />}
-      {Array.from({ length: 8 }, (_, i) => (
-        <div key={i} className="flex items-center gap-3 py-1">
-          <Skeleton className="size-11 rounded-full" />
-          <div className="flex flex-1 flex-col gap-2">
-            <Skeleton className="h-3.5 w-1/2 rounded-full" />
-            <Skeleton className="h-3 w-1/3 rounded-full" />
-          </div>
-        </div>
-      ))}
-    </div>
   )
 }

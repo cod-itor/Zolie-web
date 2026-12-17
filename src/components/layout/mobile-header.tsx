@@ -1,14 +1,18 @@
 "use client"
 
 import Link from "next/link"
-import { ArrowLeft, Bell, Calendar, HeartHandshake, Search } from "lucide-react"
+import { ArrowLeft, Bell, HeartHandshake, Search } from "lucide-react"
 import { cn } from "@/lib/utils"
 
 import { Logo } from "@/components/brand/logo"
 import { CountBadge } from "@/components/shared/bits"
+import { useMaybeMe } from "@/lib/auth/session"
 import { useLocale } from "@/lib/i18n/locale"
 
 import { useNavBadges } from "./use-nav-badges"
+
+/** Tab navigations skip shared-element morphs (see route-fade.tsx) */
+const TAB = ["tab"]
 
 const iconLink =
   "relative flex size-11 items-center justify-center rounded-full text-foreground outline-none transition-colors hover:bg-subtle focus-visible:shadow-focus"
@@ -16,21 +20,23 @@ const iconLink =
 /** Phone top bar for Home (logo + quick links). */
 export function MobileHomeHeader() {
   const badges = useNavBadges()
+  const me = useMaybeMe()
   const { t } = useLocale()
   return (
     <header className="sticky top-0 z-30 flex h-[60px] items-center justify-between bg-background/90 px-4 backdrop-blur-md md:hidden">
       <Logo href="/home" markClassName="size-8" wordmarkClassName="text-[24px]" />
       <nav aria-label={t({ en: "Quick links", km: "តំណរហ័ស" })} className="flex items-center">
-        <Link href="/search" aria-label={t({ en: "Search", km: "ស្វែងរក" })} className={iconLink}>
+        <Link transitionTypes={TAB} href="/search" aria-label={t({ en: "Search", km: "ស្វែងរក" })} className={iconLink}>
           <Search className="size-6" strokeWidth={1.8} />
         </Link>
-        <Link href="/events" aria-label={t({ en: "Events", km: "ព្រឹត្តិការណ៍" })} className={iconLink}>
-          <Calendar className="size-6" strokeWidth={1.8} />
-        </Link>
-        <Link href="/sneh" aria-label={t({ en: "Sneh", km: "ស្នេហ៍" })} className={iconLink}>
-          <HeartHandshake className="size-6" strokeWidth={1.8} />
-        </Link>
+        {/* Max 3 icons: Sneh only once it's set up (Events: Create menu "Host an event" + Explore chips) */}
+        {me?.dating?.status && me.ageGroup !== "teen" && (
+          <Link transitionTypes={TAB} href="/sneh" aria-label={t({ en: "Sneh", km: "ស្នេហ៍" })} className={iconLink}>
+            <HeartHandshake className="size-6" strokeWidth={1.8} />
+          </Link>
+        )}
         <Link
+          transitionTypes={TAB}
           href="/notifications"
           aria-label={
             badges.notifications
@@ -74,7 +80,7 @@ export function MobileHeader({
       )}
     >
       {backHref && (
-        <Link href={backHref} aria-label={t({ en: "Back", km: "ថយក្រោយ" })} className={iconLink}>
+        <Link transitionTypes={TAB} href={backHref} aria-label={t({ en: "Back", km: "ថយក្រោយ" })} className={iconLink}>
           <ArrowLeft className="size-6" />
         </Link>
       )}

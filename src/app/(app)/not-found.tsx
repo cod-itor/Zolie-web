@@ -1,18 +1,10 @@
-import { Compass } from "lucide-react"
-
-import { NotFoundActions } from "@/components/layout/not-found-actions"
-import { EmptyState } from "@/components/shared/bits"
+import { NotFoundState } from "@/components/shared/route-states"
 
 /** notFound() inside the app (deleted post, unknown profile, old event link…) */
 export default function AppNotFound() {
   return (
-    <main className="flex min-h-[70dvh] items-center justify-center px-4">
-      <EmptyState
-        icon={<Compass />}
-        title="This isn’t here anymore"
-        description="The link may be broken, or the post, profile or event was removed."
-        action={<NotFoundActions size="default" />}
-      />
+    <main className="flex min-h-[70dvh] items-center justify-center px-4 py-6 md:px-6">
+      <NotFoundState />
     </main>
   )
 }

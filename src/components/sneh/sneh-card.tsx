@@ -57,7 +57,7 @@ export function SnehCard({
           src={photo?.url}
           alt={t({ en: `Photo ${index + 1} of ${card.displayName}`, km: `រូបទី ${index + 1} របស់ ${card.displayName}` })}
           fill
-          sizes="460px"
+          sizes="(min-width: 500px) 440px, calc(100vw - 52px)"
           priority={priority}
           draggable={false}
           onExpired={onExpired}
@@ -105,7 +105,10 @@ export function SnehCard({
       </div>
       {prompt && (
         <div className="rounded-[20px] bg-subtle px-4 py-3.5">
-          <p lang={locale} className="text-overline text-brand-text uppercase">
+          <p
+            lang={locale}
+            className="text-overline text-brand-text uppercase [&:lang(km)]:tracking-normal [&:lang(km)]:normal-case"
+          >
             {locale === "km" && prompt.promptKm ? prompt.promptKm : prompt.promptEn}
           </p>
           <p
@@ -184,19 +187,4 @@ function Chip({ icon: Icon, children }: { icon: typeof Heart; children: React.Re
   )
 }
 
-export function SnehCardSkeleton() {
-  return (
-    <div
-      className="flex w-full max-w-[460px] flex-col gap-3 rounded-[28px] border border-line bg-surface p-2.5"
-      aria-busy="true"
-    >
-      <div className="shimmer relative aspect-[440/500] overflow-hidden rounded-[22px] bg-subtle" />
-      <div className="shimmer relative h-20 overflow-hidden rounded-[20px] bg-subtle" />
-      <div className="flex gap-3 p-1.5 pt-0">
-        <div className="size-14 rounded-full bg-subtle" />
-        <div className="h-14 flex-1 rounded-full bg-subtle" />
-        <div className="size-14 rounded-full bg-subtle" />
-      </div>
-    </div>
-  )
-}
+export { SnehCardSkeleton } from "@/components/events/page-skeletons"

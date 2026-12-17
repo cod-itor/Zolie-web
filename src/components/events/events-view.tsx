@@ -5,12 +5,11 @@
  * (places from GET /places/popular), cursor paging with infinite scroll, first-load stagger,
  * optimistic RSVPs written straight into the loaded pages.
  */
-import { useState } from "react"
+import { useCallback, useDeferredValue, useEffect, useRef, useState } from "react"
 import Link from "next/link"
-import { CalendarSearch, Check, ChevronDown, MapPin, Plus } from "lucide-react"
+import { CalendarDays, CalendarSearch, Check, ChevronDown, MapPin, Plus } from "lucide-react"
 
 import { EmptyState } from "@/components/shared/bits"
-import { SegmentedTabs } from "@/components/shared/segmented-tabs"
 import { InlineError, ListFooter, staggerStyle, useFirstLoad } from "@/components/shared/data-states"
 import { Button } from "@/components/ui/button"
 import {
@@ -28,7 +27,9 @@ import { useLocale } from "@/lib/i18n/locale"
 import { cn } from "@/lib/utils"
 import type { EventCategory, EventResponse } from "@/types/api"
 
-import { EventCard, EventCardSkeleton } from "./event-card"
+import { EventCard } from "./event-card"
+import { EventsGridSkeleton } from "./page-skeletons"
+import { useEventsLive } from "./use-events-live"
 import { CATEGORIES, WHEN, eventDate, eventsListKey, placeName, whenRange, type When } from "./event-utils"
 
 export function EventsView() {
@@ -39,20 +40,43 @@ export function EventsView() {
   // One "now" per visit, so the list key (and its pages) stay stable while scrolling
   const [now] = useState(getNow)
   const places = useApi(keys.popularPlaces, () => api.places.popular())
+  useEventsLive()
+  // The tab/chip updates paint at once; the list re-renders for the new filter in the background
+  // (interruptible), so a click never waits on rendering a dozen cards.
+  const listWhen = useDeferredValue(when)
+  const listCategory = useDeferredValue(category)
+  const listPlace = useDeferredValue(placeId)
+  const deferring = listWhen !== when || listCategory !== category || listPlace !== placeId
 
-  const list = useCursorList(eventsListKey({ when, category, placeId }), (cursor) =>
-    api.events.list({
-      ...whenRange(when, now),
-      category: category ?? undefined,
-      placeId: placeId ?? undefined,
-      cursor,
-      limit: 12,
-    }),
+  const list = useCursorList(
+    eventsListKey({ when: listWhen, category: listCategory, placeId: listPlace }),
+    (cursor) =>
+      api.events.list({
+        ...whenRange(listWhen, now),
+        category: listCategory ?? undefined,
+        placeId: listPlace ?? undefined,
+        cursor,
+        limit: 12,
+      }),
+    // Fresh RSVP counts every 5 min while the tab is visible (SWR pauses polling when hidden)
+    { refreshInterval: 300_000 },
   )
+  // Switching filters keeps the previous list on screen (keepPreviousData) until the new one arrives
+  const switching = deferring || (list.isLoading && list.items.length > 0)
   const firstLoad = useFirstLoad(!list.isLoading && list.items.length > 0)
-  const replace = (e: EventResponse) => list.update((items) => items.map((x) => (x.id === e.id ? e : x)))
+  // Stable callback, so an RSVP re-renders only the card that changed (EventCard is memoized)
+  const listRef = useRef(list)
+  useEffect(() => {
+    listRef.current = list
+  })
+  const replace = useCallback(
+    (e: EventResponse) => listRef.current.update((items) => items.map((x) => (x.id === e.id ? e : x))),
+    [],
+  )
   const place = places.data?.find((p) => p.id === placeId)
   const filtered = when !== "upcoming" || !!category || !!placeId
+  // Filters only when there’s something to filter (or a filter is already on)
+  const showFilters = filtered || list.isLoading || list.items.length > 0
 
   return (
     <>
@@ -65,26 +89,6 @@ export function EventsView() {
             {t({ en: "Festivals, food and music around Cambodia", km: "ពិធីបុណ្យ អាហារ និងតន្ត្រីនៅជុំវិញកម្ពុជា" })}
           </p>
         </div>
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button variant="outline" className="press" lang={locale}>
-              <MapPin /> {place ? placeName(place, locale) : t({ en: "All of Cambodia", km: "ទូទាំងកម្ពុជា" })}
-              <ChevronDown />
-            </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end">
-            <DropdownMenuRadioGroup value={placeId ?? "all"} onValueChange={(v) => setPlaceId(v === "all" ? null : v)}>
-              <DropdownMenuRadioItem value="all" lang={locale}>
-                {t({ en: "All of Cambodia", km: "ទូទាំងកម្ពុជា" })}
-              </DropdownMenuRadioItem>
-              {places.data?.map((p) => (
-                <DropdownMenuRadioItem key={p.id} value={p.id} lang={locale}>
-                  {placeName(p, locale)}
-                </DropdownMenuRadioItem>
-              ))}
-            </DropdownMenuRadioGroup>
-          </DropdownMenuContent>
-        </DropdownMenu>
         <Button asChild className="press" lang={locale}>
           <Link href="/events/new">
             <Plus /> {t({ en: "Host an event", km: "រៀបចំព្រឹត្តិការណ៍" })}
@@ -92,50 +96,83 @@ export function EventsView() {
         </Button>
       </div>
 
-      <div className="-mx-4 mt-5 scrollbar-none scroll-px-4 overflow-x-auto px-4">
-        <SegmentedTabs
-          className="w-max"
-          ariaLabel={t({ en: "When", km: "ពេលណា" })}
-          value={when}
-          onChange={setWhen}
-          items={WHEN.map((w) => ({ id: w.id, label: t(w.label), lang: locale }))}
-        />
-      </div>
-      <div
-        role="radiogroup"
-        aria-label={t({ en: "Category", km: "ប្រភេទ" })}
-        className="-mx-4 mt-3 scrollbar-none flex scroll-px-4 gap-2 overflow-x-auto [mask-image:linear-gradient(to_right,black_88%,transparent)] px-4 lg:mx-0 lg:flex-wrap lg:overflow-visible lg:[mask-image:none] lg:px-0"
-      >
-        {CATEGORIES.map((c) => {
-          const on = category === c.id
-          return (
-            <button
-              key={c.id}
-              type="button"
-              role="radio"
-              lang={locale}
-              aria-checked={on}
-              onClick={() => setCategory(on ? null : c.id)}
-              className={cn(
-                "flex h-9 shrink-0 press items-center gap-2 rounded-full border px-4 text-label-m transition-colors duration-micro outline-none focus-visible:shadow-focus",
-                on ? "border-primary/50 bg-brand-soft text-on-soft" : "border-line-default bg-surface hover:bg-subtle",
-              )}
-            >
-              <span aria-hidden="true">{c.emoji}</span> {t(c.label)}
-              {on && <Check className="size-4 animate-pop" />}
-            </button>
-          )
-        })}
-      </div>
+      {showFilters && (
+        <div className="mt-5 flex flex-wrap items-center gap-2">
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button variant="outline" className="h-11 press md:h-10" lang={locale}>
+                <MapPin /> {place ? placeName(place, locale) : t({ en: "All of Cambodia", km: "ទូទាំងកម្ពុជា" })}
+                <ChevronDown />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              <DropdownMenuRadioGroup
+                value={placeId ?? "all"}
+                onValueChange={(v) => setPlaceId(v === "all" ? null : v)}
+              >
+                <DropdownMenuRadioItem value="all" lang={locale}>
+                  {t({ en: "All of Cambodia", km: "ទូទាំងកម្ពុជា" })}
+                </DropdownMenuRadioItem>
+                {places.data?.map((p) => (
+                  <DropdownMenuRadioItem key={p.id} value={p.id} lang={locale}>
+                    {placeName(p, locale)}
+                  </DropdownMenuRadioItem>
+                ))}
+              </DropdownMenuRadioGroup>
+            </DropdownMenuContent>
+          </DropdownMenu>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button variant="outline" className="h-11 press md:h-10" lang={locale}>
+                <CalendarDays /> {t(WHEN.find((w) => w.id === when)!.label)}
+                <ChevronDown />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="start">
+              <DropdownMenuRadioGroup value={when} onValueChange={(v) => setWhen(v as When)}>
+                {WHEN.map((w) => (
+                  <DropdownMenuRadioItem key={w.id} value={w.id} lang={locale}>
+                    {t(w.label)}
+                  </DropdownMenuRadioItem>
+                ))}
+              </DropdownMenuRadioGroup>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </div>
+      )}
+      {showFilters && (
+        <div
+          role="radiogroup"
+          aria-label={t({ en: "Category", km: "ប្រភេទ" })}
+          className="-mx-4 mt-3 scrollbar-none flex scroll-px-4 gap-2 overflow-x-auto [mask-image:linear-gradient(to_right,black_88%,transparent)] px-4"
+        >
+          {CATEGORIES.map((c) => {
+            const on = category === c.id
+            return (
+              <button
+                key={c.id}
+                type="button"
+                role="radio"
+                lang={locale}
+                aria-checked={on}
+                onClick={() => setCategory(on ? null : c.id)}
+                className={cn(
+                  "flex h-11 shrink-0 press items-center gap-2 rounded-full border px-4 text-label-m transition-colors duration-micro outline-none focus-visible:shadow-focus md:h-9",
+                  on
+                    ? "border-primary/50 bg-brand-soft text-on-soft"
+                    : "border-line-default bg-surface hover:bg-subtle",
+                )}
+              >
+                <span aria-hidden="true">{c.emoji}</span> {t(c.label)}
+                {on && <Check className="size-4 animate-pop" />}
+              </button>
+            )
+          })}
+        </div>
+      )}
 
-      {list.isLoading ? (
-        <ul className="mt-5 grid gap-4 sm:grid-cols-2" aria-busy="true">
-          {Array.from({ length: 4 }, (_, i) => (
-            <li key={i}>
-              <EventCardSkeleton />
-            </li>
-          ))}
-        </ul>
+      {list.isLoading && list.items.length === 0 ? (
+        <EventsGridSkeleton />
       ) : list.error && list.items.length === 0 ? (
         <InlineError className="mt-5" error={list.error} onRetry={() => void list.refresh()} />
       ) : list.items.length === 0 ? (
@@ -168,7 +205,7 @@ export function EventsView() {
                   {t({ en: "Clear filters", km: "សម្អាតតម្រង" })}
                 </Button>
               ) : (
-                <Button asChild className="press">
+                <Button asChild variant="outline" className="press">
                   <Link href="/events/new">
                     <Plus /> {t({ en: "Host an event", km: "រៀបចំព្រឹត្តិការណ៍" })}
                   </Link>
@@ -179,9 +216,16 @@ export function EventsView() {
         </div>
       ) : (
         <>
-          <ul className="mt-5 grid gap-4 sm:grid-cols-2" data-guest-ok>
+          <ul
+            className={cn(
+              "mt-5 grid gap-4 transition-opacity duration-standard sm:grid-cols-2",
+              switching && "pointer-events-none opacity-60",
+            )}
+            aria-busy={switching || undefined}
+            data-guest-ok
+          >
             {list.items.map((e, i) => (
-              <li key={e.id}>
+              <li key={e.id} className="[contain-intrinsic-size:auto_400px] [content-visibility:auto]">
                 <EventCard
                   event={e}
                   priority={i < 2}
@@ -192,7 +236,11 @@ export function EventsView() {
               </li>
             ))}
           </ul>
-          <ListFooter list={list} endLabel={t({ en: "That’s everything coming up", km: "នេះជាព្រឹត្តិការណ៍ទាំងអស់" })} />
+          <ListFooter
+            list={list}
+            skeleton={<EventsGridSkeleton count={2} className="mt-4" />}
+            endLabel={t({ en: "That’s everything coming up", km: "នេះជាព្រឹត្តិការណ៍ទាំងអស់" })}
+          />
         </>
       )}
     </>
@@ -203,8 +251,10 @@ export function EventsView() {
 export function EventsRail() {
   const { t, locale } = useLocale()
   const [now] = useState(getNow)
-  const list = useCursorList(eventsListKey({ when: "upcoming", category: null, placeId: null }), (cursor) =>
-    api.events.list({ ...whenRange("upcoming", now), cursor, limit: 12 }),
+  const list = useCursorList(
+    eventsListKey({ when: "upcoming", category: null, placeId: null }),
+    (cursor) => api.events.list({ ...whenRange("upcoming", now), cursor, limit: 12 }),
+    { refreshInterval: 300_000 },
   )
   const mine = list.items.filter((e) => e.myRsvp || e.isMine).slice(0, 4)
   return (
@@ -223,17 +273,17 @@ export function EventsRail() {
           </ul>
         </section>
       )}
-      <section className="rounded-[24px] bg-sunrise p-5 text-white shadow-brand">
-        <h2 lang={locale} className="text-title-l">
+      <section className="rounded-[24px] border border-line bg-brand-soft p-5">
+        <h2 lang={locale} className="text-title-l text-on-soft">
           {t({ en: "Hosting something?", km: "កំពុងរៀបចំអ្វីមួយ?" })}
         </h2>
-        <p lang={locale} className="mt-1 text-body-s text-white/90">
+        <p lang={locale} className="mt-1 text-body-s text-muted-foreground">
           {t({
             en: "Markets, meetups, concerts — post it and let people RSVP.",
             km: "ផ្សារ ការជួបជុំ ការប្រគុំតន្ត្រី — បង្ហោះវា ហើយឱ្យមនុស្សឆ្លើយតប។",
           })}
         </p>
-        <Button variant="white" size="sm" className="mt-4 press" asChild>
+        <Button variant="outline" size="sm" className="mt-4 press" asChild>
           <Link href="/events/new">
             <Plus /> {t({ en: "Host an event", km: "រៀបចំព្រឹត្តិការណ៍" })}
           </Link>

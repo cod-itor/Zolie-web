@@ -173,3 +173,43 @@ export async function failSlowly<T>(request: () => Promise<T>, ms = 450): Promis
     throw e
   }
 }
+
+// ── Live events ────────────────────────────────────────────────────
+
+/**
+ * Live stats for a post (absolute numbers from the server). While the viewer's own reaction request is in
+ * flight, the like count and top reactions stay as they are (the server's LikeResponse reconciles them).
+ * Returns the same object when nothing changed, so memoized cards don't re-render.
+ */
+export function applyLiveStats(
+  p: PostResponse,
+  e: { likeCount: number; commentCount: number; topReactions: ReactionEmoji[] },
+  reactionInFlight: boolean,
+): PostResponse {
+  const keepLikes = reactionInFlight || (p.hideLikeCount && !p.isMine)
+  const likeCount = keepLikes ? p.likeCount : e.likeCount
+  const topReactions = keepLikes ? p.topReactions : e.topReactions
+  const same =
+    likeCount === p.likeCount &&
+    e.commentCount === p.commentCount &&
+    topReactions.length === p.topReactions.length &&
+    topReactions.every((r, i) => r === p.topReactions[i])
+  return same ? p : { ...p, likeCount, commentCount: e.commentCount, topReactions }
+}
+
+/** Live poll results. Results the viewer may not see yet (hidden until they vote) stay hidden. */
+export function applyLivePoll(
+  poll: PollResponse,
+  e: { totalVotes: number; options: { id: string; voteCount: number; percent: number }[] },
+): PollResponse {
+  const hidden = poll.resultsHidden && poll.votedOptionIds.length === 0 && !poll.ended
+  if (hidden) return poll.totalVotes === e.totalVotes ? poll : { ...poll, totalVotes: e.totalVotes }
+  return {
+    ...poll,
+    totalVotes: e.totalVotes,
+    options: poll.options.map((o) => {
+      const n = e.options.find((x) => x.id === o.id)
+      return n ? { ...o, voteCount: n.voteCount, percent: n.percent } : o
+    }),
+  }
+}

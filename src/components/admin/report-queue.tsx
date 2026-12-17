@@ -13,6 +13,7 @@ import { ExternalLink, Inbox, Loader2, Search } from "lucide-react"
 import { ToggleGroup as ToggleGroupPrimitive } from "radix-ui"
 import { toast } from "sonner"
 
+import { AdminQueueRowSkeleton } from "@/components/events/page-skeletons"
 import { EmptyState } from "@/components/shared/bits"
 import { InlineError, ListFooter, staggerStyle, useFirstLoad } from "@/components/shared/data-states"
 import { RelativeTime } from "@/components/shared/relative-time"
@@ -359,7 +360,10 @@ export function ReportQueue() {
                         <span className="flex min-w-0 items-center gap-3">
                           <UserAvatar src={r.targetOwner?.avatarUrl} alt="" size={40} />
                           <span className="min-w-0">
-                            <span lang={locale} className="block text-overline text-faint uppercase">
+                            <span
+                              lang={locale}
+                              className="block text-overline text-faint uppercase [&:lang(km)]:tracking-normal [&:lang(km)]:normal-case"
+                            >
                               {t(TARGET_LABEL[r.report.targetType])} · <RelativeTime iso={r.report.createdAt} />
                             </span>
                             <span className="block truncate text-body-m text-foreground">
@@ -384,12 +388,12 @@ export function ReportQueue() {
                   )
                 })}
               </ul>
-              <ListFooter list={list} />
+              <ListFooter list={list} skeleton={<AdminQueueRowSkeleton />} />
             </>
           )}
         </section>
 
-        <div className="sticky top-7 hidden lg:block">
+        <div className="sticky top-14 hidden lg:block">
           {panel(false) ?? (
             <div
               lang={locale}

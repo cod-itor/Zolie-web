@@ -15,7 +15,7 @@
 import { useEffect, useRef, useState } from "react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
-import { ArrowLeft, ArrowRight, AtSign, Camera, Check, Clock, Loader2, Lock, Mail, User, X } from "lucide-react"
+import { ArrowLeft, ArrowRight, AtSign, Camera, Check, Clock, Loader2, Lock, Mail, Plus, User, X } from "lucide-react"
 import { toast } from "sonner"
 import { cn } from "@/lib/utils"
 
@@ -32,6 +32,7 @@ import { useSession } from "@/lib/auth/session"
 import { useLocale } from "@/lib/i18n/locale"
 import type { EmailCodeSentResponse } from "@/types/api"
 
+import a from "./auth.module.css"
 import {
   CodeInput,
   GoogleMark,
@@ -55,19 +56,24 @@ import {
   useSignedInRedirect,
 } from "./use-auth-flow"
 
-function Heading({ title, km, sub }: { title: string; km?: string; sub: string }) {
+function Heading({ title, sub }: { title: string; km?: string; sub: string }) {
   const { locale } = useLocale()
   return (
     <div className="mb-6">
-      <h1 className="text-[34px] leading-[42px] font-extrabold tracking-[-0.02em] sm:text-[40px] sm:leading-[48px]">
+      <h1
+        lang={locale}
+        className={cn(
+          locale === "km"
+            ? "font-khmer text-[28px] leading-[1.6] font-bold sm:text-[32px]"
+            : "text-[34px] leading-[42px] font-extrabold tracking-[-0.02em] sm:text-[40px] sm:leading-[48px]",
+        )}
+      >
         {title}
       </h1>
-      {km && locale === "en" && (
-        <p lang="km" className="mt-1 font-khmer text-km-body text-balance text-muted-foreground">
-          {km}
-        </p>
-      )}
-      <p className="mt-2 text-body-m text-muted-foreground">{sub}</p>
+      {/* (no second-language subtitle: the language switch decides — the `km` prop is kept for call sites) */}
+      <p lang={locale} className="mt-2 text-body-m text-muted-foreground">
+        {sub}
+      </p>
     </div>
   )
 }
@@ -256,6 +262,8 @@ export function CodeStep({
   const [code, setCode] = useState("")
   const [error, setError] = useState<unknown>(null)
   const [busy, setBusy] = useState(false)
+  // visual only: the code boxes turn green with a check once the code is accepted
+  const [accepted, setAccepted] = useState(false)
   const [left, setLeft] = useCountdown(sent.resendAfterSeconds)
   const minutes = Math.max(1, Math.round(sent.expiresInSeconds / 60))
   const target = maskEmail(email)
@@ -266,6 +274,7 @@ export function CodeStep({
     setError(null)
     try {
       await onSubmit(value)
+      setAccepted(true)
     } catch (e) {
       setError(e)
       if (hasCode(e, "CODE_EXPIRED", "TOO_MANY_ATTEMPTS")) setCode("")
@@ -314,9 +323,11 @@ export function CodeStep({
         <CodeInput
           value={code}
           error={!!error}
+          success={accepted && !error}
           onChange={(v) => {
             setCode(v)
             setError(null)
+            setAccepted(false)
           }}
           onComplete={(v) => (extra ? undefined : void verify(v))}
         />
@@ -1021,6 +1032,44 @@ export function VerifyEmail() {
 }
 
 /* ─────────────── Sign up · step 4: interests ─────────────── */
+/** An emoji per interest for faster scanning (matched on the English name; unknown ones get a sparkle). */
+const INTEREST_EMOJI: [RegExp, string][] = [
+  [/football|soccer/i, "⚽"],
+  [/fitness|gym|workout/i, "💪"],
+  [/sport/i, "🏅"],
+  [/music|concert/i, "🎵"],
+  [/k-?pop|sing/i, "🎤"],
+  [/danc/i, "💃"],
+  [/travel|trip/i, "✈️"],
+  [/coffee|tea/i, "☕"],
+  [/cook|recipe/i, "🍳"],
+  [/food|eat/i, "🍜"],
+  [/movie|film|cinema/i, "🎬"],
+  [/photo|camera/i, "📷"],
+  [/read|book/i, "📚"],
+  [/gam/i, "🎮"],
+  [/festival|party|event/i, "🎉"],
+  [/\bart|draw|paint|design/i, "🎨"],
+  [/tech|code|program/i, "💻"],
+  [/fashion|style/i, "👗"],
+  [/beauty|makeup/i, "💄"],
+  [/nature|outdoor|hik/i, "🌿"],
+  [/beach|sea|island/i, "🏖️"],
+  [/pet|dog|cat/i, "🐾"],
+  [/\bcars?\b|motor|bike/i, "🏍️"],
+  [/business|money|startup/i, "💼"],
+  [/educat|learn|study/i, "🎓"],
+  [/health|wellness/i, "🩺"],
+  [/comedy|meme|funny/i, "😂"],
+  [/anime|manga/i, "🎌"],
+  [/temple|culture|history/i, "🛕"],
+  [/volunteer|charity/i, "🤝"],
+  [/family|parent/i, "👨‍👩‍👧"],
+]
+function interestEmoji(name: string) {
+  return INTEREST_EMOJI.find(([re]) => re.test(name))?.[1] ?? "✨"
+}
+
 export function InterestsForm({ onChange }: { onChange?: (picked: string[]) => void }) {
   const { t, locale } = useLocale()
   const router = useRouter()
@@ -1045,6 +1094,10 @@ export function InterestsForm({ onChange }: { onChange?: (picked: string[]) => v
 
   const toggle = (id: number) => setPicked(chosen.includes(id) ? chosen.filter((x) => x !== id) : [...chosen, id])
   const enough = chosen.length >= 3
+  // visual only: show the first 12 (plus anything already picked) until "More" is pressed
+  const [showAll, setShowAll] = useState(false)
+  const list = all.data ?? []
+  const shown = showAll ? list : list.filter((o, i) => i < 12 || chosen.includes(o.id))
 
   return (
     <>
@@ -1066,7 +1119,7 @@ export function InterestsForm({ onChange }: { onChange?: (picked: string[]) => v
         <FormError error={all.error} />
       ) : (
         <ul className="flex flex-wrap gap-2" aria-label={t({ en: "Interests", km: "ចំណាប់អារម្មណ៍" })}>
-          {(all.data ?? []).map((o, i) => {
+          {shown.map((o, i) => {
             const on = chosen.includes(o.id)
             return (
               <li key={o.id} className="animate-enter stagger" style={{ "--i": i } as React.CSSProperties}>
@@ -1075,12 +1128,16 @@ export function InterestsForm({ onChange }: { onChange?: (picked: string[]) => v
                   aria-pressed={on}
                   onClick={() => toggle(o.id)}
                   className={cn(
-                    "flex h-10 press items-center gap-2 rounded-full border px-4 text-label-m transition-colors duration-micro outline-none focus-visible:shadow-focus",
+                    "flex h-11 press items-center gap-2 rounded-full border px-4 text-label-m transition-colors duration-micro outline-none focus-visible:shadow-focus",
+                    a.chip,
                     on
                       ? "border-primary/40 bg-brand-soft text-on-soft"
                       : "border-line-default bg-surface text-foreground hover:bg-subtle",
                   )}
                 >
+                  <span aria-hidden="true" className="text-[16px] leading-none">
+                    {interestEmoji(o.nameEn)}
+                  </span>
                   <span lang={locale === "km" && o.nameKm ? "km" : undefined}>
                     {locale === "km" && o.nameKm ? o.nameKm : o.nameEn}
                   </span>
@@ -1089,6 +1146,18 @@ export function InterestsForm({ onChange }: { onChange?: (picked: string[]) => v
               </li>
             )
           })}
+          {!showAll && shown.length < list.length && (
+            <li className="animate-enter">
+              <button
+                type="button"
+                onClick={() => setShowAll(true)}
+                className="flex h-11 press items-center gap-1.5 rounded-full border border-dashed border-line-strong px-4 text-label-m text-muted-foreground outline-none hover:bg-subtle hover:text-foreground focus-visible:shadow-focus"
+              >
+                <Plus className="size-4" />
+                {t({ en: `${list.length - shown.length} more`, km: `${list.length - shown.length} ទៀត` })}
+              </button>
+            </li>
+          )}
         </ul>
       )}
       <p
@@ -1098,7 +1167,22 @@ export function InterestsForm({ onChange }: { onChange?: (picked: string[]) => v
           enough ? "bg-success-soft text-success" : "bg-subtle text-muted-foreground",
         )}
       >
-        {enough ? <Check className="size-4" /> : null}
+        {/* counter: the number ticks up/down, the ring fills toward 3 */}
+        <span
+          aria-hidden="true"
+          className={cn(
+            "relative flex size-7 shrink-0 items-center justify-center overflow-hidden rounded-full text-label-s tabular-nums",
+            enough ? "bg-success text-white" : "bg-surface text-foreground",
+          )}
+        >
+          {enough ? (
+            <Check key="ok" className={cn("size-4", a.tick)} strokeWidth={3} />
+          ) : (
+            <span key={chosen.length} className={a.tick}>
+              {chosen.length}
+            </span>
+          )}
+        </span>
         {enough
           ? t({
               en: `${chosen.length} picked — nice. You can change these any time.`,

@@ -21,11 +21,16 @@ import type { Client, IMessage, StompSubscription } from "@stomp/stompjs"
 import type {
   ApiErrorBody,
   ConversationEventResponse,
+  FeedEvent,
+  MediaEvent,
   MessageAckResponse,
   MessageReactionEventResponse,
   MessageResponse,
   NotificationPushResponse,
+  PostsEvent,
+  PresenceEvent,
   ReadReceiptResponse,
+  StoriesEvent,
   TypingResponse,
 } from "@/types/api"
 import { USE_MOCKS, WS_URL } from "@/lib/api/config"
@@ -41,6 +46,14 @@ export interface RealtimeEvents {
   notifications: NotificationPushResponse
   acks: MessageAckResponse
   errors: ApiErrorBody
+  // Event-driven backend (see LIVE_QUEUES): feed, stories, watched posts/reels, media processing, presence
+  feed: FeedEvent
+  stories: StoriesEvent
+  posts: PostsEvent
+  media: MediaEvent
+  presence: PresenceEvent
+  /** Synthetic: emitted after a reconnect so screens can resync what they may have missed */
+  reconnected: { at: number }
 }
 export type RealtimeEvent = keyof RealtimeEvents
 export type ConnectionState = "off" | "connecting" | "connected" | "reconnecting"
@@ -55,6 +68,42 @@ const QUEUES: RealtimeEvent[] = [
   "acks",
   "errors",
 ]
+
+/**
+ * Queues of the event-driven backend. NEXT_PUBLIC_LIVE_EVENTS: "on" | "off" | "auto" (default).
+ * "auto" subscribes to them and, if the server refuses (older backend → STOMP ERROR right after
+ * subscribing), reconnects with the core queues only for the rest of the tab session.
+ */
+const LIVE_QUEUES: RealtimeEvent[] = ["feed", "stories", "posts", "media", "presence"]
+const LIVE_MODE = (process.env.NEXT_PUBLIC_LIVE_EVENTS ?? "auto") as "on" | "off" | "auto"
+const LIVE_OFF_KEY = "zolie-live-events-off"
+const liveAllowed = () => {
+  if (LIVE_MODE === "off") return false
+  if (LIVE_MODE === "on") return true
+  try {
+    return sessionStorage.getItem(LIVE_OFF_KEY) !== "1"
+  } catch {
+    return true
+  }
+}
+
+/* ── Watch registry: posts/reels currently on screen → SEND /app/watch {posts, reels} (max 50) ── */
+const watched = { post: new Map<string, number>(), reel: new Map<string, number>() }
+let watchTimer: ReturnType<typeof setTimeout> | null = null
+let watchPublish: (() => void) | null = null
+function scheduleWatch() {
+  if (watchTimer) clearTimeout(watchTimer)
+  watchTimer = setTimeout(() => watchPublish?.(), 400)
+}
+const watchPayload = () => {
+  const newest = (m: Map<string, number>) => [...m.entries()].sort((a, b) => b[1] - a[1]).map(([id]) => id)
+  const posts = newest(watched.post)
+  const reels = newest(watched.reel)
+  // max 50 in total, most recently shown first
+  const p = posts.slice(0, 50)
+  const r = reels.slice(0, Math.max(0, 50 - p.length))
+  return { posts: p, reels: r }
+}
 
 type Listener = (payload: never) => void
 
@@ -74,6 +123,9 @@ class RealtimeHub {
 interface RealtimeContextValue {
   hub: RealtimeHub
   state: ConnectionState
+  /** true while connected AND subscribed to the event-driven queues (feed, stories, posts, media) —
+   *  screens may drop their polling then */
+  live: boolean
   /** Send to an /app/... destination. Returns false when not connected (caller may fall back to REST). */
   publish: (destination: string, body: unknown) => boolean
 }
@@ -84,6 +136,7 @@ export function RealtimeProvider({ children }: { children: React.ReactNode }) {
   const { status, account } = useSession()
   const hub = useMemo(() => new RealtimeHub(), [])
   const [state, setState] = useState<ConnectionState>("off")
+  const [live, setLive] = useState(false)
   const clientRef = useRef<Client | null>(null)
   const uid = status === "ready" ? account?.uid : undefined
 
@@ -92,6 +145,8 @@ export function RealtimeProvider({ children }: { children: React.ReactNode }) {
     let cancelled = false
     let client: Client | null = null
     let attempts = 0
+    let everConnected = false
+    let liveSubscribedAt = 0
     const subs: StompSubscription[] = []
 
     void import("@stomp/stompjs").then(({ Client }) => {
@@ -120,7 +175,8 @@ export function RealtimeProvider({ children }: { children: React.ReactNode }) {
           attempts = 1
           setState("connected")
           subs.length = 0
-          for (const q of QUEUES) {
+          const withLive = liveAllowed()
+          for (const q of withLive ? [...QUEUES, ...LIVE_QUEUES] : QUEUES) {
             subs.push(
               client!.subscribe(`/user/queue/${q}`, (msg: IMessage) => {
                 try {
@@ -129,15 +185,37 @@ export function RealtimeProvider({ children }: { children: React.ReactNode }) {
               }),
             )
           }
+          liveSubscribedAt = withLive ? Date.now() : 0
+          setLive(withLive)
+          // Tell the server which posts/clips are on screen again (the set is per connection)
+          watchPublish?.()
+          if (everConnected) hub.emit("reconnected", { at: Date.now() })
+          everConnected = true
         },
         onWebSocketClose: () => {
           if (!cancelled) setState("reconnecting")
         },
         onStompError: () => {
-          if (!cancelled) setState("reconnecting")
+          if (cancelled) return
+          // An older backend refuses the new queues right after we subscribe: fall back to the core ones
+          if (LIVE_MODE === "auto" && liveSubscribedAt && Date.now() - liveSubscribedAt < 5_000) {
+            try {
+              sessionStorage.setItem(LIVE_OFF_KEY, "1")
+            } catch {}
+            setLive(false)
+          }
+          setState("reconnecting")
         },
       })
       clientRef.current = client
+      watchPublish = () => {
+        if (!client?.connected || !liveAllowed()) return
+        client.publish({
+          destination: "/app/watch",
+          body: JSON.stringify(watchPayload()),
+          headers: { "content-type": "application/json" },
+        })
+      }
       client.activate()
     })
 
@@ -150,7 +228,9 @@ export function RealtimeProvider({ children }: { children: React.ReactNode }) {
       })
       void client?.deactivate()
       clientRef.current = null
+      watchPublish = null
       setState("off")
+      setLive(false)
     }
   }, [uid, hub])
 
@@ -158,6 +238,7 @@ export function RealtimeProvider({ children }: { children: React.ReactNode }) {
     () => ({
       hub,
       state,
+      live: live && state === "connected",
       publish: (destination, body) => {
         const c = clientRef.current
         if (!c?.connected) return false
@@ -165,7 +246,7 @@ export function RealtimeProvider({ children }: { children: React.ReactNode }) {
         return true
       },
     }),
-    [hub, state],
+    [hub, state, live],
   )
 
   return <RealtimeContext value={value}>{children}</RealtimeContext>
@@ -188,4 +269,26 @@ export function useRealtime<E extends RealtimeEvent>(event: E, handler: (payload
     if (!ctx) return
     return ctx.hub.on(event, (p) => ref.current(p))
   }, [ctx, event])
+}
+
+/**
+ * Keep a post or clip in the server's watch set while it is on screen (or open):
+ *   useWatch("post", post.id, isVisible)
+ * Live `posts` events (stats, new comments, poll results) then arrive for it on /user/queue/posts.
+ */
+export function useWatch(kind: "post" | "reel", id: string | null | undefined, active = true) {
+  useEffect(() => {
+    if (!id || !active) return
+    watched[kind].set(id, Date.now())
+    scheduleWatch()
+    return () => {
+      watched[kind].delete(id)
+      scheduleWatch()
+    }
+  }, [kind, id, active])
+}
+
+/** true when the live event queues are active (drop polling then) */
+export function useLiveEvents() {
+  return useContext(RealtimeContext)?.live ?? false
 }

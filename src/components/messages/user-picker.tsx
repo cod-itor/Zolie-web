@@ -6,6 +6,7 @@ import { Check, Loader2, Search, X } from "lucide-react"
 
 import { InlineError, ListFooter } from "@/components/shared/data-states"
 import { UserAvatar } from "@/components/shared/user-avatar"
+import { PeopleRowsSkeleton } from "./page-skeletons"
 import { api } from "@/lib/api"
 import { useCursorList } from "@/lib/api/hooks"
 import { keys } from "@/lib/api/keys"
@@ -93,9 +94,7 @@ export function UserPicker({
             </p>
           ))
         ) : list.isLoading ? (
-          <div className="flex justify-center py-8">
-            <Loader2 className="size-5 animate-spin text-faint" />
-          </div>
+          <PeopleRowsSkeleton count={4} />
         ) : list.error && items.length === 0 ? (
           <InlineError compact error={list.error} onRetry={() => void list.refresh()} />
         ) : items.length === 0 ? (
@@ -136,7 +135,7 @@ export function UserPicker({
             })}
           </ul>
         )}
-        {query && <ListFooter list={list} />}
+        {query && <ListFooter list={list} skeleton={<PeopleRowsSkeleton count={1} />} />}
       </div>
     </div>
   )
@@ -150,7 +149,7 @@ export function SuggestedPeople({
   onPick: (u: UserSummaryResponse) => void
   exclude?: string[]
 }) {
-  const { t } = useLocale()
+  const { t, locale } = useLocale()
   const me = useMaybeMe()
   const inbox = useCursorList(keys.conversations("inbox"), (cursor) =>
     api.conversations.list("inbox", { cursor, limit: 20 }),
@@ -166,13 +165,7 @@ export function SuggestedPeople({
     .slice(0, 8)
   const follows = following.items.filter((u) => !seen.has(u.id) && (seen.add(u.id), true))
 
-  if (inbox.isLoading || following.isLoading) {
-    return (
-      <div className="flex justify-center py-8">
-        <Loader2 className="size-5 animate-spin text-faint" />
-      </div>
-    )
-  }
+  if (inbox.isLoading || following.isLoading) return <PeopleRowsSkeleton />
   if (recent.length === 0 && follows.length === 0) {
     return (
       <p className="px-2 py-8 text-center text-body-s text-faint">
@@ -183,7 +176,12 @@ export function SuggestedPeople({
   const section = (title: string, people: UserSummaryResponse[]) =>
     people.length > 0 && (
       <section className="animate-fade-in">
-        <h3 className="px-2 pt-2 pb-1 text-overline text-muted-foreground uppercase">{title}</h3>
+        <h3
+          lang={locale}
+          className={cn("px-2 pt-2 pb-1 text-overline text-muted-foreground", locale === "en" && "uppercase")}
+        >
+          {title}
+        </h3>
         <ul className="flex flex-col">
           {people.map((u) => (
             <li key={u.id}>
@@ -207,7 +205,7 @@ export function SuggestedPeople({
     <div className="flex flex-col gap-2">
       {section(t({ en: "Recent chats", km: "ការជជែកថ្មីៗ" }), recent)}
       {section(t({ en: "People you follow", km: "មនុស្សដែលអ្នកតាមដាន" }), follows)}
-      {following.hasMore && <ListFooter list={following} />}
+      {following.hasMore && <ListFooter list={following} skeleton={<PeopleRowsSkeleton count={1} />} />}
     </div>
   )
 }

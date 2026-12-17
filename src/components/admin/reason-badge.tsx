@@ -50,7 +50,8 @@ export function ReasonBadge({ reason, className }: { reason: ReportReason; class
       lang={locale}
       className={cn(
         "inline-flex h-6 shrink-0 items-center rounded-full px-2.5 text-label-s whitespace-nowrap",
-        tone === "high" && "bg-danger-soft text-danger",
+        // Red is kept for destructive actions only; severity reads through amber weight
+        tone === "high" && "bg-warning-soft font-bold text-warning ring-1 ring-warning/40 ring-inset",
         tone === "mid" && "bg-warning-soft text-warning",
         tone === "low" && "bg-subtle text-muted-foreground",
         className,

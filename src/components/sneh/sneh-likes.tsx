@@ -15,9 +15,9 @@ import { InlineError, ListFooter, staggerStyle, useFirstLoad } from "@/component
 import { RelativeTime } from "@/components/shared/relative-time"
 import { RemoteImage } from "@/components/shared/remote-image"
 import { SegmentedTabs } from "@/components/shared/segmented-tabs"
+import { SnehLikesGridSkeleton } from "@/components/events/page-skeletons"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog"
-import { Skeleton } from "@/components/ui/skeleton"
 import { api } from "@/lib/api"
 import { errorMessage, hasCode } from "@/lib/api/errors"
 import { useCursorList } from "@/lib/api/hooks"
@@ -102,17 +102,7 @@ function ReceivedGrid({ tab }: { tab: Tab }) {
     }
   }
 
-  if (list.isLoading) {
-    return (
-      <ul className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3" aria-busy="true">
-        {Array.from({ length: 6 }, (_, i) => (
-          <li key={i}>
-            <Skeleton className="aspect-[4/5] rounded-[24px]" />
-          </li>
-        ))}
-      </ul>
-    )
-  }
+  if (list.isLoading && list.items.length === 0) return <SnehLikesGridSkeleton />
   if (list.error && list.items.length === 0) {
     return <InlineError className="mt-4" error={list.error} onRetry={() => void list.refresh()} />
   }
@@ -160,7 +150,7 @@ function ReceivedGrid({ tab }: { tab: Tab }) {
                   src={c.photos[0]?.url}
                   alt=""
                   fill
-                  sizes="(min-width: 768px) 200px, 50vw"
+                  sizes="(min-width: 640px) 200px, calc(50vw - 22px)"
                   className="object-cover"
                   onExpired={() => void list.refresh()}
                 />
@@ -198,7 +188,7 @@ function ReceivedGrid({ tab }: { tab: Tab }) {
           )
         })}
       </ul>
-      <ListFooter list={list} />
+      <ListFooter list={list} skeleton={<SnehLikesGridSkeleton count={2} className="mt-3" />} />
       <ProfileSheet item={open} onClose={() => setOpen(null)} onAct={act} />
       <MatchDialog match={match} onClose={() => setMatch(null)} />
     </>
@@ -229,7 +219,10 @@ function ProfileSheet({
         </DialogDescription>
         {item?.introMessage && (
           <div className="rounded-[20px] bg-surface px-4 py-3 shadow-md">
-            <p lang={locale} className="flex items-center gap-1.5 text-overline text-pink uppercase">
+            <p
+              lang={locale}
+              className="flex items-center gap-1.5 text-overline text-pink uppercase [&:lang(km)]:tracking-normal [&:lang(km)]:normal-case"
+            >
               <Sparkles className="size-3.5" /> {t({ en: "Their intro", km: "ការណែនាំរបស់ពួកគេ" })}
             </p>
             {item.promptAnswer && (

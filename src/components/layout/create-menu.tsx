@@ -38,7 +38,7 @@ const OPTIONS = [
   },
   {
     href: "/events/new",
-    label: { en: "Event", km: "ព្រឹត្តិការណ៍" },
+    label: { en: "Host an event", km: "រៀបចំព្រឹត្តិការណ៍" },
     desc: { en: "Host something and collect RSVPs", km: "រៀបចំកម្មវិធី ហើយទទួលការឆ្លើយតប" },
     icon: Calendar,
     tone: "bg-brand-soft text-brand-text",

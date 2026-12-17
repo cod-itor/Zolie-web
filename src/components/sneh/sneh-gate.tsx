@@ -14,9 +14,9 @@ import { useSWRConfig } from "swr"
 import { Heart, Loader2, Pause, Power } from "lucide-react"
 import { toast } from "sonner"
 
+import { SnehPicksBodySkeleton } from "@/components/events/page-skeletons"
 import { InlineError } from "@/components/shared/data-states"
 import { Button } from "@/components/ui/button"
-import { Skeleton } from "@/components/ui/skeleton"
 import { api } from "@/lib/api"
 import { errorMessage } from "@/lib/api/errors"
 import { useApi } from "@/lib/api/hooks"
@@ -51,10 +51,10 @@ export function SnehGate({
 
   if (!data) {
     if (error) return <InlineError className="mt-5" error={error} onRetry={() => void mutate()} />
-    return <>{fallback ?? <Skeleton className="mt-5 h-[520px] rounded-[28px]" />}</>
+    return <>{fallback ?? <SnehPicksBodySkeleton />}</>
   }
   if (target === "inactive") return <InactiveScreen reason={data.reason as "paused" | "off"} />
-  if (target) return <>{fallback ?? <Skeleton className="mt-5 h-[520px] rounded-[28px]" />}</>
+  if (target) return <>{fallback ?? <SnehPicksBodySkeleton />}</>
   return <>{children}</>
 }
 

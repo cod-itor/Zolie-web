@@ -12,10 +12,10 @@
  *   GET /me/saved?type=post|reel (own)                                 — Saved tab
  *   GET /me/collections (own)                                          — Collections tab (collections.tsx)
  */
-import { useState, ViewTransition } from "react"
+import { memo, useEffect, useLayoutEffect, useRef, useState, ViewTransition } from "react"
 import Link from "next/link"
-import { useRouter } from "next/navigation"
-import { useSWRConfig } from "swr"
+import { usePathname, useRouter } from "next/navigation"
+import { unstable_serialize, useSWRConfig } from "swr"
 import { toast } from "sonner"
 import {
   Ban,
@@ -34,13 +34,15 @@ import {
   Settings,
   UserMinus,
   UserRoundX,
+  VolumeX,
+  ShieldMinus,
 } from "lucide-react"
 
 import { ShareDialog } from "@/components/feed/share-dialog"
 import { useAuthGate } from "@/components/guest/auth-gate"
 import { MobileHeader } from "@/components/layout/mobile-header"
 import { ReportDialog } from "@/components/report/report-flow"
-import { EmptyState } from "@/components/shared/bits"
+import { EmptyState, VerifiedBadge } from "@/components/shared/bits"
 import { InlineError, ListFooter, staggerStyle, useFirstLoad } from "@/components/shared/data-states"
 import { RemoteImage } from "@/components/shared/remote-image"
 import { AvatarStack, UserAvatar } from "@/components/shared/user-avatar"
@@ -52,27 +54,46 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
-import { Skeleton } from "@/components/ui/skeleton"
 import { api, errorMessage, hasCode } from "@/lib/api"
 import { useApi, useCursorList } from "@/lib/api/hooks"
 import { keys } from "@/lib/api/keys"
 import { fullNumber, monthYear } from "@/lib/format"
 import { useMaybeMe, useSession } from "@/lib/auth/session"
 import { useLocale } from "@/lib/i18n/locale"
+import { useRealtime } from "@/lib/realtime/realtime"
 import { cn } from "@/lib/utils"
 import type { ConversationResponse, ProfileResponse } from "@/types/api"
 
 import { CollectionsGrid } from "./collections"
-import { FollowButton } from "./follow-button"
+import { ACCOUNT_FEATURES, isVerified } from "./account-features"
+import { DefaultCover } from "./default-cover"
+import { FollowButton, withFollowStatus } from "./follow-button"
+import { ProfileSkeleton, TileRowSkeleton } from "./page-skeletons"
 import { GridSkeleton, PostTile, ReelTile } from "./profile-grid"
 import { accountKeys, firstName, mergePinned, mutualLine, placeName, websiteHref, websiteLabel } from "./profile-utils"
 import { SavedGrid } from "./saved-grid"
 
 export type ProfileTab = "posts" | "clips" | "saved" | "collections"
 
-export function ProfileView({ username, tab }: { username: string; tab: ProfileTab }) {
+/** Tab from the current path: /u/x · /u/x/clips · /u/x/saved · /u/x/collections */
+export function tabFromPath(pathname: string): ProfileTab {
+  const last = pathname.split("/").filter(Boolean)[2]
+  return last === "clips" || last === "saved" || last === "collections" ? last : "posts"
+}
+
+const useProfile = (username: string) => useApi(keys.profile(username), () => api.users.profile(username))
+
+/**
+ * Persistent profile chrome, rendered by u/[username]/(tabs)/layout.tsx: it stays mounted while switching
+ * tabs, so only the tab content changes (no header re-render, image re-decode or scroll jump).
+ */
+export function ProfileShell({ username, children }: { username: string; children: React.ReactNode }) {
   const { t } = useLocale()
-  const { data: profile, error, isLoading, mutate } = useApi(keys.profile(username), () => api.users.profile(username))
+  const pathname = usePathname()
+  const tab = tabFromPath(pathname)
+  const { data: profile, error, isLoading, mutate } = useProfile(username)
+  useWarmTabs(profile)
+  useProfileLive(profile)
 
   const header = (
     <MobileHeader
@@ -82,14 +103,7 @@ export function ProfileView({ username, tab }: { username: string; tab: ProfileT
     />
   )
 
-  if (isLoading && !profile) {
-    return (
-      <>
-        {header}
-        <ProfileSkeleton />
-      </>
-    )
-  }
+  if (isLoading && !profile) return <ProfileSkeleton tall={tab === "clips"} />
 
   if (!profile) {
     return (
@@ -120,30 +134,108 @@ export function ProfileView({ username, tab }: { username: string; tab: ProfileT
     )
   }
 
-  const ownOnly = tab === "saved" || tab === "collections"
   return (
     <>
       {header}
       <main className="mx-auto max-w-[834px] px-4 pt-2 pb-12 md:px-0 md:pt-6">
         <ProfileHeader profile={profile} tab={tab} onChanged={() => void mutate()} />
-        {profile.isBlockedByMe ? (
-          <BlockedNotice profile={profile} onChanged={() => void mutate()} />
-        ) : !profile.canView ? (
-          <PrivateNotice profile={profile} />
-        ) : ownOnly && !profile.isMe ? (
-          <PostsTab userId={profile.id} />
-        ) : tab === "posts" ? (
-          <PostsTab userId={profile.id} isMe={profile.isMe} />
-        ) : tab === "clips" ? (
-          <ClipsTab userId={profile.id} isMe={profile.isMe} />
-        ) : tab === "saved" ? (
-          <SavedGrid />
-        ) : (
-          <CollectionsGrid username={profile.username} />
-        )}
+        {children}
       </main>
     </>
   )
+}
+
+/** The per-route part: reads the same cached profile, renders one tab (memoized tab bodies). */
+export function ProfileTabContent({ username, tab }: { username: string; tab: ProfileTab }) {
+  const { data: profile, mutate } = useProfile(username)
+  if (!profile) return null
+  const ownOnly = tab === "saved" || tab === "collections"
+  return profile.isBlockedByMe ? (
+    <BlockedNotice profile={profile} onChanged={() => void mutate()} />
+  ) : !profile.canView ? (
+    <PrivateNotice profile={profile} />
+  ) : ownOnly && !profile.isMe ? (
+    <PostsTab userId={profile.id} />
+  ) : tab === "posts" ? (
+    <PostsTab userId={profile.id} isMe={profile.isMe} />
+  ) : tab === "clips" ? (
+    <ClipsTab userId={profile.id} isMe={profile.isMe} />
+  ) : tab === "saved" ? (
+    <SavedGrid />
+  ) : (
+    <CollectionsGrid username={profile.username} />
+  )
+}
+
+/**
+ * Warm the other tabs' first pages while idle (writes the page into the SWR cache under the exact
+ * key useCursorList reads), so switching tabs renders from cache with no spinner.
+ */
+function useWarmTabs(profile: ProfileResponse | undefined) {
+  const { cache, mutate } = useSWRConfig()
+  const id = profile?.canView && !profile.isBlockedByMe ? profile.id : null
+  const isMe = !!profile?.isMe
+  useEffect(() => {
+    if (!id) return
+    const jobs: [readonly unknown[], () => Promise<unknown>][] = [
+      [keys.userReels(id), () => api.users.reels(id, { limit: 24 })],
+      [accountKeys.pinned(id), () => api.users.pinnedPosts(id)],
+      ...(isMe
+        ? ([
+            [accountKeys.saved("post"), () => api.me.saved("post", { limit: 24 })],
+            [accountKeys.collections, () => api.collections.list()],
+          ] as [readonly unknown[], () => Promise<unknown>][])
+        : []),
+    ]
+    const ric = typeof requestIdleCallback === "function"
+    const idle = (cb: () => void) => (ric ? requestIdleCallback(cb, { timeout: 2500 }) : setTimeout(cb, 800))
+    const handle = idle(() => {
+      for (const [key, fetcher] of jobs) {
+        // list keys are stored per page as [...key, "page", null]; plain keys as-is
+        const isList = key[0] === "user-reels" || key[0] === "saved"
+        const cacheKey = isList ? [...key, "page", null] : key
+        if (cache.get(unstable_serialize(cacheKey))?.data !== undefined) continue
+        void fetcher()
+          .then((data) => mutate(cacheKey, data, { revalidate: false }))
+          .catch(() => {})
+      }
+    })
+    return () => {
+      if (ric) cancelIdleCallback(handle as number)
+      else clearTimeout(handle)
+    }
+  }, [id, isMe, cache, mutate])
+}
+
+/**
+ * Event-driven updates from the existing STOMP stream:
+ *   presence {userId, online}                → isOnline on this cached profile
+ *   notifications follow / follow_accepted   → follower count / follow status
+ *   notifications follow_request (own)       → refresh the requests list
+ */
+function useProfileLive(profile: ProfileResponse | undefined) {
+  const { mutate } = useSWRConfig()
+  const { me, setMe } = useSession()
+  const username = profile?.username
+  const id = profile?.id
+  const isMe = !!profile?.isMe
+  const patch = (fn: (p: ProfileResponse) => ProfileResponse) =>
+    username && void mutate<ProfileResponse>(keys.profile(username), (p) => (p ? fn(p) : p), { revalidate: false })
+
+  useRealtime("presence", (e) => {
+    if (e.userId === id) patch((p) => (p.isOnline === e.online ? p : { ...p, isOnline: e.online }))
+  })
+  useRealtime("notifications", ({ notification: n }) => {
+    if (n.type === "follow" && isMe) {
+      patch((p) => ({ ...p, followerCount: p.followerCount + 1 }))
+      if (me) setMe({ ...me, followerCount: me.followerCount + 1 })
+      if (id) void mutate(keys.followers(id))
+    } else if (n.type === "follow_request" && isMe) {
+      void mutate(keys.followRequests)
+    } else if (n.type === "follow_accepted" && n.actor && n.actor.id === id) {
+      patch((p) => withFollowStatus(p, "following"))
+    }
+  })
 }
 
 // ── Header ────────────────────────────────────────────────────────
@@ -172,12 +264,11 @@ export function ProfileHeader({
   const tabs: { id: ProfileTab; label: string; href: string; own?: boolean }[] = [
     { id: "posts", label: t({ en: "Posts", km: "ការបង្ហោះ" }), href: base },
     { id: "clips", label: t({ en: "Clips", km: "ក្លីប" }), href: `${base}/clips` },
-    { id: "saved", label: t({ en: "Saved", km: "បានរក្សាទុក" }), href: `${base}/saved`, own: true },
     { id: "collections", label: t({ en: "Collections", km: "បណ្តុំ" }), href: `${base}/collections`, own: true },
   ]
 
   const avatar = (
-    <ViewTransition name={`avatar-${profile.id}`} share="morph" default="none">
+    <ViewTransition name={`avatar-${profile.id}`} share={{ tab: "none", default: "morph" }} default="none">
       <UserAvatar
         src={profile.avatarUrl}
         alt={t({ en: `${profile.displayName}’s photo`, km: `រូបរបស់ ${profile.displayName}` })}
@@ -192,7 +283,8 @@ export function ProfileHeader({
 
   return (
     <>
-      <div className="relative aspect-[3/1] animate-fade-in overflow-hidden rounded-[24px] bg-sunrise md:aspect-[834/240] md:rounded-[28px]">
+      <div className="relative aspect-[3/1] animate-fade-in overflow-hidden rounded-[24px] bg-brand-soft md:aspect-[834/240] md:rounded-[28px]">
+        {!profile.coverUrl && <DefaultCover />}
         {profile.coverUrl && (
           <RemoteImage
             src={profile.coverUrl}
@@ -231,6 +323,7 @@ export function ProfileHeader({
           <div className="min-w-0 flex-1 pb-1">
             <h1 className="flex items-center gap-2 text-h2 break-words md:text-[36px] md:leading-[44px] md:font-bold md:tracking-[-0.015em]">
               <span className="min-w-0">{profile.displayName}</span>
+              {isVerified(profile) && <VerifiedBadge className="size-4" />}
               {profile.isPrivate && (
                 <Lock
                   className="size-5 shrink-0 text-muted-foreground"
@@ -284,6 +377,8 @@ export function ProfileHeader({
         {visible && profile.bio && (
           <p className="mt-3 max-w-[560px] text-body-m whitespace-pre-line text-foreground">{profile.bio}</p>
         )}
+        {/* Story highlights (B's circles) — behind a capability check until the backend has highlights */}
+        {visible && ACCOUNT_FEATURES.highlights && <div className="mt-4" data-slot="profile-highlights" />}
 
         <dl className="mt-3 flex flex-wrap gap-x-6 gap-y-1 text-body-m" lang={locale}>
           <Stat n={profile.postCount} label={t({ en: profile.postCount === 1 ? "post" : "posts", km: "ការបង្ហោះ" })} />
@@ -333,36 +428,91 @@ export function ProfileHeader({
       </div>
 
       {visible && (
-        <nav
-          aria-label={t({ en: "Profile sections", km: "ផ្នែកប្រវត្តិរូប" })}
-          className="mt-6 scrollbar-none flex gap-1 overflow-x-auto border-b border-line"
-        >
-          {tabs
-            .filter((x) => !x.own || profile.isMe)
-            .map((x) => (
-              <Link
-                key={x.id}
-                href={x.href}
-                scroll={false}
-                aria-current={tab === x.id ? "page" : undefined}
-                lang={locale}
-                className={cn(
-                  "relative flex h-11 shrink-0 items-center gap-1.5 px-3 text-title-s transition-colors duration-micro outline-none focus-visible:shadow-focus",
-                  tab === x.id ? "text-foreground" : "text-muted-foreground hover:text-foreground",
-                )}
-              >
-                {x.label}
-                {tab === x.id && (
-                  // The indicator morphs between tabs (each tab is its own route) — transform only
-                  <ViewTransition name="profile-tab-indicator" share="morph" default="none">
-                    <span aria-hidden="true" className="absolute inset-x-1 -bottom-px h-0.5 rounded-full bg-primary" />
-                  </ViewTransition>
-                )}
-              </Link>
-            ))}
-        </nav>
+        <ProfileTabs
+          tab={tab}
+          items={tabs.filter((x) => !x.own || profile.isMe)}
+          label={t({ en: "Profile sections", km: "ផ្នែកប្រវត្តិរូប" })}
+        />
       )}
     </>
+  )
+}
+
+/**
+ * Tab links with a sliding underline: the indicator moves on pointer-down (before the route commits)
+ * using transform only; links stay real links (prefetch, middle-click).
+ */
+function ProfileTabs({
+  tab,
+  items,
+  label,
+}: {
+  tab: ProfileTab
+  items: { id: ProfileTab; label: string; href: string }[]
+  label: string
+}) {
+  const { locale } = useLocale()
+  const router = useRouter()
+  const navRef = useRef<HTMLElement>(null)
+  const [pending, setPending] = useState<ProfileTab | null>(null)
+  const [box, setBox] = useState<{ x: number; w: number } | null>(null)
+  // The route caught up → drop the optimistic value (adjusting state during render)
+  const [seen, setSeen] = useState(tab)
+  if (seen !== tab) {
+    setSeen(tab)
+    setPending(null)
+  }
+  const active = pending ?? tab
+
+  useLayoutEffect(() => {
+    const nav = navRef.current
+    if (!nav) return
+    const measure = () => {
+      const el = nav.querySelector<HTMLElement>(`[data-tab="${active}"]`)
+      if (el) setBox({ x: el.offsetLeft, w: el.offsetWidth })
+    }
+    measure()
+    const ro = new ResizeObserver(measure)
+    ro.observe(nav)
+    return () => ro.disconnect()
+  }, [active, locale])
+
+  useEffect(() => {
+    for (const x of items) router.prefetch(x.href)
+  }, [items, router])
+
+  return (
+    <nav
+      aria-label={label}
+      ref={navRef}
+      className="relative mt-6 scrollbar-none flex gap-1 overflow-x-auto border-b border-line"
+    >
+      {items.map((x) => (
+        <Link
+          key={x.id}
+          href={x.href}
+          scroll={false}
+          data-tab={x.id}
+          aria-current={active === x.id ? "page" : undefined}
+          lang={locale}
+          onPointerDown={(e) => e.button === 0 && !e.metaKey && !e.ctrlKey && setPending(x.id)}
+          onKeyDown={(e) => e.key === "Enter" && setPending(x.id)}
+          className={cn(
+            "relative flex h-11 shrink-0 items-center gap-1.5 px-3 text-title-s transition-colors duration-micro outline-none focus-visible:shadow-focus",
+            active === x.id ? "text-foreground" : "text-muted-foreground hover:text-foreground",
+          )}
+        >
+          {x.label}
+        </Link>
+      ))}
+      {box && (
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute bottom-0 left-0 h-0.5 w-px origin-left rounded-full bg-primary transition-transform duration-standard ease-enter"
+          style={{ transform: `translateX(${box.x + 4}px) scaleX(${Math.max(0, box.w - 8)})` }}
+        />
+      )}
+    </nav>
   )
 }
 
@@ -409,21 +559,16 @@ function ProfileActions({
   if (profile.isMe)
     return (
       <>
-        <Button variant="secondary" asChild className={cn("press", mobile && "flex-1")}>
+        <Button asChild className={cn("press max-md:h-11", mobile && "flex-1")}>
           <Link href="/settings/profile">
             <Pencil /> {t({ en: "Edit profile", km: "កែប្រវត្តិរូប" })}
           </Link>
         </Button>
-        <Button variant="outline" asChild className={cn("press", mobile && "flex-1")}>
-          <Link href="/insights">
-            <ChartNoAxesColumn /> {t({ en: "Insights", km: "ស្ថិតិ" })}
-          </Link>
-        </Button>
         <ShareDialog url={`/u/${profile.username}`} title={profile.displayName}>
           <Button
-            variant="ghost"
+            variant="outline"
             size="icon"
-            className="press"
+            className="press max-md:size-11"
             aria-label={t({ en: "Share profile", km: "ចែករំលែកប្រវត្តិរូប" })}
           >
             <Send />
@@ -486,11 +631,21 @@ function OwnMenu({ compact }: { compact?: boolean }) {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button variant="ghost" size="icon" className="press" aria-label={t({ en: "More options", km: "ជម្រើសបន្ថែម" })}>
+        <Button
+          variant="ghost"
+          size="icon"
+          className="press max-md:size-11"
+          aria-label={t({ en: "More options", km: "ជម្រើសបន្ថែម" })}
+        >
           <Ellipsis className={compact ? "size-6" : undefined} />
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="min-w-[200px]" lang={locale}>
+        <DropdownMenuItem asChild>
+          <Link href="/insights">
+            <ChartNoAxesColumn /> {t({ en: "Insights", km: "ស្ថិតិ" })}
+          </Link>
+        </DropdownMenuItem>
         <DropdownMenuItem asChild>
           <Link href="/settings">
             <Settings /> {t({ en: "Settings", km: "ការកំណត់" })}
@@ -592,6 +747,26 @@ function ProfileMenu({
             </DropdownMenuItem>
           )}
           <DropdownMenuSeparator />
+          {/* Mute posts · Mute stories · Restrict — shown only once the server supports them (account-features.ts) */}
+          {ACCOUNT_FEATURES.mute && !profile.isBlockedByMe && (
+            <>
+              <DropdownMenuItem
+                onSelect={() => toast(t({ en: "Muting isn’t available yet", km: "មិនទាន់អាចបិទសំឡេងបានទេ" }))}
+              >
+                <VolumeX /> {t({ en: "Mute posts", km: "បិទការបង្ហោះ" })}
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                onSelect={() => toast(t({ en: "Muting isn’t available yet", km: "មិនទាន់អាចបិទសំឡេងបានទេ" }))}
+              >
+                <VolumeX /> {t({ en: "Mute stories", km: "បិទរឿង" })}
+              </DropdownMenuItem>
+            </>
+          )}
+          {ACCOUNT_FEATURES.restrict && !profile.isBlockedByMe && (
+            <DropdownMenuItem onSelect={() => toast(t({ en: "Restrict isn’t available yet", km: "មិនទាន់អាចកំហិតបានទេ" }))}>
+              <ShieldMinus /> {t({ en: "Restrict", km: "កំហិត" })}
+            </DropdownMenuItem>
+          )}
           <DropdownMenuItem onSelect={() => void toggleBlock()} className="text-danger focus:text-danger">
             <Ban />{" "}
             {profile.isBlockedByMe
@@ -692,7 +867,7 @@ function BlockedNotice({ profile, onChanged }: { profile: ProfileResponse; onCha
 
 // ── Tabs ──────────────────────────────────────────────────────────
 
-function PostsTab({ userId, isMe }: { userId: string; isMe?: boolean }) {
+const PostsTab = memo(function PostsTab({ userId, isMe }: { userId: string; isMe?: boolean }) {
   const { t } = useLocale()
   const pinned = useApi(accountKeys.pinned(userId), () => api.users.pinnedPosts(userId))
   const list = useCursorList(keys.userPosts(userId), (cursor) => api.users.posts(userId, { cursor, limit: 24 }))
@@ -746,12 +921,12 @@ function PostsTab({ userId, isMe }: { userId: string; isMe?: boolean }) {
           />
         ))}
       </ul>
-      <ListFooter list={list} />
+      <ListFooter list={list} skeleton={<TileRowSkeleton />} />
     </>
   )
-}
+})
 
-function ClipsTab({ userId, isMe }: { userId: string; isMe?: boolean }) {
+const ClipsTab = memo(function ClipsTab({ userId, isMe }: { userId: string; isMe?: boolean }) {
   const { t } = useLocale()
   const list = useCursorList(keys.userReels(userId), (cursor) => api.users.reels(userId, { cursor, limit: 24 }))
   const firstLoad = useFirstLoad(!list.isLoading && list.items.length > 0)
@@ -791,27 +966,7 @@ function ClipsTab({ userId, isMe }: { userId: string; isMe?: boolean }) {
           />
         ))}
       </ul>
-      <ListFooter list={list} />
+      <ListFooter list={list} skeleton={<TileRowSkeleton tall />} />
     </>
   )
-}
-
-function ProfileSkeleton() {
-  return (
-    <main className="mx-auto max-w-[834px] px-4 pt-2 md:px-0 md:pt-6" aria-busy="true">
-      <Skeleton className="aspect-[3/1] w-full rounded-[24px] md:aspect-[834/240] md:rounded-[28px]" />
-      <div className="mt-4 flex items-end gap-5 px-1 md:px-6">
-        <Skeleton className="-mt-14 size-24 rounded-full border-4 border-background md:-mt-16 md:size-32" />
-        <div className="flex flex-1 flex-col gap-2 pb-1">
-          <Skeleton className="h-8 w-48 rounded-full md:h-10 md:w-64" />
-          <Skeleton className="h-4 w-32 rounded-full" />
-        </div>
-      </div>
-      <div className="mt-5 flex flex-col gap-2 px-1 md:px-6">
-        <Skeleton className="h-4 w-3/4 max-w-[420px] rounded-full" />
-        <Skeleton className="h-4 w-1/2 max-w-[300px] rounded-full" />
-      </div>
-      <GridSkeleton count={6} />
-    </main>
-  )
-}
+})

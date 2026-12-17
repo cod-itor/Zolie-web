@@ -6,7 +6,7 @@ export const metadata: Metadata = { title: "New story" }
 
 export default function CreateStoryPage() {
   return (
-    <main className="flex min-h-dvh items-center justify-center bg-background md:p-8">
+    <main className="min-h-dvh bg-ink">
       <CreateStory />
     </main>
   )

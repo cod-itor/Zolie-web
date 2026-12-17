@@ -34,10 +34,16 @@ export function RightRail({ stories = true }: { stories?: boolean }) {
   return (
     <>
       {/* The search page has its own search box */}
-      {!pathname.startsWith("/search") && <SearchField />}
+      {/* room on the right for the fixed notifications bell */}
+      {!pathname.startsWith("/search") && (
+        <div className="pr-14">
+          <SearchField />
+        </div>
+      )}
       {stories && <StoriesPanel />}
       <ContactsPanel />
-      <TrendingPanel />
+      {/* Search shows trending in its own column */}
+      {!pathname.startsWith("/search") && <TrendingPanel />}
       <UpcomingEventsPanel />
       <FooterLinks />
     </>

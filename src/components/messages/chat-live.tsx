@@ -30,6 +30,7 @@ import {
   upsertConversation,
   upsertMessage,
   withMessage,
+  MESSAGE_PAGE,
 } from "./chat-utils"
 import { isGone, markGone, openThreads, pending, setReceipt, setTyping, type PendingMessage } from "./chat-store"
 
@@ -54,7 +55,7 @@ function cachedPages<T>(cache: Cache, base: readonly unknown[]) {
 }
 
 /** Find a conversation anywhere in the cache (single key or any folder list). */
-function findConversation(cache: Cache, id: string): ConversationResponse | undefined {
+export function findConversation(cache: Cache, id: string): ConversationResponse | undefined {
   const single = cache.get(serialize(keys.conversation(id)))?.data as ConversationResponse | undefined
   if (single) return single
   for (const f of FOLDERS) {
@@ -235,6 +236,72 @@ export async function sendPending(ctx: Ctx, p: PendingMessage, failText: string,
   }
 }
 
+/** Conversation ids we hold anything for: open threads + every cached folder row */
+function knownConversationIds(cache: Cache) {
+  const ids = new Set(openThreads)
+  for (const f of FOLDERS)
+    cachedPages<ConversationResponse>(cache, keys.conversations(f))?.forEach((p) =>
+      p.items.forEach((c) => ids.add(c.id)),
+    )
+  return [...ids]
+}
+
+/**
+ * After a reconnect: for every thread with cached messages, fetch the newest page and merge it
+ * (dedupe by id + clientMessageId; confirms pending sends). If more than a page was missed, the
+ * cache restarts from that page so there's never a hole. Then the inbox, unread folder and badge refresh once.
+ */
+export async function resyncAfterReconnect(ctx: Ctx) {
+  const { mutate, cache } = ctx
+  const ids = knownConversationIds(cache)
+    .filter((id) => !isGone(id) && cachedPages(cache, keys.messages(id)))
+    .slice(0, 12)
+  await Promise.all(
+    ids.map(async (id) => {
+      try {
+        const page = await api.conversations.messages(id, { limit: MESSAGE_PAGE })
+        page.items.forEach((m) => m.clientMessageId && pending.remove(m.clientMessageId))
+        void mutate(
+          infKey(keys.messages(id)),
+          (pages?: CursorPage<MessageResponse>[]) => {
+            const known = pages?.[0]?.items[0]
+            const overlaps = !known || !page.nextCursor || page.items.some((m) => m.id === known.id)
+            if (!overlaps) return [page]
+            return editPages(pages, (items) => page.items.reduce((acc, m) => upsertMessage(acc, m), items))
+          },
+          { revalidate: false },
+        )
+      } catch (e) {
+        if (isGoneError(e)) forgetConversation(ctx, id)
+      }
+    }),
+  )
+  for (const f of ["inbox", "unread"] as const) {
+    if (cachedPages(cache, keys.conversations(f))) void mutate(infKey(keys.conversations(f)))
+  }
+  void mutate(NAV_UNREAD_KEY)
+}
+
+function setPresence({ mutate, cache }: Pick<Ctx, "mutate" | "cache">, userId: string, online: boolean) {
+  const flip = (c: ConversationResponse) =>
+    c.otherUser?.id === userId && c.otherUserOnline !== online ? { ...c, otherUserOnline: online } : c
+  for (const f of FOLDERS) {
+    const pages = cachedPages<ConversationResponse>(cache, keys.conversations(f))
+    if (!pages?.some((p) => p.items.some((c) => flip(c) !== c))) continue
+    void mutate(
+      infKey(keys.conversations(f)),
+      (cur?: CursorPage<ConversationResponse>[]) => editPages(cur, (items) => items.map(flip)),
+      {
+        revalidate: false,
+      },
+    )
+  }
+  for (const id of knownConversationIds(cache)) {
+    const single = cache.get(serialize(keys.conversation(id)))?.data as ConversationResponse | undefined
+    if (single && flip(single) !== single) void mutate(keys.conversation(id), flip(single), { revalidate: false })
+  }
+}
+
 // ── The live handler ───────────────────────────────────────────────
 
 const owners: symbol[] = []
@@ -291,6 +358,16 @@ export function ChatLive() {
     }
     void refreshConversation(ctx, e.conversationId)
     if (e.event === "members_changed") void mutate(chatKeys.members(e.conversationId))
+  })
+
+  // Back online after a drop: fetch what we missed (STOMP doesn't replay), then refresh lists once
+  useRealtime("reconnected", () => {
+    if (active()) void resyncAfterReconnect(ctx)
+  })
+
+  // Presence (optional on the server): online dots in the inbox and chat header
+  useRealtime("presence", (p) => {
+    if (active()) setPresence(ctx, p.userId, p.online)
   })
 
   useRealtime("errors", (err) => {

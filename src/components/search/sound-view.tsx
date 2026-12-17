@@ -129,7 +129,7 @@ function SoundClips({ id }: { id: string }) {
   return (
     <>
       <ReelGrid reels={list.items} firstLoad={firstLoad} />
-      <ListFooter list={list} />
+      <ListFooter list={list} skeleton={<GridSkeleton count={4} tall />} />
     </>
   )
 }

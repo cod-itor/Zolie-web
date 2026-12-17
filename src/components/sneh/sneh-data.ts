@@ -71,9 +71,14 @@ export function remainingCards(d: DiscoveryResponse | undefined, acted: Readonly
   return (d?.items ?? []).filter((c) => !acted.has(c.userId))
 }
 
-/** Picks left, counting the decisions made since the discovery response arrived. */
-export function picksLeftNow(d: DiscoveryResponse | undefined, usedSinceFetch: number) {
-  return Math.max(0, (d?.picksLeft ?? 0) - usedSinceFetch)
+/**
+ * Picks left, counting decisions this response doesn't know about yet: cards I acted on that are still
+ * in it. After a refetch (or a poll) the server has counted them and left them out, so nothing is
+ * subtracted twice.
+ */
+export function picksLeftNow(d: DiscoveryResponse | undefined, acted: ReadonlySet<string>) {
+  const pending = (d?.items ?? []).filter((c) => acted.has(c.userId)).length
+  return Math.max(0, (d?.picksLeft ?? 0) - pending)
 }
 
 /** "New picks in 3h 20m" — hours/minutes until `nextPicksAt`. */

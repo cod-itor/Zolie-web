@@ -6,6 +6,7 @@
  * Idempotency-Key → the clip is "processing": poll GET /reels/{id} until ready / failed → open it.
  */
 import { useEffect, useMemo, useRef, useState } from "react"
+import dynamic from "next/dynamic"
 import Link from "next/link"
 import { useRouter, useSearchParams } from "next/navigation"
 import { useSWRConfig } from "swr"
@@ -35,10 +36,24 @@ import { newClientId } from "@/lib/api/optimistic"
 import { probeFile, uploadMedia } from "@/lib/api/upload"
 import { fullNumber, kmDigits } from "@/lib/format"
 import { useLocale, type Copy } from "@/lib/i18n/locale"
+import { useLiveEvents, useRealtime } from "@/lib/realtime/realtime"
 import { cn } from "@/lib/utils"
 import type { PlaceResponse, ReelResponse, Visibility } from "@/types/api"
 
-import { clipFileProblem, clipLength, processingPollMs } from "./clip-utils"
+import {
+  clipFileProblem,
+  defaultEdits,
+  processingPollMs,
+  reelTrimEnabled,
+  trimFields,
+  type ClipEdits,
+} from "./clip-utils"
+
+// The editor (frame strip, trim, cover) loads only once a video is picked
+const ClipEditor = dynamic(() => import("./clip-editor"), {
+  ssr: false,
+  loading: () => <div className="shimmer aspect-[9/16] rounded-[22px] bg-ink-raised" />,
+})
 
 type Phase =
   | { name: "pick" }
@@ -72,6 +87,9 @@ export function UploadClip() {
   const [file, setFile] = useState<File | null>(null)
   const [previewUrl, setPreviewUrl] = useState<string | null>(null)
   const [durationMs, setDurationMs] = useState<number | undefined>()
+  const [edits, setEdits] = useState<ClipEdits | null>(null)
+  // Server-side trim / cover flag (read once on the client; the picker step doesn't render the editor)
+  const [trimOn] = useState(reelTrimEnabled)
   const [pickError, setPickError] = useState<string | null>(null)
   const [dragging, setDragging] = useState(false)
 
@@ -106,6 +124,7 @@ export function UploadClip() {
     abort.current?.abort()
     setFile(f)
     setDurationMs(meta.durationMs)
+    setEdits(meta.durationMs ? defaultEdits(meta.durationMs) : null)
     setPreviewUrl(URL.createObjectURL(f))
     setIdempotencyKey(newClientId())
     setPhase({ name: "details" })
@@ -145,6 +164,7 @@ export function UploadClip() {
       const reel = await api.reels.create(
         {
           videoMediaId: mediaId,
+          ...trimFields(edits, durationMs),
           caption: caption.trim() || undefined,
           visibility,
           commentsEnabled,
@@ -167,14 +187,22 @@ export function UploadClip() {
   const reelId = "reelId" in phase ? phase.reelId : null
   const polling = phase.name === "processing"
   const attempt = useRef(0)
+  const live = useLiveEvents()
   const reel = useApi<ReelResponse>(
     polling && reelId ? keys.reel(reelId) : null,
     () => api.reels.get(reelId as string),
     {
-      refreshInterval: () => processingPollMs(attempt.current++),
+      // Live: the `media` event tells us when processing is done; otherwise poll (2 s → 6 s)
+      refreshInterval: () => (live ? 0 : processingPollMs(attempt.current++)),
       dedupingInterval: 0,
     },
   )
+  const { mutate: refreshReel } = reel
+  useRealtime("media", (e) => {
+    if (e.type === "reel_status" && polling && e.reelId === reelId) void refreshReel()
+  })
+  // After a reconnect we may have missed the event: check once
+  useRealtime("reconnected", () => polling && void refreshReel())
   const status = reel.data?.status
   useEffect(() => {
     if (!polling || !reelId || !status || status === "processing") return
@@ -255,55 +283,95 @@ export function UploadClip() {
           )}
         </div>
       ) : (
-        <div className="grid gap-6 sm:grid-cols-[226px_1fr]">
-          <div className="relative mx-auto aspect-[9/16] w-[200px] overflow-hidden rounded-[22px] bg-black sm:w-full">
-            {previewUrl && (
-              <video
+        <div className={cn("grid gap-6 sm:grid-cols-[226px_1fr]", trimOn && "md:grid-cols-[300px_1fr]")}>
+          <div className="mx-auto w-[200px] sm:w-full">
+            {previewUrl && durationMs && edits ? (
+              <ClipEditor
+                key={previewUrl}
                 src={previewUrl}
-                muted
-                loop
-                autoPlay
-                playsInline
-                className="absolute inset-0 size-full object-cover"
-                aria-label={t({ en: "Clip preview", km: "មើលក្លីបជាមុន" })}
-              />
-            )}
-            {durationMs && (
-              <span className="absolute top-2 left-2 rounded-full bg-black/50 px-2 py-0.5 text-label-s text-white tabular-nums">
-                {locale === "km" ? kmDigits(clipLength(durationMs)) : clipLength(durationMs)}
-              </span>
-            )}
-            <div
-              className="absolute inset-x-0 bottom-0 bg-[linear-gradient(180deg,transparent,rgba(0,0,0,0.7))] p-3 text-white"
-              aria-live="polite"
-            >
-              {uploadError ? (
-                <div className="flex flex-col gap-2">
-                  <p lang={locale} className="text-label-m">
-                    {t({ en: "Upload failed", km: "ការផ្ទុកឡើងបរាជ័យ" })}
-                  </p>
-                  <Button size="sm" variant="glass" onClick={() => file && void startUpload(file)}>
-                    <RotateCcw /> {t({ en: "Try again", km: "ព្យាយាមម្តងទៀត" })}
-                  </Button>
+                durationMs={durationMs}
+                edits={edits}
+                onChange={setEdits}
+                trim={trimOn}
+              >
+                <div
+                  className="absolute inset-x-0 bottom-0 bg-[linear-gradient(180deg,transparent,rgba(0,0,0,0.7))] p-3 text-white"
+                  aria-live="polite"
+                >
+                  {uploadError ? (
+                    <div className="flex flex-col gap-2">
+                      <p lang={locale} className="text-label-m">
+                        {t({ en: "Upload failed", km: "ការផ្ទុកឡើងបរាជ័យ" })}
+                      </p>
+                      <Button size="sm" variant="glass" onClick={() => file && void startUpload(file)}>
+                        <RotateCcw /> {t({ en: "Try again", km: "ព្យាយាមម្តងទៀត" })}
+                      </Button>
+                    </div>
+                  ) : mediaId ? (
+                    <p lang={locale} className="flex animate-fade-in items-center gap-1.5 text-label-m">
+                      <Check className="size-4" aria-hidden="true" /> {t({ en: "Uploaded", km: "បានផ្ទុកឡើង" })}
+                    </p>
+                  ) : (
+                    <>
+                      <p lang={locale} className="mb-1.5 text-label-m tabular-nums">
+                        {t({ en: `Uploading… ${pct}%`, km: `កំពុងផ្ទុកឡើង… ${pct}%` })}
+                      </p>
+                      <span className="block h-1.5 overflow-hidden rounded-full bg-white/30">
+                        <span
+                          className="block h-full origin-left rounded-full bg-white transition-transform duration-standard"
+                          style={{ transform: `scaleX(${progress})` }}
+                        />
+                      </span>
+                    </>
+                  )}
                 </div>
-              ) : mediaId ? (
-                <p lang={locale} className="flex animate-fade-in items-center gap-1.5 text-label-m">
-                  <Check className="size-4" aria-hidden="true" /> {t({ en: "Uploaded", km: "បានផ្ទុកឡើង" })}
-                </p>
-              ) : (
-                <>
-                  <p lang={locale} className="mb-1.5 text-label-m tabular-nums">
-                    {t({ en: `Uploading… ${pct}%`, km: `កំពុងផ្ទុកឡើង… ${pct}%` })}
-                  </p>
-                  <span className="block h-1.5 overflow-hidden rounded-full bg-white/30">
-                    <span
-                      className="block h-full origin-left rounded-full bg-white transition-transform duration-standard"
-                      style={{ transform: `scaleX(${progress})` }}
-                    />
-                  </span>
-                </>
-              )}
-            </div>
+              </ClipEditor>
+            ) : (
+              <div className="relative aspect-[9/16] overflow-hidden rounded-[22px] bg-black">
+                {previewUrl && (
+                  <video
+                    src={previewUrl}
+                    muted
+                    loop
+                    autoPlay
+                    playsInline
+                    className="absolute inset-0 size-full object-cover"
+                    aria-label={t({ en: "Clip preview", km: "មើលក្លីបជាមុន" })}
+                  />
+                )}
+                <div
+                  className="absolute inset-x-0 bottom-0 bg-[linear-gradient(180deg,transparent,rgba(0,0,0,0.7))] p-3 text-white"
+                  aria-live="polite"
+                >
+                  {uploadError ? (
+                    <div className="flex flex-col gap-2">
+                      <p lang={locale} className="text-label-m">
+                        {t({ en: "Upload failed", km: "ការផ្ទុកឡើងបរាជ័យ" })}
+                      </p>
+                      <Button size="sm" variant="glass" onClick={() => file && void startUpload(file)}>
+                        <RotateCcw /> {t({ en: "Try again", km: "ព្យាយាមម្តងទៀត" })}
+                      </Button>
+                    </div>
+                  ) : mediaId ? (
+                    <p lang={locale} className="flex animate-fade-in items-center gap-1.5 text-label-m">
+                      <Check className="size-4" aria-hidden="true" /> {t({ en: "Uploaded", km: "បានផ្ទុកឡើង" })}
+                    </p>
+                  ) : (
+                    <>
+                      <p lang={locale} className="mb-1.5 text-label-m tabular-nums">
+                        {t({ en: `Uploading… ${pct}%`, km: `កំពុងផ្ទុកឡើង… ${pct}%` })}
+                      </p>
+                      <span className="block h-1.5 overflow-hidden rounded-full bg-white/30">
+                        <span
+                          className="block h-full origin-left rounded-full bg-white transition-transform duration-standard"
+                          style={{ transform: `scaleX(${progress})` }}
+                        />
+                      </span>
+                    </>
+                  )}
+                </div>
+              </div>
+            )}
           </div>
 
           <div className="flex min-w-0 flex-col gap-4">

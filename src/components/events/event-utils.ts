@@ -41,12 +41,27 @@ export function whereLabel(e: Pick<EventResponse, "venueName" | "place">, locale
   return parts.length ? parts.join(", ") : null
 }
 
+export const BE_FIRST: Copy = { en: "Be the first to go", km: "ក្លាយជាអ្នកដំបូងដែលទៅ" }
+
+/** "12 going · 40 interested", leaving out zeros; an invitation instead of “0 going”. */
+export function countsLine(e: Pick<EventResponse, "goingCount" | "interestedCount">): Copy {
+  const en: string[] = []
+  const km: string[] = []
+  if (e.goingCount > 0) {
+    en.push(`${e.goingCount} going`)
+    km.push(`${e.goingCount} នាក់នឹងទៅ`)
+  }
+  if (e.interestedCount > 0) {
+    en.push(`${e.interestedCount} interested`)
+    km.push(`${e.interestedCount} នាក់ចាប់អារម្មណ៍`)
+  }
+  return en.length ? { en: en.join(" · "), km: km.join(" · ") } : BE_FIRST
+}
+
 /** Social proof line under an event card. */
 export function friendsLine(e: EventResponse): Copy {
   const first = e.friendsGoing[0]?.displayName.split(" ")[0]
-  if (e.friendsGoingCount === 0 || !first) {
-    return { en: `${e.goingCount} going · ${e.interestedCount} interested`, km: `${e.goingCount} នាក់នឹងទៅ` }
-  }
+  if (e.friendsGoingCount === 0 || !first) return countsLine(e)
   if (e.friendsGoingCount === 1) return { en: `${first} is going`, km: `${first} នឹងទៅ` }
   const more = e.friendsGoingCount - 1
   return {

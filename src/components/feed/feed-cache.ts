@@ -5,7 +5,7 @@
  * the top of the home feed after it was created. SWR's filter-mutate skips infinite keys, so this
  * addresses them by their serialized key (`useCursorList` asks for `[...base, "page", null]` first).
  */
-import { useCallback, useEffect, useState } from "react"
+import { useCallback, useEffect, useMemo, useState } from "react"
 import { useSWRConfig } from "swr"
 import { unstable_serialize } from "swr/infinite"
 
@@ -44,4 +44,55 @@ export function useDebounced<T>(value: T, ms = 300): T {
     return () => clearTimeout(id)
   }, [value, ms])
   return v
+}
+
+const isPost = (x: unknown): x is PostResponse =>
+  !!x && typeof x === "object" && "id" in x && "media" in x && "likeCount" in x && "author" in x
+
+/** Pure: apply `fn` to the post with `id` in cursor pages; returns the same pages object when nothing matched. */
+export function patchPages<T>(
+  pages: CursorPage<T>[] | undefined,
+  id: string,
+  fn: (p: PostResponse) => PostResponse | null,
+): CursorPage<T>[] | undefined {
+  if (!Array.isArray(pages)) return pages
+  let changed = false
+  const next = pages.map((page) => {
+    if (!page || !Array.isArray(page.items) || !page.items.some((x) => isPost(x) && x.id === id)) return page
+    changed = true
+    const items: T[] = []
+    for (const x of page.items) {
+      if (isPost(x) && x.id === id) {
+        const p = fn(x)
+        if (p) items.push(p as T)
+      } else items.push(x)
+    }
+    return { ...page, items }
+  })
+  return changed ? next : pages
+}
+
+/**
+ * Patch or remove one post in every cached post list (feeds, profile grids, hashtag/search results)
+ * and in keys.post(id) — cache writes only, no refetch. Used for live events (stats, post_removed).
+ */
+export function usePostCache() {
+  const { cache, mutate } = useSWRConfig()
+  return useMemo(() => {
+    function each(id: string, fn: (p: PostResponse) => PostResponse | null) {
+      for (const key of cache.keys()) {
+        if (typeof key !== "string" || !key.startsWith("$inf$")) continue
+        const pages = cache.get(key)?.data as CursorPage<unknown>[] | undefined
+        if (patchPages(pages, id, fn) === pages) continue
+        void mutate(key, (current?: CursorPage<unknown>[]) => patchPages(current, id, fn), { revalidate: false })
+      }
+      void mutate(keys.post(id), (current?: PostResponse) => (current ? (fn(current) ?? undefined) : current), {
+        revalidate: false,
+      })
+    }
+    return {
+      patch: (id: string, fn: (p: PostResponse) => PostResponse) => each(id, fn),
+      remove: (id: string) => each(id, () => null),
+    }
+  }, [cache, mutate])
 }

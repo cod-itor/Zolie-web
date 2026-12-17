@@ -25,6 +25,7 @@ import { hasCode } from "@/lib/api/errors"
 import { useLocale } from "@/lib/i18n/locale"
 
 import { authClient, type AuthAccount } from "./auth-client"
+import { writeAuthHint } from "./session-hint"
 import { onSessionEvent } from "./session-events"
 
 export type SessionStatus = "loading" | "signed-out" | "needs-profile" | "suspended" | "ready" | "error"
@@ -152,6 +153,12 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     const a = await authClient().reload()
     setAccount(a)
   }, [])
+
+  // Remember in/out for the next visit, so the shell can be chosen before the session is restored
+  useEffect(() => {
+    if (status === "ready" || status === "suspended" || status === "needs-profile") writeAuthHint(true, me?.username)
+    else if (status === "signed-out") writeAuthHint(false)
+  }, [status, me?.username])
 
   const value = useMemo<Session>(
     () => ({

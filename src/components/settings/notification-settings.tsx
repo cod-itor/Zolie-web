@@ -20,9 +20,9 @@ import {
 } from "lucide-react"
 
 import { InlineError } from "@/components/shared/data-states"
+import { SettingsCardSkeleton } from "@/components/profile/page-skeletons"
 import { accountKeys } from "@/components/profile/profile-utils"
 import { Button } from "@/components/ui/button"
-import { Skeleton } from "@/components/ui/skeleton"
 import { api, errorMessage } from "@/lib/api"
 import { useApi } from "@/lib/api/hooks"
 import { dateTime } from "@/lib/format"
@@ -112,8 +112,8 @@ export function NotificationSettings() {
     <SettingsPage title={{ en: "Notifications", km: "ការជូនដំណឹង" }}>
       {isLoading && !data ? (
         <>
-          <Skeleton className="h-[120px] rounded-[24px]" />
-          <Skeleton className="h-[460px] rounded-[24px]" />
+          <SettingsCardSkeleton rows={1} />
+          <SettingsCardSkeleton rows={8} />
         </>
       ) : !data ? (
         <InlineError error={error} onRetry={() => void reload()} />

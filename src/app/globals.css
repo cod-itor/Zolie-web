@@ -14,6 +14,7 @@
 :root {
   --zo-bg-canvas: #f4f0fc;
   --zo-bg-surface: #ffffff;
+  --shimmer-sweep: rgb(255 255 255 / 0.65);
   --zo-bg-surface-raised: #ffffff;
   --zo-bg-subtle: #f3effa;
   --zo-bg-hover: #fbfafe;
@@ -105,6 +106,7 @@
 .dark {
   --zo-bg-canvas: #0d0620;
   --zo-bg-surface: #170b2e;
+  --shimmer-sweep: rgb(255 255 255 / 0.07);
   --zo-bg-surface-raised: #20153a;
   --zo-bg-subtle: #291d45;
   --zo-bg-hover: #20153a;
@@ -543,13 +545,16 @@
     content: "";
     position: absolute;
     inset: 0;
-    background: linear-gradient(
-      90deg,
-      transparent,
-      color-mix(in oklch, var(--zo-bg-surface) 55%, transparent),
-      transparent
-    );
+    /* light: a white sweep over the lilac block; dark: a faint light sweep (a surface-coloured sweep
+       would be darker than the block and read as nothing) */
+    background: linear-gradient(90deg, transparent, var(--shimmer-sweep), transparent);
     animation: var(--animate-shimmer);
+  }
+  /* Reduced motion: a static block, no sweep */
+  @media (prefers-reduced-motion: reduce) {
+    &::after {
+      display: none;
+    }
   }
 }
 
@@ -632,36 +637,13 @@
   }
 }
 
-/* Route transitions (React <ViewTransition> in the app shell): quick crossfade + small lift */
-::view-transition-old(root) {
-  animation: 140ms var(--ease-exit) both vt-fade-out;
-}
+/* View transitions: no page-level crossfade (the whole-page snapshot made tab switches janky).
+   Only named shared elements morph (post media, story ring, event cover) — and never on tab navigations. */
+::view-transition-old(root),
 ::view-transition-new(root) {
-  animation: 220ms var(--ease-enter) both vt-fade-in;
-}
-::view-transition-old(.page) {
-  animation: 140ms var(--ease-exit) both vt-fade-out;
-}
-::view-transition-new(.page) {
-  animation: 240ms var(--ease-enter) both vt-rise;
+  animation: none;
 }
 ::view-transition-group(.morph) {
   animation-duration: var(--motion-large);
   animation-timing-function: var(--ease-enter);
-}
-@keyframes vt-fade-out {
-  to {
-    opacity: 0;
-  }
-}
-@keyframes vt-fade-in {
-  from {
-    opacity: 0;
-  }
-}
-@keyframes vt-rise {
-  from {
-    opacity: 0;
-    transform: translateY(10px);
-  }
 }

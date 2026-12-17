@@ -59,16 +59,27 @@ export function ListFooter({
   list,
   endLabel,
   className,
+  skeleton,
 }: {
   list: Pick<CursorList<unknown>, "items" | "error" | "hasMore" | "isLoadingMore" | "loadMore" | "refresh">
   /** Shown once there's nothing more (omit for no line) */
   endLabel?: string
   className?: string
+  /** Row-shaped placeholder shown while there's more to load (instead of the spinner), so the next page
+   *  slides into space that's already there */
+  skeleton?: React.ReactNode
 }) {
   const ref = useLoadMoreRef(list)
   const { t } = useLocale()
   if (list.error && list.items.length > 0) {
     return <InlineError compact error={list.error} onRetry={() => void list.refresh()} className={className} />
+  }
+  if (skeleton && (list.hasMore || list.isLoadingMore)) {
+    return (
+      <div ref={ref} className={className} aria-busy="true" aria-label={t({ en: "Loading more", km: "កំពុងផ្ទុក" })}>
+        {skeleton}
+      </div>
+    )
   }
   return (
     <div ref={ref} className={cn("flex min-h-12 items-center justify-center py-4", className)}>
@@ -86,7 +97,9 @@ export function ListFooter({
  * (later pages, revalidations and live pushes appear without the cascade).
  */
 export function useFirstLoad(ready: boolean) {
-  const [first, setFirst] = useState(true)
+  // Data already cached when the screen mounts (returning to a tab, going back) → no stagger at all:
+  // the list should simply be there. Only a real first load (data arrives after mount) staggers in.
+  const [first, setFirst] = useState(() => !ready)
   useEffect(() => {
     if (!ready || !first) return
     const id = setTimeout(() => setFirst(false), 700)

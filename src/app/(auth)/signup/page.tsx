@@ -1,6 +1,5 @@
 import type { Metadata } from "next"
 
-import { signupAside } from "@/components/auth/aside-cards"
 import { AuthShell, StepBar } from "@/components/auth/auth-shell"
 import { SignupForm } from "@/components/auth/forms"
 
@@ -14,7 +13,6 @@ export default function SignupPage() {
     <AuthShell
       topPrompt={{ en: "Already have an account?", km: "មានគណនីរួចហើយ?" }}
       topLink={{ label: { en: "Log in", km: "ចូល" }, href: "/login" }}
-      aside={signupAside}
     >
       <StepBar step={1} label={{ en: "Account", km: "គណនី" }} />
       <SignupForm />

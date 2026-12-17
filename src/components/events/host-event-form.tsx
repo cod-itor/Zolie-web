@@ -17,7 +17,6 @@ import { EmptyState } from "@/components/shared/bits"
 import { InlineError } from "@/components/shared/data-states"
 import { Button } from "@/components/ui/button"
 import { Progress } from "@/components/ui/progress"
-import { Skeleton } from "@/components/ui/skeleton"
 import { Switch } from "@/components/ui/switch"
 import { Textarea } from "@/components/ui/textarea"
 import { api } from "@/lib/api"
@@ -30,6 +29,7 @@ import { cn } from "@/lib/utils"
 import type { EventCategory, EventRequest, EventResponse, PlaceResponse } from "@/types/api"
 
 import { EventCover } from "./event-card"
+import { EventFormBodySkeleton } from "./page-skeletons"
 import {
   CATEGORIES,
   categoryOf,
@@ -47,7 +47,7 @@ export function EditEventView() {
   const { t } = useLocale()
   const { data, error, mutate } = useApi(eventKey(id), fetchEvent(id))
   if (error && !data) return <InlineError error={error} onRetry={() => void mutate()} />
-  if (!data) return <Skeleton className="h-[640px] rounded-[28px]" />
+  if (!data) return <EventFormBodySkeleton />
   if (!data.isMine) {
     return (
       <div className="rounded-[28px] border border-line bg-surface">

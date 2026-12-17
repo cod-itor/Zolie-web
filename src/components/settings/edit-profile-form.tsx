@@ -16,6 +16,7 @@ import { toast } from "sonner"
 import { AtSign, Camera, Check, Link as LinkIcon, Loader2, MapPin, Plus, Search, X } from "lucide-react"
 
 import { TextField } from "@/components/auth/fields"
+import { DefaultCover } from "@/components/profile/default-cover"
 import { accountKeys, placeName } from "@/components/profile/profile-utils"
 import { RemoteImage } from "@/components/shared/remote-image"
 import { UserAvatar } from "@/components/shared/user-avatar"
@@ -177,7 +178,8 @@ export function EditProfileForm() {
         className="overflow-hidden rounded-[28px] border border-line bg-surface"
       >
         {/* Cover */}
-        <div className="relative aspect-[3/1] bg-sunrise">
+        <div className="relative aspect-[3/1] bg-brand-soft">
+          {!cover && !me.coverUrl && <DefaultCover />}
           {cover ? (
             // eslint-disable-next-line @next/next/no-img-element -- local object URL preview
             <img src={cover.preview} alt="" className="absolute inset-0 size-full animate-fade-in object-cover" />

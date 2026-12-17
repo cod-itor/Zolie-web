@@ -8,6 +8,7 @@
 import Link from "next/link"
 import { Check, ChevronRight, Flame, Hash, Search } from "lucide-react"
 
+import { openChatWindow } from "@/components/messages/chat-dock"
 import { PanelHeader } from "@/components/shared/bits"
 import { UserAvatar } from "@/components/shared/user-avatar"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -81,7 +82,8 @@ export function StoryBubble({
   )
 }
 
-function PanelSkeleton({ rows = 3, round = false }: { rows?: number; round?: boolean }) {
+/** Loading shape of one rail panel: title + rows (avatar/tile + two lines). Same spacing as the real panels. */
+export function PanelSkeleton({ rows = 3, round = false }: { rows?: number; round?: boolean }) {
   return (
     <div className="flex flex-col gap-3.5" aria-hidden="true">
       <Skeleton className="h-5 w-32 rounded-full" />
@@ -107,8 +109,10 @@ export function StoriesPanel() {
   if (error || !me) return null
   const rings = (data ?? []).filter((r) => r.user.id !== me.id)
   const mine = (data ?? []).find((r) => r.user.id === me.id)
+  // Only "Your story" (nobody you follow has a story) → no panel; "Add story" stays in the Create menu
+  if (rings.length === 0) return null
   return (
-    <section aria-labelledby="stories-h" className="flex animate-fade-in flex-col gap-3.5">
+    <section aria-labelledby="stories-h" className="flex flex-col gap-3.5">
       <PanelHeader
         title={<span id="stories-h">{t({ en: "Stories", km: "រឿង" })}</span>}
         href={rings[0] ? `/stories/${rings[0].user.username}` : undefined}
@@ -153,7 +157,7 @@ export function ContactsPanel() {
     .slice(0, 6)
   if (error || people.length === 0) return null
   return (
-    <section aria-labelledby="contacts-h" className="flex animate-fade-in flex-col gap-3">
+    <section aria-labelledby="contacts-h" className="flex flex-col gap-3">
       <PanelHeader
         title={<span id="contacts-h">{t({ en: "Contacts", km: "ទំនាក់ទំនង" })}</span>}
         href="/messages"
@@ -164,6 +168,12 @@ export function ContactsPanel() {
           <li key={c.id}>
             <Link
               href={`/messages/${c.id}`}
+              // Messenger-style: a docked chat window (desktop); the dock falls back to the chat page
+              onClick={(e) => {
+                if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return
+                e.preventDefault()
+                openChatWindow(c.id)
+              }}
               onPointerEnter={() => prefetch(keys.conversation(c.id), () => api.conversations.get(c.id))}
               className="flex items-center gap-3 rounded-[14px] px-2 py-1.5 transition-colors duration-micro outline-none hover:bg-subtle focus-visible:shadow-focus"
             >
@@ -185,7 +195,7 @@ export function TrendingPanel({ limit = 4 }: { limit?: number }) {
   if (isLoading) return <PanelSkeleton rows={limit} />
   if (error || !data?.length) return null
   return (
-    <section aria-labelledby="trending-h" className="flex animate-fade-in flex-col gap-3.5">
+    <section aria-labelledby="trending-h" className="flex flex-col gap-3.5">
       <PanelHeader
         title={<span id="trending-h">{t({ en: "Trending in Cambodia", km: "ពេញនិយមនៅកម្ពុជា" })}</span>}
         href="/search?tab=hashtags"
@@ -268,7 +278,7 @@ export function UpcomingEventsPanel() {
   if (isLoading) return <PanelSkeleton rows={2} />
   if (error || !data?.items.length) return null
   return (
-    <section aria-labelledby="events-h" className="flex animate-fade-in flex-col gap-3.5">
+    <section aria-labelledby="events-h" className="flex flex-col gap-3.5">
       <PanelHeader
         title={<span id="events-h">{t({ en: "Upcoming events", km: "ព្រឹត្តិការណ៍ខាងមុខ" })}</span>}
         href="/events"
@@ -308,14 +318,5 @@ export function FooterLinks() {
       </nav>
       <p>© 2026 Zolie · Made in Phnom Penh</p>
     </footer>
-  )
-}
-
-export function RightRailSkeleton() {
-  return (
-    <div className="flex flex-col gap-7" aria-hidden="true">
-      <PanelSkeleton rows={1} round />
-      <PanelSkeleton rows={4} />
-    </div>
   )
 }

@@ -6,6 +6,9 @@
  */
 import { cn } from "@/lib/utils"
 
+import { PanelSkeleton } from "@/components/feed/side-panels"
+import { Skeleton } from "@/components/ui/skeleton"
+
 import { RightRail } from "./right-rail"
 
 export function PageWithRail({
@@ -46,4 +49,22 @@ export function PageColumn({
   width?: string
 }) {
   return <main className={cn("mx-auto w-full px-4 pt-2 pb-12 md:px-6 md:pt-6", width, className)}>{children}</main>
+}
+
+/**
+ * Loading shape of the signed-in right rail (search, stories, contacts, trending), for page skeletons:
+ * `<PageWithRail rail={<RailSkeleton />}>`. Uses no session or data, so the app gate can render it
+ * while the session is still being restored.
+ */
+export function RailSkeleton() {
+  return (
+    <>
+      <div className="pr-14" aria-hidden="true">
+        <Skeleton className="h-11 rounded-full" />
+      </div>
+      <PanelSkeleton rows={1} round />
+      <PanelSkeleton rows={4} round />
+      <PanelSkeleton rows={4} />
+    </>
+  )
 }

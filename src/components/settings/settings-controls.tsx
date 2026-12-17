@@ -1,6 +1,6 @@
 "use client"
 
-import { useId } from "react"
+import { useId, useState } from "react"
 
 import { Switch } from "@/components/ui/switch"
 import { useLocale } from "@/lib/i18n/locale"
@@ -26,6 +26,13 @@ export function ToggleRow({
 }) {
   const id = useId()
   const { locale } = useLocale()
+  // Flip instantly on tap; the saved value (prop) wins whenever it changes
+  const [local, setLocal] = useState(checked)
+  const [prev, setPrev] = useState(checked)
+  if (prev !== checked) {
+    setPrev(checked)
+    setLocal(checked)
+  }
   return (
     <div className="flex items-center gap-3 py-2.5" lang={locale}>
       {icon && <RowIcon icon={icon} />}
@@ -33,7 +40,15 @@ export function ToggleRow({
         <span className="block text-title-s">{title}</span>
         {description && <span className="block text-caption text-faint">{description}</span>}
       </label>
-      <Switch id={id} checked={checked} disabled={disabled} onCheckedChange={onChange} />
+      <Switch
+        id={id}
+        checked={local}
+        disabled={disabled}
+        onCheckedChange={(v) => {
+          setLocal(v)
+          onChange(v)
+        }}
+      />
     </div>
   )
 }
@@ -55,9 +70,19 @@ export function SegmentRow<V extends string>({
   disabled?: boolean
 }) {
   const { locale } = useLocale()
+  const [local, setLocal] = useState(value)
+  const [prev, setPrev] = useState(value)
+  if (prev !== value) {
+    setPrev(value)
+    setLocal(value)
+  }
+  const pick = (v: V) => {
+    setLocal(v)
+    onChange(v)
+  }
   const index = Math.max(
     0,
-    options.findIndex((o) => o.value === value),
+    options.findIndex((o) => o.value === local),
   )
   const n = options.length
   return (
@@ -78,7 +103,7 @@ export function SegmentRow<V extends string>({
           if (!d) return
           e.preventDefault()
           const next = options[(index + d + n) % n]
-          onChange(next.value)
+          pick(next.value)
           e.currentTarget.querySelectorAll<HTMLElement>("[role=radio]")[(index + d + n) % n]?.focus()
         }}
       >
@@ -92,13 +117,13 @@ export function SegmentRow<V extends string>({
             key={o.value}
             type="button"
             role="radio"
-            aria-checked={value === o.value}
-            tabIndex={value === o.value ? 0 : -1}
+            aria-checked={local === o.value}
+            tabIndex={local === o.value ? 0 : -1}
             disabled={disabled}
-            onClick={() => value !== o.value && onChange(o.value)}
+            onClick={() => local !== o.value && pick(o.value)}
             className={cn(
               "relative h-8 rounded-full px-3.5 text-label-s whitespace-nowrap transition-colors duration-micro outline-none focus-visible:shadow-focus",
-              value === o.value ? "text-foreground" : "text-muted-foreground hover:text-foreground",
+              local === o.value ? "text-foreground" : "text-muted-foreground hover:text-foreground",
             )}
           >
             {o.label}

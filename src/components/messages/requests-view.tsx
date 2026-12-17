@@ -11,7 +11,6 @@ import { EmptyState } from "@/components/shared/bits"
 import { InlineError, ListFooter, staggerStyle, useFirstLoad } from "@/components/shared/data-states"
 import { RelativeTime } from "@/components/shared/relative-time"
 import { Button } from "@/components/ui/button"
-import { Skeleton } from "@/components/ui/skeleton"
 import { api } from "@/lib/api"
 import { errorMessage } from "@/lib/api/errors"
 import { useCursorList } from "@/lib/api/hooks"
@@ -25,6 +24,7 @@ import type { ConversationResponse } from "@/types/api"
 import { distributeConversation } from "./chat-live"
 import { conversationTitle, previewText } from "./chat-utils"
 import { ConversationAvatar, prefetchThread } from "./conversation-list"
+import { RequestCardsSkeleton } from "./page-skeletons"
 
 export function RequestsView() {
   const { t } = useLocale()
@@ -34,7 +34,7 @@ export function RequestsView() {
   const firstLoad = useFirstLoad(!list.isLoading && list.items.length > 0)
   return (
     <div className="flex h-dvh min-w-0 flex-1 flex-col overflow-y-auto">
-      <header className="flex h-[76px] shrink-0 items-center gap-3 border-b border-line bg-surface px-5">
+      <header className="flex h-[76px] shrink-0 items-center gap-3 border-b border-line bg-surface px-5 md:pr-16">
         <Link
           href="/messages"
           aria-label={t({ en: "Back", km: "ថយក្រោយ" })}
@@ -56,11 +56,7 @@ export function RequestsView() {
           })}
         </p>
         {list.isLoading ? (
-          <div className="mt-4 flex flex-col gap-3" aria-busy="true">
-            {Array.from({ length: 3 }, (_, i) => (
-              <Skeleton key={i} className="h-[150px] rounded-[20px]" />
-            ))}
-          </div>
+          <RequestCardsSkeleton />
         ) : list.error && list.items.length === 0 ? (
           <InlineError className="mt-4" error={list.error} onRetry={() => void list.refresh()} />
         ) : list.items.length === 0 ? (
@@ -82,7 +78,7 @@ export function RequestsView() {
             ))}
           </ul>
         )}
-        <ListFooter list={list} />
+        <ListFooter list={list} skeleton={<RequestCardsSkeleton count={1} />} />
       </div>
     </div>
   )

@@ -119,7 +119,10 @@ function IntroForm({ card, onSent }: { card: DatingCardResponse; onSent: (o: Int
                 className="mt-1 size-4 shrink-0 accent-[var(--zo-brand-primary)]"
               />
               <span className="min-w-0">
-                <span lang={locale} className="block text-overline text-brand-text uppercase">
+                <span
+                  lang={locale}
+                  className="block text-overline text-brand-text uppercase [&:lang(km)]:tracking-normal [&:lang(km)]:normal-case"
+                >
                   {locale === "km" && p.promptKm ? p.promptKm : p.promptEn}
                 </span>
                 <span lang={hasKhmer(p.answer) ? "km" : undefined} className="block text-body-m">

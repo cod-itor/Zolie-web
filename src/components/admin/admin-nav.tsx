@@ -7,12 +7,12 @@
 import { useEffect } from "react"
 import Link from "next/link"
 import { usePathname, useRouter } from "next/navigation"
-import { ArrowLeft, Flag, ShieldX } from "lucide-react"
+import { ArrowLeft, Flag, ShieldCheck, ShieldX } from "lucide-react"
 
 import { LogoMark } from "@/components/brand/logo"
 import { InlineError } from "@/components/shared/data-states"
+import { AdminSkeleton } from "@/components/events/page-skeletons"
 import { Button } from "@/components/ui/button"
-import { Skeleton } from "@/components/ui/skeleton"
 import { useSession } from "@/lib/auth/session"
 import { useLocale } from "@/lib/i18n/locale"
 import { cn } from "@/lib/utils"
@@ -38,30 +38,48 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
     )
   }
   if (status !== "ready" && status !== "suspended") {
-    return (
-      <div className="min-h-dvh bg-canvas lg:flex" aria-busy="true">
-        <div className="hidden h-dvh w-[240px] shrink-0 bg-ink-raised lg:block" />
-        <div className="flex-1 px-4 pt-7 md:px-8">
-          <Skeleton className="h-10 w-56" />
-          <Skeleton className="mt-6 h-[420px] rounded-[20px]" />
-        </div>
-      </div>
-    )
+    // Session restore: the admin shell + this page’s skeleton (never a blank screen)
+    return <AdminSkeleton page={pathname.startsWith("/admin/users") ? "user" : "reports"} />
   }
   if (!session.isAdmin || status === "suspended") return <Forbidden />
 
   return (
-    <div className="min-h-dvh bg-canvas lg:flex">
+    <div className="min-h-dvh bg-background">
       <a
         href="#admin-main"
         className="sr-only z-50 rounded-full bg-surface px-4 py-2 focus:not-sr-only focus:fixed focus:top-3 focus:left-3"
       >
         Skip to content
       </a>
-      <AdminNav pathname={pathname} />
-      <div id="admin-main" className="min-w-0 flex-1">
-        {children}
+      <StaffBand />
+      <div className="lg:flex">
+        <AdminNav pathname={pathname} />
+        <div id="admin-main" className="min-w-0 flex-1">
+          {children}
+        </div>
       </div>
+    </div>
+  )
+}
+
+/** Thin ink band across the top: the only “staff mode” signal; the rest looks like the app. */
+function StaffBand() {
+  const { t, locale } = useLocale()
+  const { me } = useSession()
+  return (
+    <div className="sticky top-0 z-40 flex h-9 items-center gap-2 bg-ink px-4 text-caption text-white/85">
+      <ShieldCheck className="size-4 shrink-0" aria-hidden="true" />
+      <span lang={locale} className="truncate">
+        {t({ en: "Staff mode · Trust & Safety", km: "របៀបបុគ្គលិក · សុវត្ថិភាព" })}
+      </span>
+      {me && <span className="ml-auto hidden truncate text-white/60 sm:inline">@{me.username}</span>}
+      <Link
+        href="/home"
+        lang={locale}
+        className="ml-auto flex h-9 items-center gap-1.5 rounded-full px-2 text-label-s text-white outline-none hover:underline focus-visible:shadow-focus sm:ml-3"
+      >
+        <ArrowLeft className="size-3.5" aria-hidden="true" /> {t({ en: "Back to Zolie", km: "ត្រឡប់ទៅ Zolie" })}
+      </Link>
     </div>
   )
 }
@@ -94,6 +112,7 @@ export function Forbidden() {
 }
 
 function Brand() {
+  const { t, locale } = useLocale()
   return (
     <Link
       href="/admin/reports"
@@ -101,33 +120,34 @@ function Brand() {
     >
       <LogoMark className="size-9" title="" />
       <span className="leading-tight">
-        <span className="block text-title-m text-white">Zolie</span>
-        <span className="block text-caption text-white/60">Trust & Safety</span>
+        <span className="block text-title-m text-foreground">Zolie</span>
+        <span lang={locale} className="block text-caption text-muted-foreground">
+          {t({ en: "Trust & Safety", km: "សុវត្ថិភាព" })}
+        </span>
       </span>
     </Link>
   )
 }
 
-/** Dark sidebar (≥1024px) / top bar (phones, tablets). Only screens with endpoints are listed. */
+/** Left nav (≥1024px) / top tab row (phones, tablets). Same look as the app sidebar; only screens with endpoints. */
 export function AdminNav({ pathname }: { pathname: string }) {
   const { t, locale } = useLocale()
-  const { me } = useSession()
   // Same cache as the queue’s “open” tab: the badge is what’s loaded (+ when more pages exist)
   const open = useReportQueue("open")
   const count = open.items.length
   const active = pathname.startsWith("/admin/reports")
   const cls = cn(
-    "flex h-10 shrink-0 items-center gap-3 rounded-[12px] px-3 text-label-l whitespace-nowrap transition-colors duration-micro outline-none focus-visible:shadow-focus",
-    active ? "bg-white/12 text-white" : "text-white/75 hover:bg-white/6 hover:text-white",
+    "flex h-11 shrink-0 items-center gap-3 rounded-[12px] px-3 text-label-l whitespace-nowrap transition-colors duration-micro outline-none focus-visible:shadow-focus lg:h-10",
+    active ? "bg-brand-soft text-on-soft" : "text-muted-foreground hover:bg-subtle hover:text-foreground",
   )
   const link = (
     <Link href="/admin/reports" aria-current={active ? "page" : undefined} className={cls} lang={locale}>
       <Flag className="size-[18px] shrink-0" aria-hidden="true" />
-      <span className="flex-1">{t({ en: "Report queue", km: "ជួររបាយការណ៍" })}</span>
+      <span className="flex-1">{t({ en: "Reports", km: "របាយការណ៍" })}</span>
       {count > 0 && (
         <span
           key={count}
-          className="animate-pop rounded-full bg-[#dc2626] px-2 py-0.5 text-label-s text-white tabular-nums"
+          className="animate-pop rounded-full bg-surface px-2 py-0.5 text-label-s text-foreground tabular-nums shadow-sm"
         >
           {count}
           {open.hasMore ? "+" : ""}
@@ -139,40 +159,17 @@ export function AdminNav({ pathname }: { pathname: string }) {
     <>
       <aside
         aria-label="Trust & Safety"
-        className="sticky top-0 hidden h-dvh w-[240px] shrink-0 flex-col border-r border-white/8 bg-ink-raised px-3 pt-6 pb-5 lg:flex"
+        className="sticky top-9 hidden h-[calc(100dvh-2.25rem)] w-[240px] shrink-0 flex-col border-r border-line bg-surface px-3 pt-5 pb-5 lg:flex"
       >
         <div className="px-2">
           <Brand />
         </div>
-        <nav className="mt-7 flex flex-col gap-1">{link}</nav>
-        <div className="flex-1" />
-        {me && (
-          <div className="mx-2 rounded-[14px] bg-white/6 p-3">
-            <p className="truncate text-label-m text-white">@{me.username}</p>
-            <p lang={locale} className="text-caption text-white/60">
-              {t({ en: "Admin", km: "អ្នកគ្រប់គ្រង" })}
-            </p>
-          </div>
-        )}
-        <Link
-          href="/home"
-          lang={locale}
-          className="mt-2 flex h-10 items-center gap-2 rounded-[12px] px-3 text-label-m text-white/75 outline-none hover:bg-white/6 hover:text-white focus-visible:shadow-focus"
-        >
-          <ArrowLeft className="size-4" aria-hidden="true" /> {t({ en: "Back to Zolie", km: "ត្រឡប់ទៅ Zolie" })}
-        </Link>
+        <nav className="mt-6 flex flex-col gap-1">{link}</nav>
       </aside>
 
-      <header className="sticky top-0 z-30 bg-ink-raised lg:hidden">
-        <div className="flex h-14 items-center justify-between px-4">
+      <header className="sticky top-9 z-30 border-b border-line bg-surface/95 backdrop-blur-md lg:hidden">
+        <div className="flex h-14 items-center px-4">
           <Brand />
-          <Link
-            href="/home"
-            lang={locale}
-            className="rounded-full px-3 py-1.5 text-label-m text-white/80 hover:bg-white/10"
-          >
-            {t({ en: "Back to Zolie", km: "ត្រឡប់ទៅ Zolie" })}
-          </Link>
         </div>
         <nav aria-label="Trust & Safety" className="scrollbar-none flex gap-1 overflow-x-auto px-3 pb-2">
           {link}

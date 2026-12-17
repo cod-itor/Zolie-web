@@ -7,6 +7,7 @@ import { HeartCrack, HeartHandshake, MessageSquareText, MoreHorizontal } from "l
 import { toast } from "sonner"
 
 import { EmptyState } from "@/components/shared/bits"
+import { SnehMatchesBodySkeleton } from "@/components/events/page-skeletons"
 import { InlineError, ListFooter, staggerStyle, useFirstLoad } from "@/components/shared/data-states"
 import { RelativeTime } from "@/components/shared/relative-time"
 import { RemoteImage } from "@/components/shared/remote-image"
@@ -21,7 +22,6 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
-import { Skeleton } from "@/components/ui/skeleton"
 import { api } from "@/lib/api"
 import { useCursorList } from "@/lib/api/hooks"
 import { optimistic } from "@/lib/api/optimistic"
@@ -65,22 +65,7 @@ export function SnehMatches() {
     setRemoving(null)
   }
 
-  if (list.isLoading) {
-    return (
-      <div className="mt-5 flex flex-col gap-3" aria-busy="true">
-        {Array.from({ length: 4 }, (_, i) => (
-          <div key={i} className="flex items-center gap-4 rounded-[24px] border border-line bg-surface p-4">
-            <Skeleton className="size-16 rounded-full" />
-            <div className="flex flex-1 flex-col gap-2">
-              <Skeleton className="h-4 w-40 rounded-full" />
-              <Skeleton className="h-3 w-56 rounded-full" />
-            </div>
-            <Skeleton className="h-10 w-28 rounded-full" />
-          </div>
-        ))}
-      </div>
-    )
-  }
+  if (list.isLoading && list.items.length === 0) return <SnehMatchesBodySkeleton />
   if (list.error && list.items.length === 0) {
     return <InlineError className="mt-5" error={list.error} onRetry={() => void list.refresh()} />
   }
@@ -162,7 +147,7 @@ export function SnehMatches() {
           )
         })}
       </ul>
-      <ListFooter list={list} />
+      <ListFooter list={list} skeleton={<SnehMatchesBodySkeleton count={1} className="mt-3" />} />
       <Dialog open={!!confirm} onOpenChange={(o) => !o && setConfirm(null)}>
         <DialogContent size="sm">
           <DialogHeader>

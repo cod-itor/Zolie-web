@@ -5,6 +5,7 @@ import { CalendarDays, Heart, House, Play, Search } from "lucide-react"
 
 import { Logo, LogoMark } from "@/components/brand/logo"
 import { Button } from "@/components/ui/button"
+import { useLocale } from "@/lib/i18n/locale"
 
 const ITEMS = [
   { label: "Home", href: "/guest", icon: House },
@@ -59,15 +60,16 @@ export function GuestSidebar() {
 }
 
 export function GuestMobileHeader() {
+  const { t } = useLocale()
   return (
     <header className="sticky top-0 z-30 flex h-14 items-center justify-between border-b border-line bg-canvas/90 px-4 backdrop-blur-md md:hidden">
       <Logo href="/" markClassName="size-8" wordmarkClassName="text-[24px]" />
       <div className="flex items-center gap-1">
         <Button variant="ghost" size="sm" asChild>
-          <Link href="/login">Log in</Link>
+          <Link href="/login">{t({ en: "Log in", km: "ចូល" })}</Link>
         </Button>
         <Button size="sm" asChild>
-          <Link href="/signup">Sign up</Link>
+          <Link href="/signup">{t({ en: "Sign up", km: "ចុះឈ្មោះ" })}</Link>
         </Button>
       </div>
     </header>
