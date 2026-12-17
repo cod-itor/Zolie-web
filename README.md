@@ -1,20 +1,22 @@
 # Zolie Web
 
-The website version of **Zolie** — a social app made for Cambodia. Feed, Clips, 24-hour stories, chats, events and **Sneh** (18+ dating, kept separate from your main profile). Built from our "Zolie Web" Figma file, one responsive page per screen, with light and dark mode.
+The website version of **Zolie** — a social app made for Cambodia. Feed, Clips, 24-hour stories, chats, events and **Sneh** (18+ dating, kept separate from your main profile), in English and Khmer, with light and dark mode.
 
-It runs on its own with mock data, and switches to the real ZolieAPI backend with one environment variable.
+It runs on the same backend, database and Firebase project as the Zolie Android app: **ZolieAPI** (Spring Boot, `https://zolie-api.ditarector.tech/api/v1`) and **Firebase Auth** (project `zolie-ce801`). Without an API URL it runs in **demo mode** on built-in data, so every screen also works offline.
 
 ## Tech stack
 
-|           |                                                                                               |
-| --------- | --------------------------------------------------------------------------------------------- |
-| Framework | Next.js 16.5 (App Router, Turbopack, Cache Components / Partial Prerendering)                 |
-| UI        | React 19.3, Tailwind CSS 4.3, shadcn/ui (CLI 4.24, `radix-nova` style, Radix primitives)      |
-| Language  | TypeScript 6.0                                                                                |
-| Forms     | react-hook-form + zod 4                                                                       |
-| Other     | lucide-react icons, next-themes (dark mode), sonner (toasts), vaul (bottom sheets), input-otp |
+|               |                                                                                        |
+| ------------- | -------------------------------------------------------------------------------------- |
+| Framework     | Next.js 16.5 (App Router, Turbopack, Cache Components / Partial Prerendering)          |
+| UI            | React 19.3, Tailwind CSS 4.3, shadcn/ui (Radix primitives), lucide-react, sonner, vaul |
+| Language      | TypeScript 6.0                                                                         |
+| Data          | SWR (client cache, cursor paging, optimistic updates)                                  |
+| Auth          | Firebase JS SDK (Auth only) + ZolieAPI custom tokens                                   |
+| Realtime      | STOMP over WebSocket (`@stomp/stompjs`, loaded on demand)                              |
+| Forms & tests | react-hook-form + zod 4 · Vitest                                                       |
 
-> **Why TypeScript 6 and not 7?** TS 7 is out, but `eslint-config-next` / `typescript-eslint` only support `<6.1` right now, so 6.0.3 is the newest version that works with linting. Bump it when typescript-eslint adds TS 7 support.
+> **Why TypeScript 6 and not 7?** `eslint-config-next` / `typescript-eslint` only support `<6.1` right now. Bump it when typescript-eslint adds TS 7 support. Vitest is on 4.x because 5.x needs `@types/node` ≥ 22.
 
 ## Getting started
 
@@ -22,111 +24,116 @@ Needs Node 20.9+.
 
 ```bash
 npm install
-cp .env.example .env.local   # optional — leave it empty to use mock data
+cp .env.example .env.local   # then fill in the values (see below)
 npm run dev
 ```
 
 Open http://localhost:3000.
 
+### Environment variables
+
+All are public (`NEXT_PUBLIC_…`, inlined at build time). See `.env.example`.
+
+| Variable                                   | Meaning                                                                                           |
+| ------------------------------------------ | ------------------------------------------------------------------------------------------------- |
+| `NEXT_PUBLIC_ZOLIE_API_URL`                | ZolieAPI host **without** `/api/v1`, e.g. `https://zolie-api.ditarector.tech`. Empty = demo mode. |
+| `NEXT_PUBLIC_USE_MOCKS`                    | `true` forces demo mode even when the URL is set.                                                 |
+| `NEXT_PUBLIC_FIREBASE_API_KEY`             | Firebase web API key of project `zolie-ce801` (same key as the Android app).                      |
+| `NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN`         | `zolie-ce801.firebaseapp.com`                                                                     |
+| `NEXT_PUBLIC_FIREBASE_PROJECT_ID`          | `zolie-ce801`                                                                                     |
+| `NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET`      | `zolie-ce801.firebasestorage.app`                                                                 |
+| `NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID` | `362614498066`                                                                                    |
+| `NEXT_PUBLIC_FIREBASE_APP_ID`              | Optional — only once a Firebase Web app is registered. Auth works without it.                     |
+
+`.env*` files are git-ignored (except `.env.example`). Never commit real values.
+
 ### Scripts
 
-| Command                       | What it does                                                                    |
-| ----------------------------- | ------------------------------------------------------------------------------- |
-| `npm run dev`                 | Dev server                                                                      |
-| `npm run build` / `npm start` | Production build / serve it                                                     |
-| `npm run lint`                | ESLint (`eslint-config-next`: core-web-vitals + TypeScript + React hooks rules) |
-| `npm run typecheck`           | `tsc --noEmit`                                                                  |
-| `npm run format`              | Prettier (+ Tailwind class sorting)                                             |
-| `npm run check`               | typecheck + lint + format check                                                 |
+| Command                       | What it does                                        |
+| ----------------------------- | --------------------------------------------------- |
+| `npm run dev`                 | Dev server                                          |
+| `npm run build` / `npm start` | Production build / serve it                         |
+| `npm run check`               | typecheck + lint + Prettier check (run before a PR) |
+| `npm test`                    | Vitest unit tests                                   |
+| `npm run format`              | Prettier (+ Tailwind class sorting)                 |
 
-## Connecting to ZolieAPI
+## How it talks to the backend
 
-All data goes through one place: `src/lib/api`.
+Everything goes through `src/lib/api` — components never call `fetch` for the API.
 
-- `src/lib/api/index.ts` — read functions (`getFeed`, `getPost`, `getConversations`, `getEvents`, `getInsights`, `getReportQueue`, …)
-- `src/lib/api/mutations.ts` — write actions used by client components (react, save, follow, send message, RSVP, report, moderation…). The UI updates right away and the request goes out in the background.
-- `src/lib/api/client.ts` — `apiFetch()` with JSON handling, cookies and a typed `ApiError`
-- `src/types/api.ts` — response types (`PostResponse`, `ReelResponse`, `StoryResponse`, `ConversationResponse`, …)
+- `src/types/api.ts` — the exact ZolieAPI contract (request/response records, nullability, lowercase enums, emoji reactions). Mirrors `dto/request` and `dto/response` in the backend.
+- `src/lib/api/endpoints.ts` — every route, typed: `api.feed.home({ cursor })`, `api.posts.like(id, "🙏")`, `api.conversations.send(id, body)`, …
+- `src/lib/api/client.ts` — `apiFetch`: sends `Authorization: Bearer <Firebase ID token>` when signed in, refreshes the token once on 401 and otherwise ends the session, maps `{status, code, message}` errors (and `Retry-After`) to `ApiError`.
+- `src/lib/api/hooks.ts` — SWR hooks: `useApi`, `useCursorList` (`{items, nextCursor}` paging + infinite scroll that prefetches early), `prefetch`, `useInvalidate`. Shared cache keys live in `keys.ts`.
+- `src/lib/api/optimistic.ts` — optimistic writes with rollback + toast; `newClientId()` for `clientMessageId` / `Idempotency-Key`.
+- `src/lib/api/upload.ts` — media upload in 3 steps: `POST /media/upload-url` → `PUT` the file to the presigned URL (no Authorization header) → `POST /media/{id}/complete`. Limits: image 10 MB, audio 20 MB, video 100 MB, Clips ≤ 90 s.
+- `src/lib/api/errors.ts` — `ApiError` and EN/KM messages for the error codes people can act on.
 
-| Variable                    | Meaning                                               |
-| --------------------------- | ----------------------------------------------------- |
-| `NEXT_PUBLIC_ZOLIE_API_URL` | Backend base URL. Empty = demo mode with `src/mocks`. |
-| `NEXT_PUBLIC_USE_MOCKS`     | `true` forces mock data even when the URL is set.     |
+Data is fetched in the browser (the Firebase token only exists there, many fields are per viewer, and media URLs are presigned for an hour). Pages are thin server components that render client views; public data (public feed, events, profiles, posts) works for guests without a token.
 
-The endpoint paths (`/api/v1/...`) are our best guess — if a route or field is named differently on the backend, change it in `src/lib/api` only. Components never call `fetch` themselves.
+### Sign-in (`src/lib/auth`)
 
-In demo mode the clock is fixed to **Sun 15 Nov 2026, 7:00 PM (Phnom Penh)** so "2h ago" labels match the design. All dates are shown in Cambodia time (UTC+7) so the server and browser always agree.
+- Password login (email **or** username): `POST /auth/password-login` → `customToken` → Firebase `signInWithCustomToken`.
+- Email code login: `POST /auth/email-codes {purpose: "login"}` → `POST /auth/email-codes/login`.
+- Google: Firebase `signInWithPopup`.
+- Sign-up: Firebase `createUserWithEmailAndPassword` → finish profile `POST /me/sync` → optional email verification (`/me/email-verification`) → interests (`PUT /me/interests`, at least 3).
+- Forgot password: `POST /auth/email-codes {purpose: "reset_password"}` → `POST /auth/password-reset` (signs out every device; the site logs in again).
+- `SessionProvider` loads `GET /me` after sign-in: `PROFILE_REQUIRED` → finish profile, `suspended` → suspension notice. `AppGate` protects the signed-in routes (guests can open public pages with join prompts).
+
+### Live updates (`src/lib/realtime`)
+
+STOMP over `wss://<api host>/ws` with the Firebase token in the CONNECT headers, reconnecting with a fresh token. Subscribes to `/user/queue/{messages,receipts,reactions,typing,conversations,notifications,acks,errors}`; handlers write straight into the SWR cache (chat, unread badges, notifications).
+
+### Demo mode (`src/mocks`)
+
+When no API URL is set, `apiFetch` answers from an in-browser fake backend (`src/mocks/server.ts`, routes per area in `src/mocks/routes/`) using the same paths and JSON shapes, and sign-in is simulated. It's loaded with a dynamic import, so it never ships in the real-API bundle's main chunk. The demo clock is fixed (Sun 15 Nov 2026, 7 PM Phnom Penh) only in demo mode.
+
+Demo things to try: login code — any 6 digits except `000000`; taken usernames on sign-up: `dara.pp`, `malis.m`, `visal.rides`, `zolie`, `admin`; Sneh ← / → / `I`; Clips ↑ / ↓ or J / K; stories ← / → / Space / Esc; `/guest`; `/admin/reports`.
 
 ## Folder structure
 
 ```
 src/
 ├─ app/                      # routes only — pages stay thin
-│  ├─ page.tsx               # landing page (EN / ខ្មែរ switch)
-│  ├─ (auth)/                # login, signup (4 steps), forgot password
-│  ├─ (app)/                 # signed-in app: sidebar on desktop, bottom bar on phones
-│  │  ├─ home, clips, post/[id], sounds/[id], create
-│  │  ├─ u/[username]        # profile, clips, saved, collections, followers
-│  │  ├─ messages            # inbox + [id] thread + requests
-│  │  ├─ notifications, search, tag/[tag], place/[id]
-│  │  ├─ events              # list, [id], new
-│  │  ├─ sneh                # picks, likes, matches, profile, setup, welcome, under-18
-│  │  ├─ settings            # account, privacy, notifications, language, devices, security, help, delete, profile
-│  │  ├─ insights, report
-│  │  ├─ error.tsx           # offline / failed-to-load state
-│  │  └─ not-found.tsx
-│  ├─ stories/               # full-screen story viewer + create (no app shell)
-│  ├─ guest/                 # browsing without an account (join prompt on actions)
-│  ├─ admin/                 # Trust & Safety: report queue, accounts, actions log
-│  ├─ not-found.tsx, global-error.tsx
-│  └─ fonts/                 # self-hosted woff2 (no Google Fonts request at runtime)
+│  ├─ page.tsx               # landing page (EN / ខ្មែរ)
+│  ├─ (auth)/                # login, email code, sign-up (4 steps), forgot password
+│  ├─ (app)/                 # signed-in app shell: sidebar / rail, right rail, bottom bar on phones
+│  ├─ stories/               # full-screen story viewer + create
+│  ├─ guest/                 # browsing without an account
+│  └─ admin/                 # Trust & Safety (admins only; the API enforces 403 too)
 ├─ components/
 │  ├─ ui/                    # shadcn components (restyled to our tokens)
-│  ├─ shared/                # avatar, badges, empty/error states, rich text, relative time
-│  ├─ layout/                # sidebar, mobile nav, headers, create menu
-│  └─ <feature>/             # feed, clips, stories, profile, messages, events, sneh, settings, …
-├─ hooks/                    # useMediaQuery, useOnline, useHydrated
-├─ lib/                      # api layer, date/number formatting, reactions, cn()
-├─ mocks/                    # typed demo data (same shapes as the API)
-└─ types/api.ts
+│  ├─ shared/                # avatar, remote image, data states, segmented tabs, rich text, relative time
+│  ├─ layout/                # app gate, sidebar, mobile nav/header, right rail, page columns
+│  └─ <feature>/             # feed, clips, stories, messages, notifications, profile, settings, events, sneh, admin, …
+├─ lib/
+│  ├─ api/                   # data layer (see above)
+│  ├─ auth/                  # Firebase client + session
+│  ├─ realtime/              # STOMP provider
+│  ├─ i18n/                  # EN / KM locale
+│  └─ format.ts              # numbers + SSR-safe dates in Cambodia time (EN / KM)
+├─ mocks/                    # demo backend: router, server, data/, routes/
+└─ types/api.ts              # ZolieAPI contract
 ```
 
-## Design tokens
+## Design, motion and language
 
-Colors, radius, shadows and the type scale come straight from the Figma variables and live in `src/app/globals.css`:
+- Colors, radius, shadows and the type scale come from the Figma variables in `src/app/globals.css` (`--zo-*`, mapped onto shadcn's variables and Tailwind utilities such as `bg-surface`, `text-faint`, `text-title-m`, `text-km-body`).
+- Motion tokens: 150 / 220 / 320 ms, ease-out to enter, ease-in to exit, a gentle spring; utilities like `animate-enter`, `stagger`, `animate-pop`, `press`, `collapsible`, `shimmer`. Everything is transform/opacity and collapses to instant under `prefers-reduced-motion`. Route changes cross-fade with React `<ViewTransition>`.
+- The left sidebar collapses to an icon rail (remembered on desktop); its state is restored before first paint by a small inline script.
+- UI copy uses `useLocale().t({ en, km })`. Khmer text is marked `lang="km"` (Kantumruy Pro + taller line height). The server's language setting applies until someone picks one on the device.
 
-- `--zo-*` variables hold the raw values for light (`:root`) and dark (`.dark`)
-- shadcn's variables (`--primary`, `--background`, …) point at them, so shadcn components match automatically
-- Tailwind utilities: `bg-surface`, `bg-subtle`, `text-faint`, `bg-brand-soft`, `text-on-soft`, `text-h1`, `text-title-m`, `text-body-s`, `text-km-body`, `rounded-xl`, `shadow-brand`, …
+## Deploying (Vercel)
 
-`cn()` in `src/lib/utils.ts` knows about the custom text sizes, so `cn("text-label-l", "text-white")` keeps both.
+1. Import the GitHub repo; framework preset **Next.js**, build `npm run build`.
+2. Add the environment variables above in **Project → Settings → Environment Variables** (Production and Preview). They're inlined at build time, so redeploy after changing them.
+3. **Backend CORS:** ZolieAPI only answers browsers from allowed origins (`CORS_ALLOWED_ORIGINS`). Add the Vercel production domain (and preview domains if you use them), or the site can't reach the API.
+4. **Firebase:** add the Vercel domain under Firebase Console → Authentication → Settings → **Authorized domains**, or Google sign-in popups will be refused.
+5. API media lives on `zolie-files.ditarector.tech` (allowed in `next.config.ts`); presigned URLs are loaded unoptimized.
 
-Khmer text gets Kantumruy Pro automatically when it's marked `lang="km"` (post captions do this on their own). Koulen is used for big Khmer display headings.
+## Known backend gaps
 
-## Demo things to try
-
-- **Login code:** any 6 digits works, except `000000` which shows the wrong-code error.
-- **Taken usernames** on signup: `dara.pp`, `malis.m`, `visal.rides`, `zolie`, `admin`.
-- **Sneh:** ← / → to pass or like, `I` to send an intro.
-- **Clips:** ↑ / ↓ (or J / K) to move between clips.
-- **Stories:** ← / → to move, Space to pause, Esc to close.
-- **Report:** any post's ••• menu → Report post (3 steps). `/report?type=bug` is the "Report a problem" version.
-- **Guest mode:** `/guest` — try to react, comment or follow and you get the join prompt.
-- **Admin:** `/admin/reports` — press `/` to search, pick an action and apply it (Undo is in the toast). Also in the account menu → Moderation.
-- **Insights:** `/insights?range=7|14|28|90`; the chart works with the mouse or the arrow keys, and has a table view.
-
-## Accessibility & performance notes
-
-- Keyboard friendly: skip link, visible focus rings, arrow-key shortcuts, proper dialog focus handling
-- Respects `prefers-reduced-motion`
-- Pages render a static shell first and stream the data in (`<Suspense>` with skeletons that match the real layout)
-- Images go through `next/image` (WebP, sized per breakpoint); fonts are self-hosted and preloaded
-
-## Before going live
-
-- `/admin` has no login check in this app — the backend must return 403 for non-moderators, and the route should be protected (middleware/proxy or a role check in the layout).
-- Hook up real auth (cookie session or JWT) in `src/lib/api/client.ts`.
-- Replace the demo photos in `public/images` with real uploads from the API.
+Some screens adapt because the API has no endpoint yet (for example suggested users, Following/Nearby feeds, single place pages, story reactions, an admin accounts list and actions log, removing a device, bug reports). Those parts are hidden or simplified in the UI rather than faked.
 
 ## Credits
 
