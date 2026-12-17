@@ -1,39 +1,53 @@
-import { cn } from "@/lib/utils"
-import type { ReportReason } from "@/types/api"
+"use client"
 
-export const REASON_LABEL: Record<ReportReason, string> = {
-  SPAM: "Spam",
-  SCAM: "Scam",
-  HARASSMENT: "Harassment",
-  NUDITY: "Nudity",
-  UNDERAGE: "Underage",
-  VIOLENCE: "Violence",
-  HATE: "Hate speech",
-  FAKE_PROFILE: "Fake profile",
-  FALSE_INFO: "False info",
-  ILLEGAL_GOODS: "Illegal goods",
-  OTHER: "Other",
+import { useLocale, type Copy } from "@/lib/i18n/locale"
+import { cn } from "@/lib/utils"
+import type { ReportReason, ReportTargetType } from "@/types/api"
+
+export const REASON_LABEL: Record<ReportReason, Copy> = {
+  spam: { en: "Spam", km: "សារឥតបានការ" },
+  scam: { en: "Scam", km: "ការបោកប្រាស់" },
+  harassment: { en: "Harassment", km: "ការយាយី" },
+  nudity: { en: "Nudity", km: "អាក្រាត" },
+  underage: { en: "Underage", km: "អនីតិជន" },
+  violence: { en: "Violence", km: "អំពើហិង្សា" },
+  hate: { en: "Hate speech", km: "ការស្អប់" },
+  fake_profile: { en: "Fake profile", km: "ប្រវត្តិរូបក្លែងក្លាយ" },
+  false_info: { en: "False info", km: "ព័ត៌មានមិនពិត" },
+  illegal_goods: { en: "Illegal goods", km: "ទំនិញខុសច្បាប់" },
+  other: { en: "Other", km: "ផ្សេងៗ" },
 }
 
-// Severity drives the tone: red = act first, amber = serious, grey = low
-const TONE: Record<ReportReason, "high" | "mid" | "low"> = {
-  SCAM: "high",
-  UNDERAGE: "high",
-  VIOLENCE: "high",
-  HATE: "high",
-  ILLEGAL_GOODS: "high",
-  HARASSMENT: "mid",
-  NUDITY: "mid",
-  FAKE_PROFILE: "low",
-  SPAM: "low",
-  FALSE_INFO: "low",
-  OTHER: "low",
+export const TARGET_LABEL: Record<ReportTargetType, Copy> = {
+  user: { en: "Profile", km: "ប្រវត្តិរូប" },
+  post: { en: "Post", km: "ការបង្ហោះ" },
+  reel: { en: "Clip", km: "ក្លីប" },
+  comment: { en: "Comment", km: "មតិ" },
+  story: { en: "Story", km: "រឿង" },
+  message: { en: "Message", km: "សារ" },
+}
+
+/** Severity drives the tone: red = act first, amber = serious, grey = low */
+export const SEVERITY: Record<ReportReason, "high" | "mid" | "low"> = {
+  scam: "high",
+  underage: "high",
+  violence: "high",
+  hate: "high",
+  illegal_goods: "high",
+  harassment: "mid",
+  nudity: "mid",
+  fake_profile: "low",
+  spam: "low",
+  false_info: "low",
+  other: "low",
 }
 
 export function ReasonBadge({ reason, className }: { reason: ReportReason; className?: string }) {
-  const tone = TONE[reason]
+  const { t, locale } = useLocale()
+  const tone = SEVERITY[reason] ?? "low"
   return (
     <span
+      lang={locale}
       className={cn(
         "inline-flex h-6 shrink-0 items-center rounded-full px-2.5 text-label-s whitespace-nowrap",
         tone === "high" && "bg-danger-soft text-danger",
@@ -42,7 +56,7 @@ export function ReasonBadge({ reason, className }: { reason: ReportReason; class
         className,
       )}
     >
-      {REASON_LABEL[reason]}
+      {t(REASON_LABEL[reason] ?? REASON_LABEL.other)}
     </span>
   )
 }
