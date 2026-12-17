@@ -1,24 +1,28 @@
 "use client"
 
-import { usePathname } from "next/navigation"
+import { useParams, usePathname } from "next/navigation"
 
 import { cn } from "@/lib/utils"
-import type { ConversationResponse } from "@/types/api"
 
+import { ChatLive } from "./chat-live"
 import { ConversationList } from "./conversation-list"
 
-/** Left pane; hidden on phones while a thread is open. */
-export function MessagesPane({ conversations }: { conversations: ConversationResponse[] }) {
+/** Left pane; hidden on phones while a thread (or requests / new) is open. Also mounts the live chat handler. */
+export function MessagesPane() {
+  const params = useParams<{ id?: string }>()
   const pathname = usePathname()
-  const activeId = pathname.split("/")[2]
+  const activeId = params?.id
+  // Any sub-route (/messages/<id>, /requests, /new) takes the whole screen on phones
+  const subRoute = pathname !== "/messages"
   return (
     <div
       className={cn(
-        "h-dvh w-full shrink-0 border-r border-line bg-surface pb-24 md:pb-0 lg:w-[380px]",
-        activeId ? "hidden lg:block" : "block",
+        "h-dvh w-full shrink-0 border-line bg-surface pb-24 md:pb-0 lg:w-[380px] lg:border-r",
+        subRoute ? "hidden lg:block" : "block",
       )}
     >
-      <ConversationList conversations={conversations} activeId={activeId} />
+      <ChatLive />
+      <ConversationList activeId={activeId} />
     </div>
   )
 }

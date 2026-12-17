@@ -1,388 +1,850 @@
 "use client"
 
-import { useEffect, useRef, useState } from "react"
+/**
+ * Chat thread: GET /conversations/{id} + GET /conversations/{id}/messages (newest first, cursor
+ * paging upward with the scroll position kept), optimistic sends (text / photo / voice) with
+ * clientMessageId, live messages + typing + receipts + reactions via ChatLive → SWR cache,
+ * read state over STOMP (REST fallback) while the thread is visible.
+ */
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
+import dynamic from "next/dynamic"
 import Link from "next/link"
+import { useRouter } from "next/navigation"
 import {
+  ArrowDown,
   ArrowLeft,
+  Bell,
   BellOff,
-  Check,
-  Ellipsis,
   Image as ImageIcon,
   Info,
-  LogOut,
+  Loader2,
   Mic,
-  Plus,
-  Search,
   Send,
-  Smile,
-  UserPlus,
-  X,
+  ShieldCheck,
 } from "lucide-react"
 import { toast } from "sonner"
+import { useSWRConfig } from "swr"
 
+import { EmptyState } from "@/components/shared/bits"
+import { InlineError, useFirstLoad } from "@/components/shared/data-states"
 import { UserAvatar } from "@/components/shared/user-avatar"
 import { Button } from "@/components/ui/button"
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet"
-import { sendMessage } from "@/lib/api/mutations"
-import { shortDate } from "@/lib/format"
+import { Skeleton } from "@/components/ui/skeleton"
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
+import { api } from "@/lib/api"
+import { errorMessage, hasCode } from "@/lib/api/errors"
+import { useMediaQuery } from "@/hooks/use-media-query"
+import { useApi, useCursorList, useLoadMoreRef } from "@/lib/api/hooks"
+import { keys } from "@/lib/api/keys"
+import { newClientId, optimistic } from "@/lib/api/optimistic"
+import { useMe } from "@/lib/auth/session"
+import { hasKhmer } from "@/lib/format"
+import { useLocale } from "@/lib/i18n/locale"
+import { useRealtimeClient } from "@/lib/realtime/realtime"
 import { cn } from "@/lib/utils"
-import { me } from "@/mocks/users"
 import type { ConversationResponse, MessageResponse } from "@/types/api"
 
-import { ChatBubble } from "./chat-bubble"
+import { ChatBubble, type BubbleStatus } from "./chat-bubble"
+import { ChatInfo } from "./chat-info"
+import {
+  dropConversation,
+  distributeConversation,
+  markConversationRead,
+  patchConversation,
+  sendPending,
+} from "./chat-live"
+import { prefersReducedMotion } from "./chat-motion"
+import { openThreads, pending, usePending, useReceipts, useTyping, type PendingMessage } from "./chat-store"
+import {
+  applyReaction,
+  conversationTitle,
+  dayKey,
+  dayLabel,
+  firstName,
+  lastSeenMessageId,
+  MAX_MESSAGE,
+  sameRun,
+  systemText,
+  upsertMessage,
+} from "./chat-utils"
+import { ConversationAvatar, MESSAGE_PAGE, TypingDots } from "./conversation-list"
 
-function dayLabel(iso: string) {
-  const d = shortDate(iso)
-  if (d === "15 Nov") return "Today"
-  if (d === "14 Nov") return "Yesterday"
-  return d
-}
+const VoiceRecorder = dynamic(() => import("./voice-recorder"), {
+  ssr: false,
+  loading: () => <div className="h-11 flex-1 animate-pulse rounded-full bg-subtle" />,
+})
 
-/** Chat thread (Figma: Messages · Desktop right pane / Messages · Mobile · Thread / Group chat · Info). */
-export function Thread({ conversation, initial }: { conversation: ConversationResponse; initial: MessageResponse[] }) {
-  const [messages, setMessages] = useState(initial)
-  const [text, setText] = useState("")
+type Row =
+  | { kind: "message"; m: MessageResponse; status: BubbleStatus; pending?: PendingMessage }
+  | { kind: "day"; key: string; iso: string }
+
+export function Thread({ id }: { id: string }) {
+  const { t, locale } = useLocale()
+  const me = useMe()
+  const { mutate, cache } = useSWRConfig()
+  const { publish } = useRealtimeClient()
+  const conv = useApi(keys.conversation(id), () => api.conversations.get(id))
+  const list = useCursorList(keys.messages(id), (cursor) =>
+    api.conversations.messages(id, { cursor, limit: MESSAGE_PAGE }),
+  )
+  const pendings = usePending(id)
+  const typing = useTyping(id)
+  const receipts = useReceipts(id)
   const [infoOpen, setInfoOpen] = useState(false)
-  const endRef = useRef<HTMLDivElement>(null)
-  const isGroup = conversation.type === "GROUP"
-  const first = conversation.title.split(" ")[0]
+  // Info is a side column on wide screens and a sheet below xl — never both
+  const wide = useMediaQuery("(min-width: 1280px)")
+  // Bubbles only pop in after the first page has painted (history appears without the cascade)
+  const firstPaint = useFirstLoad(!list.isLoading && list.items.length > 0)
+  const c = conv.data
+  const isGroup = c?.type === "group"
+  const ctx = useMemo(() => ({ mutate, cache, meId: me.id }), [mutate, cache, me.id])
 
+  // ── Rows (oldest first) ─────────────────────────────────────────
+  const confirmed = list.items
+  const seenId = !isGroup && c?.otherUser ? lastSeenMessageId(confirmed, me.id, receipts[c.otherUser.id]) : null
+  const groupSeen = useMemo(() => {
+    if (!isGroup) return null
+    const mine = confirmed.find((m) => m.senderId === me.id && m.type !== "system")
+    if (!mine) return null
+    const n = Object.entries(receipts).filter(
+      ([uid, iso]) => uid !== me.id && Date.parse(iso) >= Date.parse(mine.createdAt),
+    ).length
+    return n ? { id: mine.id, n } : null
+  }, [isGroup, confirmed, receipts, me.id])
+  const newestMineId = confirmed.find((m) => m.senderId === me.id && m.type !== "system")?.id
+
+  const rows = useMemo<Row[]>(() => {
+    const out: Row[] = []
+    const ordered = [...confirmed].reverse()
+    const sentIds = new Set(confirmed.map((m) => m.clientMessageId).filter(Boolean))
+    const extra = pendings.filter((p) => !sentIds.has(p.clientMessageId))
+    const all: { m: MessageResponse; p?: PendingMessage }[] = [
+      ...ordered.map((m) => ({ m })),
+      ...extra.map((p) => ({ m: toMessage(p, me), p })),
+    ]
+    let lastDay = ""
+    for (const { m, p } of all) {
+      const d = dayKey(m.createdAt)
+      if (d !== lastDay) {
+        out.push({ kind: "day", key: `day-${d}`, iso: m.createdAt })
+        lastDay = d
+      }
+      out.push({
+        kind: "message",
+        m,
+        pending: p,
+        status: p ? p.status : m.id === newestMineId ? "sent" : null,
+      })
+    }
+    return out
+  }, [confirmed, pendings, me, newestMineId])
+
+  // ── Scrolling: start at the bottom, keep position when older pages load, follow new messages ──
+  const scroller = useRef<HTMLDivElement>(null)
+  const atBottom = useRef(true)
+  const [showJump, setShowJump] = useState(false)
+  const prev = useRef<{ oldest?: string; newest?: string; height: number }>({ height: 0 })
+  const messageRows = rows.filter((r): r is Extract<Row, { kind: "message" }> => r.kind === "message")
+  const oldest = messageRows[0]?.m.id
+  const newest = messageRows[messageRows.length - 1]?.m.id
+  const newestRow = messageRows[messageRows.length - 1]
+
+  useLayoutEffect(() => {
+    const el = scroller.current
+    if (!el) return
+    const p = prev.current
+    if (!p.newest && newest) {
+      el.scrollTop = el.scrollHeight // first paint: bottom, no animation
+    } else if (p.oldest && oldest !== p.oldest && newest === p.newest) {
+      el.scrollTop += el.scrollHeight - p.height // older history above: keep the reader's place
+    } else if (newest !== p.newest && (atBottom.current || newestRow?.m.senderId === me.id)) {
+      el.scrollTo({ top: el.scrollHeight, behavior: prefersReducedMotion() ? "auto" : "smooth" })
+    } else if (newest !== p.newest) {
+      setShowJump(true)
+    }
+    prev.current = { oldest, newest, height: el.scrollHeight }
+  }, [oldest, newest, newestRow, me.id])
+
+  // Typing dots appearing at the bottom: stay pinned if we were at the bottom
+  useLayoutEffect(() => {
+    const el = scroller.current
+    if (el && atBottom.current) el.scrollTop = el.scrollHeight
+  }, [typing.length])
+
+  const onScroll = useCallback(() => {
+    const el = scroller.current
+    if (!el) return
+    atBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 120
+    if (atBottom.current) setShowJump(false)
+  }, [])
+
+  const topRef = useLoadMoreRef(list, "600px 0px")
+
+  // ── Visible thread: no unread bumps, mark read ──────────────────
+  const [visible, setVisible] = useState(true)
   useEffect(() => {
-    endRef.current?.scrollIntoView({ block: "end" })
-  }, [messages.length])
+    const update = () => setVisible(document.visibilityState === "visible")
+    update()
+    document.addEventListener("visibilitychange", update)
+    return () => document.removeEventListener("visibilitychange", update)
+  }, [])
+  useEffect(() => {
+    if (!visible) return
+    openThreads.add(id)
+    return () => void openThreads.delete(id)
+  }, [id, visible])
 
-  async function send(e: React.FormEvent) {
-    e.preventDefault()
-    const t = text.trim()
-    if (!t) return
-    const id = `local-${Date.now()}`
-    setMessages((m) => [
-      ...m,
-      {
-        id,
-        conversationId: conversation.id,
-        sender: me,
-        type: "TEXT",
-        text: t,
+  const lastMarked = useRef<string | null>(null)
+  const newestFromOther = confirmed.find((m) => m.senderId !== me.id)
+  useEffect(() => {
+    // Requests stay unread for the sender until accepted (the banner says so)
+    if (!visible || !c || c.isRequest || !newestFromOther) return
+    if (lastMarked.current === newestFromOther.id) return
+    lastMarked.current = newestFromOther.id
+    markConversationRead(ctx, id, newestFromOther.id, publish)
+  }, [visible, c, newestFromOther, id, ctx, publish])
+
+  // ── Sending ─────────────────────────────────────────────────────
+  const failText = t({ en: "Message not sent", km: "សារមិនបានផ្ញើ" })
+  const enqueue = useCallback(
+    (p: Omit<PendingMessage, "clientMessageId" | "conversationId" | "status" | "createdAt">) => {
+      const full: PendingMessage = {
+        ...p,
+        clientMessageId: newClientId(),
+        conversationId: id,
+        status: "sending",
         createdAt: new Date().toISOString(),
-        status: "SENDING",
-      },
-    ])
-    setText("")
-    await sendMessage(conversation.id, t)
-    setMessages((m) => m.map((x) => (x.id === id ? { ...x, status: "SENT" } : x)))
+      }
+      pending.add(full)
+      atBottom.current = true
+      void sendPending(ctx, full, failText, locale)
+    },
+    [id, ctx, failText, locale],
+  )
+  const retry = (p: PendingMessage) => void sendPending(ctx, p, failText, locale)
+
+  // ── Reactions (optimistic) ──────────────────────────────────────
+  async function react(m: MessageResponse, emoji: string | null) {
+    const before = m
+    await optimistic({
+      apply: () => list.update((items) => items.map((x) => (x.id === m.id ? applyReaction(x, me.id, emoji) : x))),
+      rollback: () => list.update((items) => items.map((x) => (x.id === m.id ? before : x))),
+      request: () => (emoji ? api.messages.react(m.id, emoji) : api.messages.unreact(m.id)),
+      onSuccess: (res) => list.update((items) => upsertMessage(items, res)),
+      failMessage: t({ en: "Couldn’t react", km: "មិនអាចប្រតិកម្មបានទេ" }),
+      locale,
+    })
   }
+
+  async function toggleMute() {
+    if (!c) return
+    const next = !c.muted
+    await optimistic({
+      apply: () => patchConversation(ctx, id, (x) => ({ ...x, muted: next })),
+      rollback: () => patchConversation(ctx, id, (x) => ({ ...x, muted: !next })),
+      request: () => (next ? api.conversations.mute(id) : api.conversations.unmute(id)),
+      failMessage: t({ en: "Couldn’t change notifications", km: "មិនអាចប្តូរការជូនដំណឹងបានទេ" }),
+      locale,
+    })
+    void mutate(keys.conversation(id), (x?: ConversationResponse) => x && { ...x, muted: next }, { revalidate: false })
+  }
+
+  // ── Render ──────────────────────────────────────────────────────
+  if (conv.error && !c) {
+    const gone = hasCode(conv.error, "NOT_FOUND", "FORBIDDEN")
+    return (
+      <div className="flex h-dvh min-w-0 flex-1 flex-col">
+        <BackBar />
+        <div className="flex flex-1 items-center justify-center p-6">
+          {gone ? (
+            <EmptyState
+              className="animate-fade-in"
+              icon={<ShieldCheck />}
+              title={t({ en: "This chat isn’t available", km: "ការជជែកនេះមិនមានទេ" })}
+              description={errorMessage(conv.error, locale)}
+              action={
+                <Button asChild variant="outline">
+                  <Link href="/messages">{t({ en: "Back to chats", km: "ត្រឡប់ទៅការជជែក" })}</Link>
+                </Button>
+              }
+            />
+          ) : (
+            <InlineError error={conv.error} onRetry={() => void conv.mutate()} />
+          )}
+        </div>
+      </div>
+    )
+  }
+
+  const typingNames = typing
+    .map((uid) =>
+      c?.otherUser?.id === uid
+        ? c.otherUser.displayName
+        : confirmed.find((m) => m.senderId === uid)?.sender?.displayName,
+    )
+    .filter(Boolean) as string[]
 
   return (
     <div className="flex h-dvh min-w-0 flex-1">
-      <section aria-label={`Chat with ${conversation.title}`} className="flex min-w-0 flex-1 flex-col bg-background">
+      <section
+        aria-label={
+          c ? t({ en: `Chat with ${conversationTitle(c)}`, km: `ជជែកជាមួយ ${conversationTitle(c)}` }) : undefined
+        }
+        className="flex min-w-0 flex-1 flex-col bg-background"
+      >
         <header className="flex h-[76px] shrink-0 items-center gap-3 border-b border-line bg-surface px-3 md:px-5">
           <Link
             href="/messages"
-            aria-label="Back to chats"
+            aria-label={t({ en: "Back to chats", km: "ត្រឡប់ទៅការជជែក" })}
             className="flex size-10 items-center justify-center rounded-full hover:bg-subtle lg:hidden"
           >
             <ArrowLeft className="size-6" />
           </Link>
-          <UserAvatar
-            src={conversation.avatarUrl}
-            alt=""
-            size={44}
-            ring={isGroup ? "none" : "story"}
-            online={conversation.isOnline}
-          />
-          <div className="min-w-0 flex-1">
-            <p className="truncate text-title-m">{conversation.title}</p>
-            <p
-              className={cn("truncate text-caption", conversation.isOnline || isGroup ? "text-success" : "text-faint")}
-            >
-              {isGroup ? (
-                <span className="text-brand-text">
-                  {conversation.participants.length + 2} members · Visal is typing…
-                </span>
-              ) : conversation.isOnline ? (
-                "Active now"
+          {c ? (
+            <>
+              {c.otherUser ? (
+                <Link
+                  href={`/u/${c.otherUser.username}`}
+                  className="rounded-full outline-none focus-visible:shadow-focus"
+                >
+                  <ConversationAvatar c={c} size={44} />
+                </Link>
               ) : (
-                "Active 2h ago"
+                <ConversationAvatar c={c} size={44} />
               )}
-            </p>
-          </div>
-          <Button variant="ghost" size="icon" aria-label="Search in chat" className="hidden sm:inline-flex">
-            <Search />
-          </Button>
-          <Button
-            variant="ghost"
-            size="icon"
-            aria-label="Mute notifications"
-            className="hidden sm:inline-flex"
-            onClick={() => toast("Notifications muted for this chat")}
-          >
-            <BellOff />
-          </Button>
-          <Button
-            variant="ghost"
-            size="icon"
-            aria-label="Chat info"
-            aria-pressed={infoOpen}
-            onClick={() => setInfoOpen((o) => !o)}
-          >
-            <Info />
-          </Button>
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-title-m">{conversationTitle(c)}</p>
+                <p className="truncate text-caption">
+                  {typingNames.length > 0 ? (
+                    <span className="animate-fade-in text-brand-text">
+                      {isGroup
+                        ? t({
+                            en: `${typingNames.map(firstName).join(", ")} typing…`,
+                            km: `${typingNames.map(firstName).join(", ")} កំពុងវាយ…`,
+                          })
+                        : t({ en: "typing…", km: "កំពុងវាយ…" })}
+                    </span>
+                  ) : isGroup ? (
+                    <span className="text-faint">
+                      {t({ en: `${c.memberCount} members`, km: `សមាជិក ${c.memberCount} នាក់` })}
+                    </span>
+                  ) : c.otherUserOnline ? (
+                    <span className="text-success">{t({ en: "Active now", km: "កំពុងសកម្ម" })}</span>
+                  ) : (
+                    <span className="text-faint">@{c.otherUser?.username}</span>
+                  )}
+                </p>
+              </div>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    className="hidden press sm:inline-flex"
+                    aria-pressed={c.muted}
+                    aria-label={
+                      c.muted
+                        ? t({ en: "Unmute chat", km: "បើកសំឡេងការជជែក" })
+                        : t({ en: "Mute chat", km: "បិទសំឡេងការជជែក" })
+                    }
+                    onClick={toggleMute}
+                  >
+                    {/* Shows the current state: crossed bell = this chat is muted */}
+                    {c.muted ? <BellOff className="text-faint" /> : <Bell />}
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent>
+                  {c.muted
+                    ? t({ en: "Unmute chat", km: "បើកសំឡេងការជជែក" })
+                    : t({ en: "Mute chat", km: "បិទសំឡេងការជជែក" })}
+                </TooltipContent>
+              </Tooltip>
+              <Button
+                variant="ghost"
+                size="icon"
+                aria-label={t({ en: "Chat info", km: "ព័ត៌មានការជជែក" })}
+                aria-pressed={infoOpen}
+                onClick={() => setInfoOpen((o) => !o)}
+              >
+                <Info />
+              </Button>
+            </>
+          ) : (
+            <div className="flex flex-1 items-center gap-3" aria-busy="true">
+              <Skeleton className="size-11 rounded-full" />
+              <div className="flex flex-col gap-2">
+                <Skeleton className="h-3.5 w-32 rounded-full" />
+                <Skeleton className="h-3 w-20 rounded-full" />
+              </div>
+            </div>
+          )}
         </header>
 
-        <div className="flex-1 overflow-y-auto px-4 py-5 md:px-6" aria-live="polite">
-          <ol className="mx-auto flex max-w-[720px] flex-col gap-3">
-            {messages.map((m, idx) => {
-              const day = dayLabel(m.createdAt)
-              const showDay = idx === 0 || day !== dayLabel(messages[idx - 1].createdAt)
-              const mine = m.sender.id === me.id
-              const prev = messages[idx - 1]
-              const showName = isGroup && !mine && m.type !== "SYSTEM" && prev?.sender.id !== m.sender.id
-              return (
-                <li key={m.id} className="flex flex-col gap-3">
-                  {showDay && (
-                    <div className="flex items-center gap-3 text-caption text-faint" role="separator">
-                      <span className="h-px flex-1 bg-line" />
-                      {day}
-                      <span className="h-px flex-1 bg-line" />
-                    </div>
-                  )}
-                  {m.type === "SYSTEM" ? (
-                    <p className="self-center rounded-full bg-subtle px-3 py-1 text-caption text-muted-foreground">
-                      {m.text}
-                    </p>
-                  ) : (
-                    <div className={cn("flex items-end gap-2", mine && "justify-end")}>
+        <div className="relative min-h-0 flex-1">
+          <div
+            ref={scroller}
+            onScroll={onScroll}
+            className="h-full overflow-y-auto px-3 py-5 [overflow-anchor:none] md:px-6"
+            aria-live="polite"
+            aria-relevant="additions"
+          >
+            <div ref={topRef} className="flex min-h-6 justify-center">
+              {list.hasMore && (
+                <Loader2
+                  className="size-5 animate-spin text-faint"
+                  aria-label={t({ en: "Loading earlier messages", km: "កំពុងផ្ទុកសារមុនៗ" })}
+                />
+              )}
+            </div>
+            {list.isLoading ? (
+              <ThreadSkeleton />
+            ) : list.error && confirmed.length === 0 ? (
+              <InlineError className="mx-auto max-w-md" error={list.error} onRetry={() => void list.refresh()} />
+            ) : (
+              <ol className="mx-auto flex max-w-[760px] flex-col">
+                {rows.length === 0 && c && <ThreadIntro c={c} />}
+                {rows.map((r, i) => {
+                  if (r.kind === "day") {
+                    return (
+                      <li
+                        key={r.key}
+                        lang={locale}
+                        className="my-3 flex items-center gap-3 text-caption text-faint"
+                        role="separator"
+                      >
+                        <span className="h-px flex-1 bg-line" />
+                        {dayLabel(r.iso, locale)}
+                        <span className="h-px flex-1 bg-line" />
+                      </li>
+                    )
+                  }
+                  const { m } = r
+                  const before = rows[i - 1]?.kind === "message" ? (rows[i - 1] as { m: MessageResponse }).m : undefined
+                  const after = rows[i + 1]?.kind === "message" ? (rows[i + 1] as { m: MessageResponse }).m : undefined
+                  const mine = m.senderId === me.id
+                  const joinedAbove = sameRun(before, m)
+                  const joinedBelow = sameRun(m, after)
+                  const live = !firstPaint && (!!r.pending || i >= rows.length - 3)
+                  if (m.type === "system") {
+                    const text = t(systemText(m, me.id))
+                    return (
+                      <li key={m.id} className={cn("my-2 flex justify-center", live && "animate-fade-in")}>
+                        <p
+                          lang={hasKhmer(text) ? "km" : undefined}
+                          className="rounded-full bg-subtle px-3 py-1 text-center text-caption text-muted-foreground"
+                        >
+                          {text}
+                        </p>
+                      </li>
+                    )
+                  }
+                  const seenLabel =
+                    m.id === seenId
+                      ? t({ en: "Seen", km: "បានឃើញ" })
+                      : groupSeen?.id === m.id
+                        ? t({ en: `Seen by ${groupSeen.n}`, km: `បានឃើញដោយ ${groupSeen.n}` })
+                        : undefined
+                  return (
+                    <li
+                      key={r.pending ? r.pending.clientMessageId : (m.clientMessageId ?? m.id)}
+                      className={cn("flex items-end gap-2", mine && "justify-end", joinedAbove ? "mt-0.5" : "mt-3")}
+                    >
                       {!mine && isGroup && (
                         <UserAvatar
-                          src={m.sender.avatarUrl}
+                          src={m.sender?.avatarUrl}
                           alt=""
                           size={28}
-                          className={cn(messages[idx + 1]?.sender.id === m.sender.id && "invisible")}
+                          className={cn(joinedBelow && "invisible")}
                         />
                       )}
-                      <div className={cn("flex min-w-0 flex-col", mine ? "items-end" : "items-start")}>
-                        {showName && (
+                      <div className={cn("flex min-w-0 flex-1 flex-col", mine ? "items-end" : "items-start")}>
+                        {isGroup && !mine && !joinedAbove && (
                           <span className="mb-1 ml-1 text-caption text-muted-foreground">
-                            {m.sender.displayName.split(" ")[0]}
+                            {firstName(m.sender?.displayName ?? "")}
                           </span>
                         )}
                         <ChatBubble
                           message={m}
                           mine={mine}
-                          showMeta={!messages[idx + 1] || messages[idx + 1].sender.id !== m.sender.id || mine}
+                          meId={me.id}
+                          animate={!!live}
+                          showMeta={!joinedBelow || !!r.pending}
+                          status={seenLabel ? null : r.status}
+                          seenLabel={seenLabel}
+                          progress={r.pending?.progress}
+                          localUrl={r.pending?.previewUrl}
+                          onRetry={r.pending ? () => retry(r.pending!) : undefined}
+                          onReact={r.pending ? undefined : (e) => void react(m, e)}
+                          onExpired={() => void list.refresh()}
                         />
                       </div>
-                    </div>
-                  )}
-                </li>
-              )
-            })}
-            {conversation.isTyping && (
-              <li className="flex items-end gap-2" aria-label={`${first} is typing`}>
-                <UserAvatar src={conversation.avatarUrl} alt="" size={28} />
-                <span className="flex gap-1 rounded-full border border-line bg-bubble-received px-3.5 py-3">
-                  {[0, 1, 2].map((i) => (
-                    <span
-                      key={i}
-                      className="size-2 animate-bounce rounded-full bg-faint"
-                      style={{ animationDelay: `${i * 150}ms` }}
-                    />
-                  ))}
-                </span>
-              </li>
+                    </li>
+                  )
+                })}
+                {typing.length > 0 && (
+                  <li
+                    className="mt-3 flex animate-bubble-in items-end gap-2"
+                    aria-label={t({ en: "typing", km: "កំពុងវាយ" })}
+                  >
+                    {c && (
+                      <UserAvatar
+                        src={
+                          c.otherUser?.avatarUrl ?? confirmed.find((m) => m.senderId === typing[0])?.sender?.avatarUrl
+                        }
+                        alt=""
+                        size={28}
+                      />
+                    )}
+                    <span className="flex h-9 items-center rounded-[18px] rounded-bl-[6px] border border-line bg-bubble-received px-3.5 text-faint">
+                      <TypingDots />
+                    </span>
+                  </li>
+                )}
+              </ol>
             )}
-          </ol>
-          <div ref={endRef} />
+          </div>
+          {showJump && (
+            <button
+              type="button"
+              onClick={() => {
+                scroller.current?.scrollTo({
+                  top: scroller.current.scrollHeight,
+                  behavior: prefersReducedMotion() ? "auto" : "smooth",
+                })
+                setShowJump(false)
+              }}
+              className="absolute bottom-4 left-1/2 flex h-9 -translate-x-1/2 press animate-scale-in items-center gap-1.5 rounded-full bg-primary px-4 text-label-s text-white shadow-lg outline-none focus-visible:shadow-focus"
+            >
+              <ArrowDown className="size-4" /> {t({ en: "New messages", km: "សារថ្មី" })}
+            </button>
+          )}
         </div>
 
-        <form
-          onSubmit={send}
-          className="flex shrink-0 items-center gap-1 border-t border-line bg-surface px-3 py-3 pb-[max(12px,env(safe-area-inset-bottom))] md:px-5"
-        >
-          <Button type="button" variant="ghost" size="icon" aria-label="More attachments" className="text-brand-text">
-            <Plus />
-          </Button>
-          <Button type="button" variant="ghost" size="icon" aria-label="Send a photo" className="text-brand-text">
-            <ImageIcon />
-          </Button>
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            aria-label="Record a voice note"
-            className="hidden text-brand-text sm:inline-flex"
-          >
-            <Mic />
-          </Button>
-          <label className="flex h-11 min-w-0 flex-1 items-center gap-2 rounded-full bg-subtle pr-3 pl-4 focus-within:shadow-focus">
-            <span className="sr-only">Message {first}</span>
-            <input
-              value={text}
-              onChange={(e) => setText(e.target.value)}
-              placeholder={`Message ${first}…`}
-              className="min-w-0 flex-1 bg-transparent text-body-m outline-none placeholder:text-faint"
-            />
-            <Smile className="size-5 text-muted-foreground" aria-hidden="true" />
-          </label>
-          <Button type="submit" size="icon" aria-label="Send" disabled={!text.trim()} className="ml-1">
-            <Send />
-          </Button>
-        </form>
+        {c?.isRequest && <RequestBanner c={c} />}
+        {c && <Composer c={c} onSend={enqueue} />}
       </section>
 
-      {/* Info: right column on wide screens, sheet on small ones */}
-      {infoOpen && (
+      {c && infoOpen && wide && (
         <aside
-          aria-label="Chat info"
-          className="hidden w-[320px] shrink-0 overflow-y-auto border-l border-line bg-surface p-5 xl:block"
+          aria-label={t({ en: "Chat info", km: "ព័ត៌មានការជជែក" })}
+          className="hidden w-[320px] shrink-0 animate-fade-in overflow-y-auto border-l border-line bg-surface p-5 xl:block"
         >
-          <ChatInfo conversation={conversation} onClose={() => setInfoOpen(false)} />
+          <ChatInfo c={c} onClose={() => setInfoOpen(false)} />
         </aside>
       )}
-      <Sheet open={infoOpen} onOpenChange={setInfoOpen}>
-        <SheetContent side="right" className="w-[340px] overflow-y-auto p-5 xl:hidden">
-          <SheetTitle className="sr-only">Chat info</SheetTitle>
-          <SheetDescription className="sr-only">Members and settings for this chat</SheetDescription>
-          <ChatInfo conversation={conversation} />
-        </SheetContent>
-      </Sheet>
+      {c && !wide && (
+        <Sheet open={infoOpen} onOpenChange={setInfoOpen}>
+          <SheetContent side="right" className="w-[340px] max-w-full overflow-y-auto p-5 xl:hidden">
+            <SheetTitle className="sr-only">{t({ en: "Chat info", km: "ព័ត៌មានការជជែក" })}</SheetTitle>
+            <SheetDescription className="sr-only">
+              {t({ en: "Members and settings for this chat", km: "សមាជិក និងការកំណត់សម្រាប់ការជជែកនេះ" })}
+            </SheetDescription>
+            <ChatInfo c={c} />
+          </SheetContent>
+        </Sheet>
+      )}
     </div>
   )
 }
 
-function ChatInfo({ conversation, onClose }: { conversation: ConversationResponse; onClose?: () => void }) {
-  const isGroup = conversation.type === "GROUP"
-  const [name, setName] = useState(conversation.title)
-  const members = isGroup
-    ? [
-        { u: conversation.participants[0], role: "Admin" },
-        { u: conversation.participants[1], role: "Admin" },
-        { u: me, role: "Member", you: true },
-        ...conversation.participants.slice(2).map((u) => ({ u, role: "Member" })),
-        {
-          u: { id: "u_nary", username: "nary.sok", displayName: "Nary Sok", avatarUrl: "/images/avatars/nary.webp" },
-          role: "Invited",
-        },
-      ]
-    : []
+function toMessage(
+  p: PendingMessage,
+  me: { id: string; username: string; displayName: string; avatarUrl: string | null },
+): MessageResponse {
+  return {
+    id: `pending:${p.clientMessageId}`,
+    conversationId: p.conversationId,
+    senderId: me.id,
+    sender: { id: me.id, username: me.username, displayName: me.displayName, avatarUrl: me.avatarUrl },
+    clientMessageId: p.clientMessageId,
+    type: p.type,
+    text: p.text ?? null,
+    media: p.previewUrl
+      ? {
+          id: "local",
+          kind: p.type === "voice" ? "audio" : "image",
+          url: p.previewUrl,
+          width: null,
+          height: null,
+          durationMs: p.durationMs ?? null,
+        }
+      : null,
+    storyId: null,
+    sharedPostId: null,
+    sharedReelId: null,
+    reactions: [],
+    createdAt: p.createdAt,
+  }
+}
+
+function BackBar() {
+  const { t } = useLocale()
   return (
-    <div className="flex flex-col items-center text-center">
-      {onClose && (
-        <Button variant="ghost" size="icon" aria-label="Close info" className="self-end" onClick={onClose}>
-          <X />
+    <header className="flex h-[76px] shrink-0 items-center gap-3 border-b border-line bg-surface px-3 lg:hidden">
+      <Link
+        href="/messages"
+        aria-label={t({ en: "Back to chats", km: "ត្រឡប់ទៅការជជែក" })}
+        className="flex size-10 items-center justify-center rounded-full hover:bg-subtle"
+      >
+        <ArrowLeft className="size-6" />
+      </Link>
+    </header>
+  )
+}
+
+function ThreadIntro({ c }: { c: ConversationResponse }) {
+  const { t } = useLocale()
+  return (
+    <li className="flex animate-fade-in flex-col items-center py-10 text-center">
+      <ConversationAvatar c={c} size={88} />
+      <p className="mt-3 text-title-l">{conversationTitle(c)}</p>
+      {c.otherUser && <p className="text-caption text-faint">@{c.otherUser.username}</p>}
+      <p className="mt-2 text-body-s text-muted-foreground">
+        {t({ en: "Say hi 👋 Messages appear here.", km: "និយាយសួស្តី 👋 សារនឹងបង្ហាញនៅទីនេះ។" })}
+      </p>
+    </li>
+  )
+}
+
+/** Message request: accept (POST …/accept) or delete (DELETE …/{id} clears it for me) or block. */
+function RequestBanner({ c }: { c: ConversationResponse }) {
+  const { t, locale } = useLocale()
+  const { mutate, cache } = useSWRConfig()
+  const router = useRouter()
+  const [busy, setBusy] = useState<null | "accept" | "delete" | "block">(null)
+  const name = conversationTitle(c)
+
+  async function run(kind: "accept" | "delete" | "block") {
+    setBusy(kind)
+    try {
+      if (kind === "accept") {
+        await api.conversations.accept(c.id)
+        const next = { ...c, isRequest: false }
+        distributeConversation({ mutate, cache }, next)
+        void mutate(keys.conversation(c.id), next, { revalidate: false })
+        toast.success(t({ en: `You can now chat with ${name}`, km: `ឥឡូវអ្នកអាចជជែកជាមួយ ${name}` }))
+      } else {
+        if (kind === "block" && c.otherUser) await api.users.block(c.otherUser.id)
+        else await api.conversations.clear(c.id)
+        dropConversation({ mutate, cache }, c.id)
+        router.push("/messages/requests")
+      }
+    } catch (e) {
+      toast.error(errorMessage(e, locale))
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  return (
+    <div className="shrink-0 animate-slide-up border-t border-line bg-brand-soft/60 px-4 py-3">
+      <p className="mx-auto max-w-[760px] text-center text-body-s text-on-soft">
+        {t({
+          en: `${name} wants to message you. They won’t know you’ve seen it until you accept.`,
+          km: `${name} ចង់ផ្ញើសារមកអ្នក។ គេមិនដឹងថាអ្នកបានឃើញទេ រហូតដល់អ្នកទទួល។`,
+        })}
+      </p>
+      <div className="mx-auto mt-2 grid max-w-[420px] grid-cols-3 gap-2">
+        <Button size="sm" className="press" disabled={!!busy} onClick={() => run("accept")}>
+          {busy === "accept" && <Loader2 className="animate-spin" />}
+          {t({ en: "Accept", km: "ទទួល" })}
+        </Button>
+        <Button size="sm" variant="outline" disabled={!!busy} onClick={() => run("delete")}>
+          {t({ en: "Delete", km: "លុប" })}
+        </Button>
+        {c.otherUser && (
+          <Button size="sm" variant="destructive-soft" disabled={!!busy} onClick={() => run("block")}>
+            {t({ en: "Block", km: "ប្លុក" })}
+          </Button>
+        )}
+      </div>
+    </div>
+  )
+}
+
+/** Typing: the server accepts one typing event per 2 s, so "typing" is re-sent every 3 s and "stopped" after 4 s idle. */
+function useTypingPublisher(id: string) {
+  const { publish } = useRealtimeClient()
+  const lastSent = useRef(0)
+  const idle = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const on = useRef(false)
+
+  // Every event (true or false) waits until 2.1 s after the previous one, or the server drops it
+  const send = useCallback(
+    (typing: boolean) => {
+      const wait = Math.max(0, lastSent.current + 2_100 - Date.now())
+      lastSent.current = Date.now() + wait
+      setTimeout(() => {
+        if (on.current === typing) publish(`/app/conversations/${id}/typing`, { typing })
+      }, wait)
+    },
+    [id, publish],
+  )
+
+  const stop = useCallback(() => {
+    clearTimeout(idle.current)
+    if (!on.current) return
+    on.current = false
+    send(false)
+  }, [send])
+
+  const ping = useCallback(() => {
+    if (!on.current || Date.now() - lastSent.current > 3_000) {
+      on.current = true
+      send(true)
+    }
+    clearTimeout(idle.current)
+    idle.current = setTimeout(stop, 4_000)
+  }, [send, stop])
+
+  useEffect(() => stop, [stop])
+  return { ping, stop }
+}
+
+function Composer({
+  c,
+  onSend,
+}: {
+  c: ConversationResponse
+  onSend: (p: Omit<PendingMessage, "clientMessageId" | "conversationId" | "status" | "createdAt">) => void
+}) {
+  const { t } = useLocale()
+  const [text, setText] = useState("")
+  const [recording, setRecording] = useState(false)
+  const fileRef = useRef<HTMLInputElement>(null)
+  const area = useRef<HTMLTextAreaElement>(null)
+  const typing = useTypingPublisher(c.id)
+  const name = conversationTitle(c)
+  const km = hasKhmer(text)
+
+  // Auto-grow up to ~5 lines
+  useLayoutEffect(() => {
+    const el = area.current
+    if (!el) return
+    el.style.height = "auto"
+    el.style.height = `${Math.min(el.scrollHeight, 140)}px`
+  }, [text])
+
+  function submit(e?: React.FormEvent) {
+    e?.preventDefault()
+    const value = text.trim()
+    if (!value) return
+    onSend({ type: "text", text: value })
+    setText("")
+    typing.stop()
+    area.current?.focus()
+  }
+
+  return (
+    <form
+      onSubmit={submit}
+      className="flex shrink-0 items-end gap-1 border-t border-line bg-surface px-3 py-3 pb-[max(12px,env(safe-area-inset-bottom))] md:px-5"
+    >
+      {recording ? (
+        <VoiceRecorder
+          onCancel={() => setRecording(false)}
+          onError={(msg) => {
+            setRecording(false)
+            toast.error(msg)
+          }}
+          onDone={(file, durationMs) => {
+            setRecording(false)
+            onSend({ type: "voice", file, durationMs, previewUrl: URL.createObjectURL(file) })
+          }}
+        />
+      ) : (
+        <>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            aria-label={t({ en: "Send a photo", km: "ផ្ញើរូបថត" })}
+            className="press text-brand-text"
+            onClick={() => fileRef.current?.click()}
+          >
+            <ImageIcon />
+          </Button>
+          <input
+            ref={fileRef}
+            type="file"
+            accept="image/jpeg,image/png,image/webp"
+            multiple
+            hidden
+            onChange={(e) => {
+              for (const file of Array.from(e.target.files ?? []).slice(0, 10)) {
+                onSend({ type: "image", file, previewUrl: URL.createObjectURL(file) })
+              }
+              e.target.value = ""
+            }}
+          />
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            aria-label={t({ en: "Record a voice note", km: "ថតសារសំឡេង" })}
+            className="press text-brand-text"
+            onClick={() => setRecording(true)}
+          >
+            <Mic />
+          </Button>
+          <label className="flex min-h-11 min-w-0 flex-1 items-center rounded-[22px] bg-subtle py-1.5 pr-3 pl-4 focus-within:shadow-focus">
+            <span className="sr-only">{t({ en: `Message ${name}`, km: `ផ្ញើសារទៅ ${name}` })}</span>
+            <textarea
+              ref={area}
+              rows={1}
+              value={text}
+              maxLength={MAX_MESSAGE}
+              lang={km ? "km" : undefined}
+              onChange={(e) => {
+                setText(e.target.value)
+                if (e.target.value.trim()) typing.ping()
+                else typing.stop()
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                  e.preventDefault()
+                  submit()
+                }
+              }}
+              onBlur={typing.stop}
+              placeholder={t({ en: "Write a message…", km: "សរសេរសារ…" })}
+              className={cn(
+                "max-h-[140px] min-w-0 flex-1 resize-none bg-transparent py-1 outline-none placeholder:text-faint",
+                km ? "font-khmer text-km-body" : "text-body-m",
+              )}
+            />
+          </label>
+        </>
+      )}
+      {!recording && (
+        <Button
+          type="submit"
+          size="icon"
+          aria-label={t({ en: "Send", km: "ផ្ញើ" })}
+          disabled={!text.trim()}
+          className={cn("ml-1 press transition-transform duration-micro", text.trim() ? "scale-100" : "scale-90")}
+        >
+          <Send />
         </Button>
       )}
-      {isGroup ? (
-        <span
-          className="flex size-[88px] items-center justify-center rounded-full bg-sunrise text-[40px]"
-          aria-hidden="true"
-        >
-          🏝️
-        </span>
-      ) : (
-        <UserAvatar src={conversation.avatarUrl} alt="" size={88} ring="story" />
-      )}
-      {isGroup ? (
-        <form
-          className="mt-4 flex h-11 w-full items-center gap-2 rounded-[14px] border-[1.5px] border-primary px-3"
-          onSubmit={(e) => (e.preventDefault(), toast.success("Group renamed"))}
-        >
-          <label className="sr-only" htmlFor="group-name">
-            Group name
-          </label>
-          <input
-            id="group-name"
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            className="min-w-0 flex-1 bg-transparent text-title-m outline-none"
-          />
-          <button
-            type="submit"
-            aria-label="Save name"
-            className="flex size-7 items-center justify-center rounded-full bg-primary text-white"
-          >
-            <Check className="size-4" />
-          </button>
-        </form>
-      ) : (
-        <p className="mt-3 text-title-l">{conversation.title}</p>
-      )}
-      <p className="mt-1.5 text-caption text-faint">
-        {isGroup ? `Group · ${members.length} members · created by Visal` : "Connected on Zolie"}
-      </p>
-      <div className="mt-4 grid w-full grid-cols-4 gap-2">
-        {[
-          [UserPlus, "Add"],
-          [BellOff, "Mute"],
-          [ImageIcon, "Media"],
-          [LogOut, isGroup ? "Leave" : "Block"],
-        ].map(([Icon, label], i) => {
-          const I = Icon as typeof Plus
-          return (
-            <button
-              key={label as string}
-              type="button"
-              className={cn(
-                "flex flex-col items-center gap-1 rounded-[14px] bg-subtle py-3 text-caption hover:bg-pressed",
-                i === 3 && "text-danger",
-              )}
-            >
-              <I className="size-5" /> {label as string}
-            </button>
-          )
-        })}
-      </div>
-      {isGroup && (
-        <section className="mt-5 w-full text-left">
-          <h3 className="flex justify-between text-title-s">
-            Members <span className="text-caption text-faint">{members.length}</span>
-          </h3>
-          <ul className="mt-2 flex flex-col">
-            {members.map(({ u, role, you }) => (
-              <li key={u.id} className="flex items-center gap-3 py-2">
-                <UserAvatar src={u.avatarUrl} alt="" size={40} />
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate text-title-s">
-                    {u.displayName}
-                    {you ? " (you)" : ""}
-                  </span>
-                  <span
-                    className={cn(
-                      "mt-0.5 inline-flex rounded-full px-2 text-label-s",
-                      role === "Admin"
-                        ? "bg-brand-soft text-on-soft"
-                        : role === "Invited"
-                          ? "bg-sun-soft text-warning"
-                          : "bg-subtle text-muted-foreground",
-                    )}
-                  >
-                    {role}
-                  </span>
-                </span>
-                {!you && (
-                  <DropdownMenu>
-                    <DropdownMenuTrigger asChild>
-                      <Button variant="ghost" size="icon-sm" aria-label={`Options for ${u.displayName}`}>
-                        <Ellipsis />
-                      </Button>
-                    </DropdownMenuTrigger>
-                    <DropdownMenuContent align="end">
-                      <DropdownMenuItem asChild>
-                        <Link href={`/u/${u.username}`}>View profile</Link>
-                      </DropdownMenuItem>
-                      <DropdownMenuItem>Make admin</DropdownMenuItem>
-                      <DropdownMenuItem>Message</DropdownMenuItem>
-                      <DropdownMenuItem variant="destructive">Remove from group</DropdownMenuItem>
-                    </DropdownMenuContent>
-                  </DropdownMenu>
-                )}
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
+    </form>
+  )
+}
+
+function ThreadSkeleton() {
+  return (
+    <div className="mx-auto flex max-w-[760px] flex-col gap-4" aria-busy="true">
+      {[
+        ["start", "w-48"],
+        ["start", "w-64"],
+        ["end", "w-40"],
+        ["start", "w-56"],
+        ["end", "w-72"],
+        ["end", "w-32"],
+      ].map(([side, w], i) => (
+        <Skeleton key={i} className={cn("h-11 rounded-[20px]", w, side === "end" ? "self-end" : "self-start")} />
+      ))}
     </div>
   )
 }

@@ -1,93 +1,325 @@
 "use client"
 
-import { useState } from "react"
-import Image from "next/image"
+/**
+ * Notifications — REFERENCE IMPLEMENTATION of the data pattern used across the app:
+ *   • useCursorList over GET /notifications (cursor paging, infinite scroll via <ListFooter>)
+ *   • skeleton that matches the final rows · calm inline error with retry · empty state
+ *   • first-load-only stagger (animate-enter + stagger + --i)
+ *   • optimistic write with rollback (mark all read → POST /notifications/read {upToId})
+ *   • live updates: STOMP /user/queue/notifications writes straight into the SWR cache
+ *   • EN / KM copy via useLocale().t, Khmer rendered with lang="km"
+ *   • follow requests inline: GET /me/follow-requests + accept / decline (optimistic), then "Follow back"
+ *   • tapping an unread row marks it (and everything older — POST /notifications/read {upToId}) read
+ */
+import { useMemo, useState } from "react"
+import { useRouter } from "next/navigation"
 import Link from "next/link"
+import { useSWRConfig } from "swr"
 import {
   AtSign,
   Bell,
   Calendar,
   Check,
-  ChevronRight,
+  CheckCheck,
+  ChevronDown,
+  Flag,
   Heart,
   Lock,
   MessageCircle,
   MessageSquareText,
   Settings,
+  ShieldAlert,
   Sparkles,
   UserPlus,
 } from "lucide-react"
-import { toast } from "sonner"
 
-import { CountBadge, EmptyState } from "@/components/shared/bits"
+import { FollowButton } from "@/components/profile/follow-button"
+import { AvatarStack } from "@/components/shared/user-avatar"
+import { EmptyState } from "@/components/shared/bits"
+import { SegmentedTabs } from "@/components/shared/segmented-tabs"
+import { InlineError, ListFooter, staggerStyle, useFirstLoad } from "@/components/shared/data-states"
 import { RelativeTime } from "@/components/shared/relative-time"
-import { AvatarStack, UserAvatar } from "@/components/shared/user-avatar"
+import { UserAvatar } from "@/components/shared/user-avatar"
 import { Button } from "@/components/ui/button"
+import { Skeleton } from "@/components/ui/skeleton"
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
+import { api } from "@/lib/api"
+import { useApi, useCursorList, type CursorList } from "@/lib/api/hooks"
+import { keys } from "@/lib/api/keys"
+import { optimistic } from "@/lib/api/optimistic"
+import { useLocale, type Copy } from "@/lib/i18n/locale"
+import { useRealtime } from "@/lib/realtime/realtime"
 import { cn } from "@/lib/utils"
-import type { NotificationResponse, NotificationType } from "@/types/api"
+import type { NotificationResponse, NotificationType, UnreadCountResponse, UserSummaryResponse } from "@/types/api"
 
-const FILTERS: { id: string; label: string; types?: NotificationType[] }[] = [
-  { id: "all", label: "All" },
-  { id: "likes", label: "Likes", types: ["REACTION"] },
-  { id: "comments", label: "Comments", types: ["COMMENT", "STORY_REPLY"] },
-  { id: "follows", label: "Follows", types: ["FOLLOW", "FOLLOW_REQUEST"] },
-  { id: "mentions", label: "Mentions", types: ["MENTION"] },
-  { id: "matches", label: "Matches", types: ["SNEH_MATCH"] },
-  { id: "events", label: "Events", types: ["EVENT"] },
+type Decision = "accepted" | "declined"
+interface RowActions {
+  pendingRequests: Set<string>
+  decided: Record<string, Decision>
+  decide: (u: UserSummaryResponse, accept: boolean) => void
+  open: (n: NotificationResponse) => void
+}
+
+type Filter = { id: string; label: Copy; types?: NotificationType[] }
+
+const FILTERS: Filter[] = [
+  { id: "all", label: { en: "All", km: "ទាំងអស់" } },
+  { id: "likes", label: { en: "Likes", km: "ចូលចិត្ត" }, types: ["post_like", "reel_like", "comment_like"] },
+  { id: "comments", label: { en: "Comments", km: "មតិ" }, types: ["comment", "story_reply", "sticker_response"] },
+  { id: "follows", label: { en: "Follows", km: "តាមដាន" }, types: ["follow", "follow_request", "follow_accepted"] },
+  { id: "mentions", label: { en: "Mentions", km: "ការលើកឈ្មោះ" }, types: ["mention"] },
+  { id: "matches", label: { en: "Sneh", km: "ស្នេហ៍" }, types: ["match", "dating_intro"] },
+  { id: "events", label: { en: "Events", km: "ព្រឹត្តិការណ៍" }, types: ["event_reminder", "countdown_ended"] },
 ]
 
 const BADGE: Partial<Record<NotificationType, { icon: typeof Heart; tone: string }>> = {
-  REACTION: { icon: Heart, tone: "bg-primary" },
-  COMMENT: { icon: MessageCircle, tone: "bg-primary" },
-  FOLLOW: { icon: UserPlus, tone: "bg-primary" },
-  FOLLOW_REQUEST: { icon: Lock, tone: "bg-primary" },
-  MENTION: { icon: AtSign, tone: "bg-mekong" },
-  SNEH_MATCH: { icon: Sparkles, tone: "bg-pink" },
-  EVENT: { icon: Calendar, tone: "bg-sun" },
+  post_like: { icon: Heart, tone: "bg-primary" },
+  reel_like: { icon: Heart, tone: "bg-primary" },
+  comment_like: { icon: Heart, tone: "bg-primary" },
+  comment: { icon: MessageCircle, tone: "bg-primary" },
+  story_reply: { icon: MessageCircle, tone: "bg-primary" },
+  follow: { icon: UserPlus, tone: "bg-primary" },
+  follow_request: { icon: Lock, tone: "bg-primary" },
+  follow_accepted: { icon: UserPlus, tone: "bg-primary" },
+  mention: { icon: AtSign, tone: "bg-mekong" },
+  match: { icon: Sparkles, tone: "bg-pink" },
+  dating_intro: { icon: Sparkles, tone: "bg-pink" },
+  event_reminder: { icon: Calendar, tone: "bg-sun" },
+  countdown_ended: { icon: Calendar, tone: "bg-sun" },
+  report_resolved: { icon: Flag, tone: "bg-mekong" },
+  moderation_notice: { icon: ShieldAlert, tone: "bg-danger" },
 }
 
-function Bold({ text }: { text: string }) {
-  const parts = text.split(/\*\*(.+?)\*\*/g)
+/** What the notification says. The API sends only type + actor + target, so the text is built here. */
+function describe(n: NotificationResponse): Copy {
+  const who = n.actor?.displayName ?? "Someone"
+  switch (n.type) {
+    case "follow":
+      return { en: `${who} started following you.`, km: `${who} បានចាប់ផ្តើមតាមដានអ្នក។` }
+    case "follow_request":
+      return { en: `${who} wants to follow you.`, km: `${who} ចង់តាមដានអ្នក។` }
+    case "follow_accepted":
+      return { en: `${who} accepted your follow request.`, km: `${who} បានទទួលសំណើតាមដានរបស់អ្នក។` }
+    case "post_like":
+      return { en: `${who} reacted to your post.`, km: `${who} បានប្រតិកម្មលើការបង្ហោះរបស់អ្នក។` }
+    case "reel_like":
+      return { en: `${who} liked your clip.`, km: `${who} ចូលចិត្តក្លីបរបស់អ្នក។` }
+    case "comment":
+      return { en: `${who} commented on your post.`, km: `${who} បានបញ្ចេញមតិលើការបង្ហោះរបស់អ្នក។` }
+    case "comment_like":
+      return { en: `${who} liked your comment.`, km: `${who} ចូលចិត្តមតិរបស់អ្នក។` }
+    case "mention":
+      return { en: `${who} mentioned you.`, km: `${who} បានលើកឈ្មោះអ្នក។` }
+    case "match":
+      return { en: `You and ${who} matched on Sneh.`, km: `អ្នក និង ${who} ត្រូវគ្នានៅស្នេហ៍។` }
+    case "dating_intro":
+      return { en: `${who} sent you an intro on Sneh.`, km: `${who} បានផ្ញើការណែនាំខ្លួននៅស្នេហ៍។` }
+    case "message":
+      return { en: `${who} sent you a message.`, km: `${who} បានផ្ញើសារមកអ្នក។` }
+    case "story_reply":
+      return { en: `${who} replied to your story.`, km: `${who} បានឆ្លើយតបរឿងរបស់អ្នក។` }
+    case "sticker_response":
+      return { en: `${who} answered your story sticker.`, km: `${who} បានឆ្លើយស្ទីគ័ររបស់អ្នក។` }
+    case "countdown_ended":
+      return { en: "A countdown you follow has ended.", km: "ការរាប់ថយក្រោយដែលអ្នកតាមដានបានបញ្ចប់។" }
+    case "event_reminder":
+      return { en: "An event you’re going to starts soon.", km: "ព្រឹត្តិការណ៍ដែលអ្នកនឹងទៅ ជិតចាប់ផ្តើមហើយ។" }
+    case "report_resolved":
+      return { en: "We reviewed your report. Thanks for keeping Zolie safe.", km: "យើងបានពិនិត្យរបាយការណ៍របស់អ្នក។ អរគុណ។" }
+    case "moderation_notice":
+      return {
+        en: "We removed something you posted. Tap to see why.",
+        km: "យើងបានដកអ្វីមួយដែលអ្នកបានបង្ហោះ។ ចុចដើម្បីមើលមូលហេតុ។",
+      }
+  }
+}
+
+/** Where tapping the row goes. */
+function hrefFor(n: NotificationResponse): string {
+  const id = n.targetId
+  switch (n.targetType) {
+    case "post":
+      return id ? `/post/${id}` : "/home"
+    case "reel":
+      return id ? `/clips?id=${id}` : "/clips"
+    case "event":
+      return id ? `/events/${id}` : "/events"
+    case "conversation":
+      return id ? `/messages/${id}` : "/messages"
+    case "match":
+      return "/sneh/matches"
+    case "story":
+    case "story_sticker":
+      return n.actor ? `/stories/${n.actor.username}` : "/home"
+    case "report":
+      return "/settings/help"
+    default:
+      return n.actor ? `/u/${n.actor.username}` : "/notifications"
+  }
+}
+
+const fetchPage = (cursor: string | null) => api.notifications.list({ cursor, limit: 30 })
+/** Same key + fetcher everywhere (view + phone header), so both read one SWR cache. */
+const useNotificationList = () => useCursorList(keys.notifications, fetchPage)
+
+/** Mark all read: POST /notifications/read {upToId: newest} — optimistic, with rollback. */
+function useMarkAllRead(list: CursorList<NotificationResponse>) {
+  const { t, locale } = useLocale()
+  const { mutate } = useSWRConfig()
+  const unread = list.items.filter((n) => !n.read)
+  async function markAllRead() {
+    const newest = list.items[0]
+    if (!newest) return
+    const before = new Set(unread.map((n) => n.id))
+    await optimistic({
+      apply: () => {
+        list.update((items) => items.map((n) => ({ ...n, read: true })))
+        void mutate<UnreadCountResponse>(keys.unreadNotifications, { unreadCount: 0 }, { revalidate: false })
+      },
+      rollback: () => {
+        list.update((items) => items.map((n) => (before.has(n.id) ? { ...n, read: false } : n)))
+        void mutate(keys.unreadNotifications)
+      },
+      request: () => api.notifications.markRead(newest.id),
+      failMessage: t({ en: "Couldn’t mark as read", km: "មិនអាចសម្គាល់ថាបានអានទេ" }),
+      locale,
+    })
+  }
+  return { markAllRead, hasUnread: unread.length > 0 }
+}
+
+/** Phone header (MobileHeader actions): icon "mark all read" with a tooltip + settings. */
+export function NotificationsHeaderActions() {
+  const { t } = useLocale()
+  const list = useNotificationList()
+  const { markAllRead, hasUnread } = useMarkAllRead(list)
+  const label = t({ en: "Mark all read", km: "សម្គាល់ថាបានអានទាំងអស់" })
   return (
     <>
-      {parts.map((p, i) =>
-        i % 2 ? (
-          <strong key={i} className="font-semibold text-foreground">
-            {p}
-          </strong>
-        ) : (
-          <span key={i}>{p}</span>
-        ),
-      )}
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <Button
+            variant="ghost"
+            size="icon"
+            className="press"
+            aria-label={label}
+            disabled={!hasUnread}
+            onClick={markAllRead}
+          >
+            <CheckCheck />
+          </Button>
+        </TooltipTrigger>
+        <TooltipContent>{label}</TooltipContent>
+      </Tooltip>
+      <Button variant="ghost" size="icon" aria-label={t({ en: "Notification settings", km: "ការកំណត់ការជូនដំណឹង" })} asChild>
+        <Link href="/settings/notifications">
+          <Settings />
+        </Link>
+      </Button>
     </>
   )
 }
 
-/** Notifications list (Figma: Notifications · Desktop / Mobile + Loading/Empty/Error). */
-export function NotificationsView({ items }: { items: NotificationResponse[] }) {
+export function NotificationsTitle() {
+  const { t, locale } = useLocale()
+  return <span lang={locale}>{t({ en: "Notifications", km: "ការជូនដំណឹង" })}</span>
+}
+
+const startOfToday = () => {
+  const d = new Date()
+  d.setHours(0, 0, 0, 0)
+  return d.getTime()
+}
+
+export function NotificationsView() {
+  const { t, locale } = useLocale()
+  const { mutate } = useSWRConfig()
   const [filter, setFilter] = useState("all")
-  const [read, setRead] = useState<Set<string>>(new Set(items.filter((n) => n.read).map((n) => n.id)))
+  const list = useNotificationList()
+  const { markAllRead, hasUnread } = useMarkAllRead(list)
+  // Only the first page staggers in; later pages and live pushes just appear
+  const firstLoad = useFirstLoad(!list.isLoading && list.items.length > 0)
+
+  // Live: a pushed notification goes to the top and the badge count is set from the server's number
+  useRealtime("notifications", ({ notification, unreadCount }) => {
+    list.update((items) => (items.some((n) => n.id === notification.id) ? items : [notification, ...items]))
+    void mutate<UnreadCountResponse>(keys.unreadNotifications, { unreadCount }, { revalidate: false })
+  })
+
   const types = FILTERS.find((f) => f.id === filter)?.types
-  const list = items.filter((n) => !types || types.includes(n.type))
-  const today = list.filter((n) => n.createdAt.startsWith("2026-11-15"))
-  const week = list.filter((n) => !n.createdAt.startsWith("2026-11-15"))
+  const visible = useMemo(() => list.items.filter((n) => !types || types.includes(n.type)), [list.items, types])
+  const today = visible.filter((n) => new Date(n.createdAt).getTime() >= startOfToday())
+  const earlier = visible.filter((n) => new Date(n.createdAt).getTime() < startOfToday())
+
+  // Follow requests (same key + fetcher as D's privacy settings)
+  const requests = useCursorList(keys.followRequests, (cursor) => api.me.followRequests({ cursor, limit: 20 }))
+  const [decided, setDecided] = useState<Record<string, Decision>>({})
+  const pendingRequests = useMemo(() => new Set(requests.items.map((u) => u.id)), [requests.items])
+
+  async function decide(u: UserSummaryResponse, accept: boolean) {
+    await optimistic({
+      apply: () => {
+        setDecided((d) => ({ ...d, [u.id]: accept ? "accepted" : "declined" }))
+        requests.update((items) => items.filter((x) => x.id !== u.id))
+      },
+      rollback: () => {
+        setDecided((d) => {
+          const next = { ...d }
+          delete next[u.id]
+          return next
+        })
+        void requests.refresh()
+      },
+      request: () => (accept ? api.me.acceptFollowRequest(u.id) : api.me.declineFollowRequest(u.id)),
+      // Their profile now says followsMe — refresh it so "Follow back" is right
+      onSuccess: () => void mutate(keys.profile(u.username)),
+      failMessage: accept
+        ? t({ en: "Couldn’t accept the request", km: "មិនអាចទទួលសំណើបានទេ" })
+        : t({ en: "Couldn’t delete the request", km: "មិនអាចលុបសំណើបានទេ" }),
+      locale,
+    })
+  }
+
+  /** Tap on an unread row: POST /notifications/read {upToId} marks it and everything older. */
+  function open(n: NotificationResponse) {
+    if (n.read) return
+    const upTo = Date.parse(n.createdAt)
+    const ids = new Set(list.items.filter((x) => !x.read && Date.parse(x.createdAt) <= upTo).map((x) => x.id))
+    void optimistic({
+      apply: () => {
+        list.update((items) => items.map((x) => (ids.has(x.id) ? { ...x, read: true } : x)))
+        void mutate<UnreadCountResponse>(
+          keys.unreadNotifications,
+          (c) => ({ unreadCount: Math.max(0, (c?.unreadCount ?? ids.size) - ids.size) }),
+          { revalidate: false },
+        )
+      },
+      rollback: () => {
+        list.update((items) => items.map((x) => (ids.has(x.id) ? { ...x, read: false } : x)))
+        void mutate(keys.unreadNotifications)
+      },
+      request: () => api.notifications.markRead(n.id),
+      onSuccess: () => void mutate(keys.unreadNotifications),
+    })
+  }
+
+  const actions: RowActions = { pendingRequests, decided, decide, open }
 
   return (
     <>
-      <div className="flex items-center justify-between gap-3">
-        <h1 className="hidden text-h1 md:block">Notifications</h1>
+      {/* Phones: title + actions live in the page's MobileHeader */}
+      <div className="hidden items-center justify-between gap-3 md:flex">
+        <h1 className="text-h1">{t({ en: "Notifications", km: "ការជូនដំណឹង" })}</h1>
         <div className="ml-auto flex items-center gap-2">
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => {
-              setRead(new Set(items.map((n) => n.id)))
-              toast.success("All caught up")
-            }}
-          >
-            <Check /> Mark all read
+          <Button variant="outline" size="sm" className="press" disabled={!hasUnread} onClick={markAllRead}>
+            <Check /> {t({ en: "Mark all read", km: "សម្គាល់ថាបានអានទាំងអស់" })}
           </Button>
-          <Button variant="ghost" size="icon" aria-label="Notification settings" asChild>
+          <Button
+            variant="ghost"
+            size="icon"
+            aria-label={t({ en: "Notification settings", km: "ការកំណត់ការជូនដំណឹង" })}
+            asChild
+          >
             <Link href="/settings/notifications">
               <Settings />
             </Link>
@@ -95,91 +327,118 @@ export function NotificationsView({ items }: { items: NotificationResponse[] }) 
         </div>
       </div>
 
-      <div role="tablist" aria-label="Filter" className="-mx-4 mt-5 scrollbar-none flex gap-2 overflow-x-auto px-4">
-        {FILTERS.map((f) => (
-          <button
-            key={f.id}
-            type="button"
-            role="tab"
-            aria-selected={filter === f.id}
-            onClick={() => setFilter(f.id)}
-            className={cn(
-              "h-9 shrink-0 rounded-full border px-4 text-label-m outline-none focus-visible:shadow-focus",
-              filter === f.id
-                ? "border-primary bg-primary text-white"
-                : "border-line-default bg-surface hover:bg-subtle",
-            )}
-          >
-            {f.label}
-          </button>
-        ))}
-      </div>
+      <FilterTabs value={filter} onChange={setFilter} />
 
       {(filter === "all" || filter === "follows") && (
-        <Link
-          href="/u/sreypich.k/followers"
-          className="mt-5 flex items-center gap-3 rounded-[22px] border border-line bg-surface p-4 outline-none hover:bg-hover focus-visible:shadow-focus"
-        >
-          <AvatarStack srcs={["/images/avatars/bopha.webp", "/images/avatars/nary.webp"]} size={40} />
-          <span className="min-w-0 flex-1">
-            <span className="block text-title-s">Follow requests</span>
-            <span className="block truncate text-caption text-faint">Bopha Ly + 2 others want to follow you</span>
-          </span>
-          <CountBadge count={3} />
-          <ChevronRight className="size-5 text-muted-foreground" />
-        </Link>
+        <FollowRequests list={requests} decided={decided} decide={decide} />
       )}
 
-      {list.length === 0 ? (
-        <div className="mt-5 rounded-[24px] border border-line bg-surface">
+      {list.isLoading ? (
+        <ListSkeleton />
+      ) : list.error && list.items.length === 0 ? (
+        <InlineError className="mt-5" error={list.error} onRetry={() => void list.refresh()} />
+      ) : visible.length === 0 ? (
+        <div className="mt-5 animate-fade-in rounded-[24px] border border-line bg-surface">
           <EmptyState
             icon={<Bell />}
-            title="No notifications yet"
-            description="When people react, comment or follow you, you’ll see it here."
+            title={t({ en: "No notifications yet", km: "មិនទាន់មានការជូនដំណឹង" })}
+            description={t({
+              en: "When people react, comment or follow you, you’ll see it here.",
+              km: "ពេលមានគេប្រតិកម្ម បញ្ចេញមតិ ឬតាមដានអ្នក អ្នកនឹងឃើញវានៅទីនេះ។",
+            })}
           />
         </div>
       ) : (
         <>
-          {today.length > 0 && <Group title="Today" items={today} read={read} />}
-          {week.length > 0 && <Group title="This week" items={week} read={read} />}
+          {today.length > 0 && (
+            <Group
+              title={t({ en: "Today", km: "ថ្ងៃនេះ" })}
+              items={today}
+              offset={0}
+              firstLoad={firstLoad}
+              actions={actions}
+            />
+          )}
+          {earlier.length > 0 && (
+            <Group
+              title={t({ en: "Earlier", km: "មុននេះ" })}
+              items={earlier}
+              offset={today.length}
+              firstLoad={firstLoad}
+              actions={actions}
+            />
+          )}
+          <ListFooter list={list} />
         </>
       )}
     </>
   )
 }
 
-function Group({ title, items, read }: { title: string; items: NotificationResponse[]; read: Set<string> }) {
+function FilterTabs({ value, onChange }: { value: string; onChange: (id: string) => void }) {
+  const { t, locale } = useLocale()
+  return (
+    <div className="-mx-4 scrollbar-none overflow-x-auto [mask-image:linear-gradient(to_right,black_88%,transparent)] px-4 pr-10 md:mt-5 lg:[mask-image:none]">
+      <SegmentedTabs
+        ariaLabel={t({ en: "Filter", km: "តម្រង" })}
+        value={value}
+        onChange={onChange}
+        items={FILTERS.map((f) => ({ id: f.id, label: t(f.label), lang: locale }))}
+      />
+    </div>
+  )
+}
+
+function Group({
+  title,
+  items,
+  offset,
+  firstLoad,
+  actions,
+}: {
+  title: string
+  items: NotificationResponse[]
+  offset: number
+  firstLoad: boolean
+  actions: RowActions
+}) {
   return (
     <section aria-label={title} className="mt-5 rounded-[24px] border border-line bg-surface p-2">
       <h2 className="px-3 pt-3 pb-2 text-overline text-muted-foreground uppercase">{title}</h2>
       <ul className="flex flex-col gap-1">
-        {items.map((n) => (
-          <Row key={n.id} n={n} unread={!read.has(n.id)} />
+        {items.map((n, i) => (
+          <Row key={n.id} n={n} style={staggerStyle(offset + i, firstLoad)} actions={actions} />
         ))}
       </ul>
     </section>
   )
 }
 
-function Row({ n, unread }: { n: NotificationResponse; unread: boolean }) {
-  const [done, setDone] = useState<string | null>(null)
+function Row({ n, style, actions }: { n: NotificationResponse; style?: React.CSSProperties; actions: RowActions }) {
+  const { t, locale } = useLocale()
+  const actor = n.actor
+  const decision = actor ? actions.decided[actor.id] : undefined
+  const showRequest = n.type === "follow_request" && !!actor && !decision && actions.pendingRequests.has(actor.id)
+  const showFollowBack = !!actor && (n.type === "follow" || (n.type === "follow_request" && decision === "accepted"))
   const badge = BADGE[n.type]
-  const actor = n.actors[0]
+  const text = t(describe(n))
   return (
-    <li className={cn("relative flex items-center gap-3 rounded-[18px] px-3 py-3", unread && "bg-brand-soft/70")}>
+    <li
+      style={style}
+      className={cn(
+        "relative flex items-center gap-3 rounded-[18px] px-3 py-3 transition-colors duration-standard",
+        style && "animate-enter stagger",
+        !n.read && "bg-brand-soft/70",
+      )}
+    >
       <Link
-        href={n.href}
+        href={hrefFor(n)}
+        onClick={() => actions.open(n)}
         className="absolute inset-0 rounded-[18px] outline-none focus-visible:shadow-focus"
-        aria-label={n.text.replace(/\*\*/g, "")}
+        aria-label={text}
       />
       <span className="relative shrink-0">
-        {n.type === "EVENT" ? (
-          <span className="relative block size-12 overflow-hidden rounded-full">
-            <Image src={n.targetThumbUrl!} alt="" fill sizes="48px" className="object-cover" />
-          </span>
-        ) : (
-          <UserAvatar src={actor.avatarUrl} alt="" size={48} />
-        )}
+        <UserAvatar src={n.actor?.avatarUrl} alt="" size={48} />
         {badge && (
           <span
             className={cn(
@@ -192,46 +451,156 @@ function Row({ n, unread }: { n: NotificationResponse; unread: boolean }) {
         )}
       </span>
       <span className="min-w-0 flex-1">
-        <span className="block text-body-m text-muted-foreground">
-          <Bold text={n.text} />
+        <span lang={locale} className="block text-body-m text-muted-foreground">
+          {text}
         </span>
         <span className="block text-caption text-faint">
           <RelativeTime iso={n.createdAt} long />
         </span>
       </span>
       <span className="relative z-10 flex shrink-0 items-center gap-2">
-        {done ? (
-          <span className="text-label-s text-muted-foreground">{done}</span>
-        ) : n.type === "FOLLOW" ? (
-          <Button size="sm" onClick={() => setDone("Following")}>
-            Follow back
-          </Button>
-        ) : n.type === "FOLLOW_REQUEST" ? (
-          <>
-            <Button size="sm" onClick={() => setDone("Confirmed")}>
-              Confirm
-            </Button>
-            <Button size="sm" variant="outline" onClick={() => setDone("Removed")}>
-              Delete
-            </Button>
-          </>
-        ) : n.type === "SNEH_MATCH" ? (
+        {(n.type === "match" || n.type === "message") && n.targetType === "conversation" && n.targetId && (
           <Button size="sm" variant="ghost" className="text-brand-text" asChild>
-            <Link href="/messages/c_sophea">
-              <MessageSquareText /> Say hi
+            <Link href={`/messages/${n.targetId}`}>
+              <MessageSquareText /> {t({ en: "Say hi", km: "និយាយសួស្តី" })}
             </Link>
           </Button>
-        ) : n.type === "EVENT" ? (
-          <Button size="sm" variant="secondary" asChild>
-            <Link href={n.href}>View</Link>
-          </Button>
-        ) : n.targetThumbUrl ? (
-          <span className="relative block size-12 overflow-hidden rounded-[10px]">
-            <Image src={n.targetThumbUrl} alt="" fill sizes="48px" className="object-cover" />
+        )}
+        {showRequest && (
+          <>
+            <Button size="sm" className="press" onClick={() => actions.decide(actor!, true)}>
+              {t({ en: "Confirm", km: "បញ្ជាក់" })}
+            </Button>
+            <Button size="sm" variant="outline" className="press" onClick={() => actions.decide(actor!, false)}>
+              {t({ en: "Delete", km: "លុប" })}
+            </Button>
+          </>
+        )}
+        {decision === "declined" && n.type === "follow_request" && (
+          <span className="animate-fade-in text-caption text-faint">
+            {t({ en: "Request removed", km: "បានលុបសំណើ" })}
           </span>
-        ) : null}
-        {unread && <span className="size-2 rounded-full bg-primary" aria-label="Unread" />}
+        )}
+        {showFollowBack && <FollowBack user={actor!} />}
+        {!n.read && (
+          <span
+            className="size-2 animate-pop rounded-full bg-primary"
+            aria-label={t({ en: "Unread", km: "មិនទាន់អាន" })}
+          />
+        )}
       </span>
     </li>
+  )
+}
+
+function ListSkeleton() {
+  return (
+    <div className="mt-5 flex flex-col gap-3 rounded-[24px] border border-line bg-surface p-4" aria-busy="true">
+      {Array.from({ length: 7 }, (_, i) => (
+        <div key={i} className="flex items-center gap-3 px-1 py-1.5">
+          <Skeleton className="size-12 rounded-full" />
+          <div className="flex flex-1 flex-col gap-2">
+            <Skeleton className="h-3.5 w-3/4 rounded-full" />
+            <Skeleton className="h-3 w-20 rounded-full" />
+          </div>
+        </div>
+      ))}
+    </div>
+  )
+}
+
+/** "Follow back" for someone who follows me — reads their profile (shared keys.profile cache) for my follow status. */
+function FollowBack({ user }: { user: UserSummaryResponse }) {
+  const { mutate } = useSWRConfig()
+  const { data } = useApi(keys.profile(user.username), () => api.users.profile(user.username))
+  if (data && (data.isMe || data.isBlockedByMe)) return null
+  const status = data?.followStatus ?? "none"
+  return (
+    <FollowButton
+      // remount when the real status arrives (FollowButton keeps its own optimistic state)
+      key={status}
+      userId={user.id}
+      name={user.displayName}
+      status={status}
+      followsMe={data?.followsMe ?? true}
+      size="sm"
+      onChange={(followStatus) =>
+        data && void mutate(keys.profile(user.username), { ...data, followStatus }, { revalidate: false })
+      }
+    />
+  )
+}
+
+/** Pending follow requests, folded into one row that opens with a height animation. */
+function FollowRequests({
+  list,
+  decided,
+  decide,
+}: {
+  list: CursorList<UserSummaryResponse>
+  decided: Record<string, Decision>
+  decide: (u: UserSummaryResponse, accept: boolean) => void
+}) {
+  const { t } = useLocale()
+  const router = useRouter()
+  const [open, setOpen] = useState(false)
+  const items = list.items
+  if (list.isLoading || items.length === 0) return null
+  const count = `${items.length}${list.hasMore ? "+" : ""}`
+  return (
+    <section className="mt-5 animate-enter rounded-[22px] border border-line bg-surface">
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpen((o) => !o)}
+        className="flex w-full items-center gap-3 rounded-[22px] p-4 text-left outline-none hover:bg-hover focus-visible:shadow-focus"
+      >
+        <AvatarStack srcs={items.slice(0, 3).map((u) => u.avatarUrl)} size={32} />
+        <span className="min-w-0 flex-1">
+          <span className="block text-title-s">
+            {t({ en: `Follow requests · ${count}`, km: `សំណើតាមដាន · ${count}` })}
+          </span>
+          <span className="block truncate text-caption text-faint">
+            {items[0].displayName}
+            {items.length > 1 ? t({ en: ` and ${items.length - 1} more`, km: ` និង ${items.length - 1} ទៀត` }) : ""}
+          </span>
+        </span>
+        <ChevronDown
+          className={cn("size-5 text-muted-foreground transition-transform duration-standard", open && "rotate-180")}
+        />
+      </button>
+      <div className="collapsible" data-collapsed={!open}>
+        <div className="min-h-0 overflow-hidden">
+          <ul className="flex flex-col gap-1 px-2 pb-2">
+            {items.map((u) => (
+              <li key={u.id} className="flex items-center gap-3 rounded-[16px] px-2 py-2">
+                <button
+                  type="button"
+                  onClick={() => router.push(`/u/${u.username}`)}
+                  className="flex min-w-0 flex-1 items-center gap-3 rounded-[14px] text-left outline-none focus-visible:shadow-focus"
+                >
+                  <UserAvatar src={u.avatarUrl} alt="" size={44} />
+                  <span className="min-w-0">
+                    <span className="block truncate text-title-s">{u.displayName}</span>
+                    <span className="block truncate text-caption text-faint">@{u.username}</span>
+                  </span>
+                </button>
+                {decided[u.id] ? null : (
+                  <>
+                    <Button size="sm" className="press" onClick={() => decide(u, true)}>
+                      {t({ en: "Confirm", km: "បញ្ជាក់" })}
+                    </Button>
+                    <Button size="sm" variant="outline" className="press" onClick={() => decide(u, false)}>
+                      {t({ en: "Delete", km: "លុប" })}
+                    </Button>
+                  </>
+                )}
+              </li>
+            ))}
+          </ul>
+          {open && <ListFooter list={list} />}
+        </div>
+      </div>
+    </section>
   )
 }

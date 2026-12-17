@@ -1,0 +1,211 @@
+/**
+ * Pure helpers for the messages area (no React, no network) — easy to unit-test.
+ * Message pages from the API are NEWEST FIRST; the thread renders them reversed.
+ */
+import type { Locale } from "@/lib/api/errors"
+import { dayLabel as formatDayLabel } from "@/lib/format"
+import type { Copy } from "@/lib/i18n/locale"
+import type {
+  ConversationFolder,
+  ConversationResponse,
+  CursorPage,
+  MessageReactionEventResponse,
+  MessageResponse,
+} from "@/types/api"
+
+/** Backend limits (ConversationServiceImpl.MAX_TEXT, NoteServiceImpl.MAX_TEXT, GroupChatServiceImpl) */
+export const MAX_MESSAGE = 2000
+export const MAX_NOTE = 60
+export const MAX_GROUP_TITLE = 80
+export const MAX_GROUP_MEMBERS = 50
+
+/** Chat reactions offered in the picker (the backend accepts the seven Zolie emoji). */
+export const CHAT_REACTIONS = ["💜", "😂", "😍", "😮", "🙏", "🔥", "👏"] as const
+
+/** Link format another area can use to open (or create) a 1:1 chat: `/messages/new?user=<userId>` */
+export const chatWithHref = (userId: string) => `/messages/new?user=${encodeURIComponent(userId)}`
+
+// ── Conversations ──────────────────────────────────────────────────
+
+export function conversationTitle(c: ConversationResponse): string {
+  if (c.type === "group") return c.title?.trim() || "Group"
+  return c.otherUser?.displayName ?? "Zolie user"
+}
+
+export function conversationAvatar(c: ConversationResponse): string | null {
+  return c.type === "group" ? c.avatarUrl : (c.otherUser?.avatarUrl ?? null)
+}
+
+/** Which folders a conversation belongs to (mirrors ConversationRepository.findForUser). */
+export function foldersFor(c: ConversationResponse): ConversationFolder[] {
+  if (c.isRequest) return c.type === "dating" ? ["requests", "dating"] : ["requests"]
+  const out: ConversationFolder[] = []
+  if (c.type === "dating") out.push("dating")
+  else out.push("inbox")
+  if (c.unreadCount > 0 && c.type !== "dating") out.push("unread")
+  return out
+}
+
+/** Sort time used by the API (lastMessageAt ?? createdAt) */
+export const sortTime = (c: ConversationResponse) => Date.parse(c.lastMessageAt ?? c.createdAt)
+
+/** Insert or replace a conversation and keep the list ordered newest first. */
+export function upsertConversation(items: ConversationResponse[], c: ConversationResponse): ConversationResponse[] {
+  const rest = items.filter((x) => x.id !== c.id)
+  const t = sortTime(c)
+  const at = rest.findIndex((x) => sortTime(x) <= t)
+  return at === -1 ? [...rest, c] : [...rest.slice(0, at), c, ...rest.slice(at)]
+}
+
+export function removeConversation(items: ConversationResponse[], id: string) {
+  return items.some((x) => x.id === id) ? items.filter((x) => x.id !== id) : items
+}
+
+/** Apply a new message to a conversation row (preview, time, unread count). */
+export function withMessage(
+  c: ConversationResponse,
+  m: MessageResponse,
+  { meId, open }: { meId: string | undefined; open: boolean },
+): ConversationResponse {
+  if (c.lastMessage?.id === m.id) return { ...c, lastMessage: m }
+  if (c.lastMessage && Date.parse(c.lastMessage.createdAt) > Date.parse(m.createdAt)) return c
+  const fromOther = m.senderId !== meId && m.type !== "system"
+  return {
+    ...c,
+    lastMessage: m,
+    lastMessageAt: m.createdAt,
+    unreadCount: open ? 0 : fromOther ? c.unreadCount + 1 : c.unreadCount,
+    // Replying to a request moves it to the inbox (ConversationServiceImpl.send sets INBOX)
+    isRequest: m.senderId === meId ? false : c.isRequest,
+  }
+}
+
+// ── Messages ───────────────────────────────────────────────────────
+
+/** Insert a message into a newest-first list, deduped by id and by clientMessageId. */
+export function upsertMessage(items: MessageResponse[], m: MessageResponse): MessageResponse[] {
+  const idx = items.findIndex((x) => x.id === m.id || (!!m.clientMessageId && x.clientMessageId === m.clientMessageId))
+  if (idx >= 0) {
+    const next = items.slice()
+    next[idx] = m
+    return next
+  }
+  const t = Date.parse(m.createdAt)
+  const at = items.findIndex((x) => Date.parse(x.createdAt) <= t)
+  return at === -1 ? [...items, m] : [...items.slice(0, at), m, ...items.slice(at)]
+}
+
+export function applyReaction(m: MessageResponse, userId: string, emoji: string | null): MessageResponse {
+  const reactions = m.reactions.filter((r) => r.userId !== userId)
+  if (emoji) reactions.push({ userId, emoji })
+  return { ...m, reactions }
+}
+
+export function applyReactionEvent(items: MessageResponse[], e: MessageReactionEventResponse) {
+  return items.map((m) => (m.id === e.messageId ? applyReaction(m, e.userId, e.emoji) : m))
+}
+
+/** Grouped reactions for display: [{emoji, count, mine}] most used first. */
+export function groupReactions(m: MessageResponse, meId: string | undefined) {
+  const map = new Map<string, { emoji: string; count: number; mine: boolean }>()
+  for (const r of m.reactions) {
+    const g = map.get(r.emoji) ?? { emoji: r.emoji, count: 0, mine: false }
+    g.count++
+    if (r.userId === meId) g.mine = true
+    map.set(r.emoji, g)
+  }
+  return [...map.values()].sort((a, b) => b.count - a.count)
+}
+
+/** Short preview of a message for the inbox row (the API sends only type + text). */
+export function previewText(m: MessageResponse | null, meId: string | undefined, isGroup: boolean): Copy {
+  if (!m) return { en: "Say hi 👋", km: "និយាយសួស្តី 👋" }
+  const mine = m.senderId === meId
+  const other = isGroup && m.sender ? firstName(m.sender.displayName) : null
+  const who: Copy | null = mine ? { en: "You: ", km: "អ្នក៖ " } : other ? { en: `${other}: `, km: `${other}៖ ` } : null
+  const prefix = (c: Copy): Copy => (who ? { en: who.en + c.en, km: who.km + c.km } : c)
+  switch (m.type) {
+    case "text":
+    case "intro":
+      return prefix({ en: m.text ?? "", km: m.text ?? "" })
+    case "image":
+      return prefix({ en: "Sent a photo", km: "បានផ្ញើរូបថត" })
+    case "voice":
+      return prefix({ en: "Voice message", km: "សារជាសំឡេង" })
+    case "shared_post":
+      return prefix({ en: "Shared a post", km: "បានចែករំលែកការបង្ហោះ" })
+    case "shared_reel":
+      return prefix({ en: "Shared a clip", km: "បានចែករំលែកក្លីប" })
+    case "story_reply":
+      return prefix({ en: `Replied to a story: ${m.text ?? ""}`, km: `បានឆ្លើយតបរឿង៖ ${m.text ?? ""}` })
+    case "system":
+      return systemText(m, meId)
+  }
+}
+
+export const firstName = (name: string) => name.split(" ")[0] || name
+
+/** System messages are stored in English ("created the group", "renamed the group to X", "added @a, @b"). */
+export function systemText(m: MessageResponse, meId: string | undefined): Copy {
+  const who =
+    m.senderId === meId
+      ? { en: "You", km: "អ្នក" }
+      : { en: m.sender?.displayName ?? "Someone", km: m.sender?.displayName ?? "នរណាម្នាក់" }
+  const text = m.text ?? ""
+  const renamed = /^renamed the group to (.+)$/.exec(text)
+  const added = /^added (.+)$/.exec(text)
+  const removed = /^removed (.+)$/.exec(text)
+  if (text === "created the group") return { en: `${who.en} created the group`, km: `${who.km} បានបង្កើតក្រុម` }
+  if (text === "left the group") return { en: `${who.en} left the group`, km: `${who.km} បានចាកចេញពីក្រុម` }
+  if (renamed)
+    return { en: `${who.en} renamed the group to ${renamed[1]}`, km: `${who.km} បានប្តូរឈ្មោះក្រុមទៅ ${renamed[1]}` }
+  if (added) return { en: `${who.en} added ${added[1]}`, km: `${who.km} បានបន្ថែម ${added[1]}` }
+  if (removed) return { en: `${who.en} removed ${removed[1]}`, km: `${who.km} បានដក ${removed[1]}` }
+  return { en: `${who.en} ${text}`, km: `${who.km} ${text}` }
+}
+
+/** Calendar day in Cambodia time (same clock as src/lib/format), e.g. "2026-12-17" */
+export function dayKey(iso: string) {
+  return new Date(Date.parse(iso) + 7 * 3_600_000).toISOString().slice(0, 10)
+}
+
+/** Day separator: "Today" / "Yesterday", else the shared localized "Sat 19 Dec" / "សៅរ៍ ១៩ ធ្នូ". */
+export function dayLabel(iso: string, locale: Locale, now = Date.now()): string {
+  const day = dayKey(iso)
+  if (day === dayKey(new Date(now).toISOString())) return locale === "km" ? "ថ្ងៃនេះ" : "Today"
+  if (day === dayKey(new Date(now - 86_400_000).toISOString())) return locale === "km" ? "ម្សិលមិញ" : "Yesterday"
+  return formatDayLabel(iso, locale)
+}
+
+/** Two messages are in the same visual group (same sender, < 5 min apart). */
+export function sameRun(a: MessageResponse | undefined, b: MessageResponse | undefined) {
+  if (!a || !b || a.type === "system" || b.type === "system") return false
+  return a.senderId === b.senderId && Math.abs(Date.parse(a.createdAt) - Date.parse(b.createdAt)) < 5 * 60_000
+}
+
+/** The newest message of mine that `readUpTo` covers — where "Seen" goes. */
+export function lastSeenMessageId(
+  newestFirst: MessageResponse[],
+  meId: string | undefined,
+  readUpTo: string | undefined,
+): string | null {
+  if (!readUpTo) return null
+  const t = Date.parse(readUpTo)
+  const m = newestFirst.find((x) => x.senderId === meId && x.type !== "system" && Date.parse(x.createdAt) <= t)
+  return m?.id ?? null
+}
+
+// ── Cursor-page cache edits (useSWRInfinite data) ──────────────────
+
+/** Apply an edit to the flattened items of cached pages, keeping page sizes (same as useCursorList.update). */
+export function editPages<T>(pages: CursorPage<T>[] | undefined, fn: (items: T[]) => T[]) {
+  if (!pages) return pages
+  const flat = fn(pages.flatMap((p) => p.items))
+  let offset = 0
+  return pages.map((p, i) => {
+    const n = i === pages.length - 1 ? flat.length - offset : p.items.length
+    const slice = flat.slice(offset, offset + n)
+    offset += n
+    return { ...p, items: slice }
+  })
+}

@@ -1,122 +1,540 @@
 "use client"
 
-import { useState } from "react"
-import Image from "next/image"
-import { Pause, Play, SquarePlay } from "lucide-react"
-import { cn } from "@/lib/utils"
+/**
+ * One chat message, rendered from MessageResponse (text, intro, story reply, image, voice,
+ * shared post / clip, system). Pops in when it appears; reactions + statuses below it.
+ * Kept exported as ChatBubble (the landing page uses it).
+ */
+import { useEffect, useRef, useState } from "react"
+import Link from "next/link"
+import { AlertCircle, Heart, Loader2, Pause, Play, RotateCcw, SmilePlus, SquarePlay } from "lucide-react"
 
+import { RemoteImage } from "@/components/shared/remote-image"
+import { UserAvatar } from "@/components/shared/user-avatar"
+import { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
+import { Skeleton } from "@/components/ui/skeleton"
+import { api } from "@/lib/api"
+import { useApi } from "@/lib/api/hooks"
+import { keys } from "@/lib/api/keys"
 import { bubbleTime, duration, hasKhmer } from "@/lib/format"
+import { useLocale } from "@/lib/i18n/locale"
+import { cn } from "@/lib/utils"
 import type { MessageResponse } from "@/types/api"
 
-const WAVE = [0.4, 0.7, 1, 0.6, 0.9, 0.5, 0.8, 1, 0.45, 0.7, 0.55, 0.9, 0.6, 0.35, 0.75, 0.5, 0.65, 0.4]
+import { CHAT_REACTIONS, groupReactions } from "./chat-utils"
 
-/** One chat message (Figma: Chat bubble — Text, Image, Voice, Shared post, Shared clip). */
+export type BubbleStatus = "sending" | "failed" | "sent" | "seen" | null
+
 export function ChatBubble({
   message,
   mine,
   showMeta = true,
   className,
+  meId,
+  status = null,
+  seenLabel,
+  progress,
+  localUrl,
+  onRetry,
+  onReact,
+  onExpired,
+  animate = false,
 }: {
   message: MessageResponse
   mine: boolean
   showMeta?: boolean
   className?: string
+  meId?: string
+  status?: BubbleStatus
+  /** e.g. "Seen" / "Seen by 3" */
+  seenLabel?: string
+  /** 0..1 upload progress for an optimistic photo / voice note */
+  progress?: number
+  /** Local object URL shown before the upload finished */
+  localUrl?: string
+  onRetry?: () => void
+  /** Toggle my reaction (null = remove) */
+  onReact?: (emoji: string | null) => void
+  onExpired?: () => void
+  animate?: boolean
 }) {
-  const [playing, setPlaying] = useState(false)
-  const km = message.text ? hasKhmer(message.text) : false
+  const { t, locale } = useLocale()
+  const text = message.text ?? ""
+  const km = hasKhmer(text)
+  const myReaction = message.reactions.find((r) => r.userId === meId)?.emoji ?? null
+  const groups = groupReactions(message, meId)
+  const canReact = !!onReact && status !== "sending" && status !== "failed"
+
   const base = cn(
-    "max-w-[min(420px,80%)] rounded-[20px]",
+    "max-w-full rounded-[20px]",
     mine
       ? "rounded-br-[6px] bg-bubble-sent text-bubble-on-sent"
       : "rounded-bl-[6px] border border-line bg-bubble-received text-bubble-on-received",
   )
+  const textEl = text && (
+    <p
+      lang={km ? "km" : undefined}
+      className={cn("px-3.5 py-2.5 break-words whitespace-pre-wrap", km ? "font-khmer text-km-body" : "text-body-m")}
+    >
+      {text}
+    </p>
+  )
+
   let body: React.ReactNode
   switch (message.type) {
-    case "IMAGE":
+    case "image":
       body = (
-        <div
-          className={cn(
-            "relative aspect-[4/5] w-[240px] overflow-hidden rounded-[20px] border-[3px]",
-            mine ? "rounded-br-[6px] border-bubble-sent" : "rounded-bl-[6px] border-line",
-          )}
-        >
-          <Image src={message.mediaUrl!} alt="Shared photo" fill sizes="240px" className="object-cover" />
-        </div>
+        <ImageBody
+          url={localUrl ?? message.media?.url ?? null}
+          width={message.media?.width}
+          height={message.media?.height}
+          mine={mine}
+          progress={status === "sending" ? progress : undefined}
+          onExpired={localUrl ? undefined : onExpired}
+          alt={t({ en: "Photo", km: "រូបថត" })}
+        />
       )
       break
-    case "VOICE":
+    case "voice":
       body = (
-        <div className={cn(base, "flex items-center gap-2.5 py-2 pr-4 pl-2")}>
-          <button
-            type="button"
-            aria-label={playing ? "Pause voice message" : "Play voice message"}
-            onClick={() => setPlaying((p) => !p)}
-            className={cn(
-              "flex size-8 items-center justify-center rounded-full outline-none focus-visible:shadow-focus",
-              mine ? "bg-white text-brand" : "bg-primary text-white",
-            )}
-          >
-            {playing ? <Pause className="size-3.5 fill-current" /> : <Play className="ml-0.5 size-3.5 fill-current" />}
-          </button>
-          <span className="flex h-6 items-center gap-[2px]" aria-hidden="true">
-            {WAVE.map((h, i) => (
-              <span
-                key={i}
-                className={cn(
-                  "w-[2.5px] rounded-full",
-                  i < 6 ? (mine ? "bg-white" : "bg-foreground") : mine ? "bg-white/50" : "bg-line-strong/50",
-                )}
-                style={{ height: `${h * 100}%` }}
-              />
-            ))}
+        <VoiceBody
+          url={localUrl ?? message.media?.url ?? null}
+          durationMs={message.media?.durationMs ?? null}
+          mine={mine}
+          className={base}
+          onExpired={localUrl ? undefined : onExpired}
+        />
+      )
+      break
+    case "shared_post":
+      body = message.sharedPostId ? <SharedPost id={message.sharedPostId} /> : null
+      break
+    case "shared_reel":
+      body = message.sharedReelId ? <SharedReel id={message.sharedReelId} /> : null
+      break
+    case "story_reply":
+      body = (
+        <div className={cn("flex flex-col", mine ? "items-end" : "items-start")}>
+          <span className="mb-1 px-1 text-caption text-faint">
+            {mine
+              ? t({ en: "You replied to their story", km: "អ្នកបានឆ្លើយតបរឿងរបស់គេ" })
+              : t({ en: "Replied to your story", km: "បានឆ្លើយតបរឿងរបស់អ្នក" })}
           </span>
-          <span className="text-label-s tabular-nums">{duration(message.durationMs ?? 0)}</span>
+          <div className={cn(base, mine ? "border-r-4 border-white/40" : "border-l-4 border-l-primary")}>{textEl}</div>
         </div>
       )
       break
-    case "SHARED_POST":
-    case "SHARED_CLIP":
+    case "intro":
       body = (
-        <div className="w-[272px] overflow-hidden rounded-[20px] border border-line bg-surface p-1.5 text-foreground">
-          <p className="flex items-center gap-2 px-2 py-2 text-label-m">
-            <span className="relative size-6 overflow-hidden rounded-full bg-subtle">
-              <Image src="/images/avatars/dara.webp" alt="" fill sizes="48px" className="object-cover" />
-            </span>
-            {message.text}
-            {message.type === "SHARED_CLIP" && <SquarePlay className="ml-auto size-4 text-brand-text" />}
-          </p>
-          <div className="relative aspect-[258/180] overflow-hidden rounded-[14px]">
-            <Image src={message.mediaUrl!} alt="" fill sizes="272px" className="object-cover" />
-          </div>
-          <p
-            lang={message.sharedTitle && hasKhmer(message.sharedTitle) ? "km" : undefined}
-            className="truncate px-2 py-2 font-khmer text-km-small"
-          >
-            {message.sharedTitle}
-          </p>
+        <div className="max-w-full rounded-[20px] border border-pink/40 bg-pink/10 text-foreground">
+          <span className="flex items-center gap-1.5 px-3.5 pt-2.5 text-label-s text-pink">
+            <Heart className="size-3.5 fill-current" /> {t({ en: "Sneh intro", km: "ការណែនាំខ្លួនស្នេហ៍" })}
+          </span>
+          {textEl}
         </div>
       )
       break
-    default:
-      body = (
-        <p
-          lang={km ? "km" : undefined}
-          className={cn(base, "px-3.5 py-2.5 whitespace-pre-wrap", km ? "font-khmer text-km-body" : "text-body-m")}
-        >
-          {message.text}
+    case "system":
+      return (
+        <p className="self-center rounded-full bg-subtle px-3 py-1 text-center text-caption text-muted-foreground">
+          {text}
         </p>
       )
+    default:
+      body = <div className={base}>{textEl}</div>
   }
+
   return (
-    <div className={cn("flex flex-col gap-1", mine ? "items-end" : "items-start", className)}>
-      {body}
-      {showMeta && (
-        <span className="px-1 text-caption text-faint">
-          <time dateTime={message.createdAt}>{bubbleTime(message.createdAt)}</time>
-          {mine && message.status === "SEEN" && " · Seen"}
-          {mine && message.status === "SENDING" && " · Sending…"}
+    <div
+      className={cn(
+        "group/bubble flex max-w-[min(440px,82%)] flex-col gap-1",
+        mine ? "items-end self-end" : "items-start",
+        animate && "animate-bubble-in",
+        mine ? "origin-bottom-right" : "origin-bottom-left",
+        className,
+      )}
+    >
+      <ReactPicker enabled={canReact} mine={mine} current={myReaction} onPick={(e) => onReact?.(e)}>
+        <div
+          className={cn(
+            "min-w-0 select-none [-webkit-touch-callout:none] md:select-auto",
+            status === "sending" && "opacity-80",
+            status === "failed" && "opacity-60",
+          )}
+          onDoubleClick={canReact ? () => onReact?.(myReaction === "💜" ? null : "💜") : undefined}
+        >
+          {body}
+        </div>
+      </ReactPicker>
+
+      {groups.length > 0 && (
+        <div className={cn("-mt-2.5 flex gap-1 px-2", mine ? "justify-end" : "justify-start")}>
+          {groups.map((g) => (
+            <button
+              key={g.emoji}
+              type="button"
+              disabled={!onReact}
+              onClick={() => onReact?.(g.mine ? null : g.emoji)}
+              aria-pressed={g.mine}
+              aria-label={`${g.emoji} ${g.count}`}
+              className={cn(
+                "flex h-6 press animate-pop items-center gap-0.5 rounded-full border bg-surface px-1.5 text-[13px] shadow-xs outline-none focus-visible:shadow-focus",
+                g.mine ? "border-primary" : "border-line",
+              )}
+            >
+              {g.emoji}
+              {g.count > 1 && <span className="text-label-s text-muted-foreground tabular-nums">{g.count}</span>}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {(showMeta || status === "failed" || status === "sending" || seenLabel) && (
+        <span className="flex items-center gap-1 px-1 text-caption text-faint">
+          {showMeta && <time dateTime={message.createdAt}>{bubbleTime(message.createdAt, locale)}</time>}
+          {status === "sending" && (
+            <span className="flex animate-fade-in items-center gap-1">
+              · <Loader2 className="size-3 animate-spin" /> {t({ en: "Sending…", km: "កំពុងផ្ញើ…" })}
+            </span>
+          )}
+          {status === "failed" && (
+            <span className="flex animate-fade-in items-center gap-1 text-danger">
+              <AlertCircle className="size-3.5" /> {t({ en: "Not sent", km: "មិនបានផ្ញើ" })}
+              {onRetry && (
+                <button
+                  type="button"
+                  onClick={onRetry}
+                  className="ml-1 flex items-center gap-1 rounded-full px-1.5 font-semibold text-brand-text outline-none hover:underline focus-visible:shadow-focus"
+                >
+                  <RotateCcw className="size-3" /> {t({ en: "Retry", km: "ព្យាយាមម្តងទៀត" })}
+                </button>
+              )}
+            </span>
+          )}
+          {status === "sent" && !seenLabel && (
+            <span className="animate-fade-in">· {t({ en: "Sent", km: "បានផ្ញើ" })}</span>
+          )}
+          {seenLabel && <span className="animate-fade-in font-medium text-brand-text">· {seenLabel}</span>}
         </span>
       )}
     </div>
+  )
+}
+
+/**
+ * Reaction picker anchored to the bubble row. Mouse / keyboard: a smiley button that appears on
+ * hover or focus (hover-capable devices only). Touch: long-press the bubble (no always-visible button).
+ */
+function ReactPicker({
+  enabled,
+  mine,
+  current,
+  onPick,
+  children,
+}: {
+  enabled: boolean
+  mine: boolean
+  current: string | null
+  onPick: (emoji: string | null) => void
+  children: React.ReactNode
+}) {
+  const { t } = useLocale()
+  const [open, setOpen] = useState(false)
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const cancel = () => clearTimeout(timer.current)
+  const longPress: React.HTMLAttributes<HTMLDivElement> = enabled
+    ? {
+        onPointerDown: (e) => {
+          if (e.pointerType !== "touch") return
+          cancel()
+          timer.current = setTimeout(() => {
+            navigator.vibrate?.(10)
+            setOpen(true)
+          }, 450)
+        },
+        onPointerUp: cancel,
+        onPointerMove: cancel,
+        onPointerCancel: cancel,
+        onContextMenu: (e) => {
+          // long-press on touch opens our picker instead of the system menu
+          if (window.matchMedia("(hover: none)").matches) e.preventDefault()
+        },
+      }
+    : {}
+  const row = (
+    <div className={cn("relative flex max-w-full items-center gap-1", mine && "flex-row-reverse")}>
+      <div className="min-w-0 select-none [-webkit-touch-callout:none] md:select-auto" {...longPress}>
+        {children}
+      </div>
+      {enabled && (
+        <PopoverTrigger asChild>
+          <button
+            type="button"
+            aria-label={t({ en: "React", km: "ប្រតិកម្ម" })}
+            className="flex size-8 shrink-0 items-center justify-center rounded-full text-muted-foreground opacity-0 transition-opacity duration-micro outline-none group-hover/bubble:opacity-100 hover:bg-subtle focus-visible:opacity-100 focus-visible:shadow-focus aria-expanded:opacity-100 [@media(hover:none)]:hidden"
+          >
+            <SmilePlus className="size-4" />
+          </button>
+        </PopoverTrigger>
+      )}
+    </div>
+  )
+  if (!enabled) return row
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverAnchor asChild>{row}</PopoverAnchor>
+      <PopoverContent side="top" align={mine ? "end" : "start"} className="w-auto rounded-full p-1">
+        <div className="flex gap-0.5" role="group" aria-label={t({ en: "Reactions", km: "ប្រតិកម្ម" })}>
+          {CHAT_REACTIONS.map((e, i) => (
+            <button
+              key={e}
+              type="button"
+              aria-pressed={current === e}
+              onClick={() => {
+                onPick(current === e ? null : e)
+                setOpen(false)
+              }}
+              style={{ "--i": i } as React.CSSProperties}
+              className={cn(
+                "flex size-10 press animate-scale-in items-center justify-center rounded-full text-[22px] outline-none stagger hover:scale-110 hover:bg-subtle focus-visible:shadow-focus",
+                current === e && "bg-brand-soft",
+              )}
+            >
+              {e}
+            </button>
+          ))}
+        </div>
+      </PopoverContent>
+    </Popover>
+  )
+}
+
+function ImageBody({
+  url,
+  width,
+  height,
+  mine,
+  progress,
+  onExpired,
+  alt,
+}: {
+  url: string | null
+  width?: number | null
+  height?: number | null
+  mine: boolean
+  progress?: number
+  onExpired?: () => void
+  alt: string
+}) {
+  const ratio = width && height ? Math.min(Math.max(width / height, 0.6), 1.8) : 0.8
+  return (
+    <div
+      className={cn(
+        "relative w-[240px] max-w-full overflow-hidden rounded-[20px] border-[3px] bg-subtle",
+        mine ? "rounded-br-[6px] border-bubble-sent" : "rounded-bl-[6px] border-line",
+      )}
+      style={{ aspectRatio: ratio }}
+    >
+      {url?.startsWith("blob:") ? (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img src={url} alt={alt} className="absolute inset-0 size-full object-cover" />
+      ) : (
+        <RemoteImage src={url} alt={alt} fill sizes="240px" className="object-cover" onExpired={onExpired} priority />
+      )}
+      {progress !== undefined && (
+        <span className="absolute inset-x-3 bottom-3 h-1.5 overflow-hidden rounded-full bg-black/30">
+          <span
+            className="block h-full origin-left rounded-full bg-white transition-transform duration-standard"
+            style={{ transform: `scaleX(${Math.max(0.05, progress)})` }}
+          />
+        </span>
+      )}
+    </div>
+  )
+}
+
+function VoiceBody({
+  url,
+  durationMs,
+  mine,
+  className,
+  onExpired,
+}: {
+  url: string | null
+  durationMs: number | null
+  mine: boolean
+  className: string
+  onExpired?: () => void
+}) {
+  const { t } = useLocale()
+  const audio = useRef<HTMLAudioElement>(null)
+  const [playing, setPlaying] = useState(false)
+  const [pos, setPos] = useState(0)
+  const [total, setTotal] = useState(durationMs ?? 0)
+
+  useEffect(() => {
+    const a = audio.current
+    if (!a) return
+    const tick = () => setPos(a.currentTime * 1000)
+    const meta = () => Number.isFinite(a.duration) && setTotal(a.duration * 1000)
+    const end = () => {
+      setPlaying(false)
+      setPos(0)
+    }
+    a.addEventListener("timeupdate", tick)
+    a.addEventListener("loadedmetadata", meta)
+    a.addEventListener("ended", end)
+    return () => {
+      a.removeEventListener("timeupdate", tick)
+      a.removeEventListener("loadedmetadata", meta)
+      a.removeEventListener("ended", end)
+    }
+  }, [])
+
+  function toggle() {
+    const a = audio.current
+    if (!a || !url) return
+    if (a.paused) {
+      void a.play().then(
+        () => setPlaying(true),
+        () => setPlaying(false),
+      )
+    } else {
+      a.pause()
+      setPlaying(false)
+    }
+  }
+
+  const fraction = total ? Math.min(1, pos / total) : 0
+  return (
+    <div className={cn(className, "flex w-[220px] items-center gap-2.5 py-2 pr-4 pl-2")}>
+      <audio ref={audio} src={url ?? undefined} preload="metadata" onError={onExpired} />
+      <button
+        type="button"
+        onClick={toggle}
+        disabled={!url}
+        aria-label={
+          playing
+            ? t({ en: "Pause voice message", km: "ផ្អាកសារសំឡេង" })
+            : t({ en: "Play voice message", km: "ចាក់សារសំឡេង" })
+        }
+        className={cn(
+          "flex size-8 shrink-0 press items-center justify-center rounded-full outline-none focus-visible:shadow-focus",
+          mine ? "bg-white text-brand" : "bg-primary text-white",
+        )}
+      >
+        {playing ? <Pause className="size-3.5 fill-current" /> : <Play className="ml-0.5 size-3.5 fill-current" />}
+      </button>
+      <span
+        className={cn("relative h-1.5 flex-1 overflow-hidden rounded-full", mine ? "bg-white/35" : "bg-line-strong/40")}
+      >
+        <span
+          className={cn("absolute inset-0 origin-left rounded-full", mine ? "bg-white" : "bg-primary")}
+          style={{ transform: `scaleX(${fraction})` }}
+        />
+      </span>
+      <span className="text-label-s tabular-nums">{duration(playing || pos ? pos : total)}</span>
+    </div>
+  )
+}
+
+function SharedCard({
+  href,
+  author,
+  thumb,
+  caption,
+  clip,
+  loading,
+  missing,
+}: {
+  href: string
+  author?: { displayName: string; avatarUrl: string | null }
+  thumb?: string | null
+  caption?: string | null
+  clip?: boolean
+  loading?: boolean
+  missing?: boolean
+}) {
+  const { t } = useLocale()
+  if (loading) {
+    return (
+      <div className="w-[260px] rounded-[20px] border border-line bg-surface p-1.5">
+        <div className="flex items-center gap-2 px-2 py-2">
+          <Skeleton className="size-6 rounded-full" />
+          <Skeleton className="h-3 w-24 rounded-full" />
+        </div>
+        <Skeleton className="aspect-[258/180] w-full rounded-[14px]" />
+      </div>
+    )
+  }
+  if (missing) {
+    return (
+      <p className="rounded-[20px] border border-dashed border-line px-4 py-3 text-body-s text-faint">
+        {clip
+          ? t({ en: "This clip isn’t available", km: "ក្លីបនេះមិនមានទេ" })
+          : t({ en: "This post isn’t available", km: "ការបង្ហោះនេះមិនមានទេ" })}
+      </p>
+    )
+  }
+  const km = caption ? hasKhmer(caption) : false
+  return (
+    <Link
+      href={href}
+      className="block w-[260px] overflow-hidden rounded-[20px] border border-line bg-surface p-1.5 text-foreground outline-none hover:bg-hover focus-visible:shadow-focus"
+    >
+      <span className="flex items-center gap-2 px-2 py-2 text-label-m">
+        <UserAvatar src={author?.avatarUrl} alt="" size={24} />
+        <span className="truncate">{author?.displayName}</span>
+        {clip && <SquarePlay className="ml-auto size-4 shrink-0 text-brand-text" />}
+      </span>
+      {thumb ? (
+        <span
+          className={cn(
+            "relative block overflow-hidden rounded-[14px] bg-subtle",
+            clip ? "aspect-[9/12]" : "aspect-[258/180]",
+          )}
+        >
+          <RemoteImage src={thumb} alt="" fill sizes="260px" className="object-cover" />
+        </span>
+      ) : null}
+      {caption && (
+        <span
+          lang={km ? "km" : undefined}
+          className={cn("line-clamp-2 px-2 py-2", km ? "font-khmer text-km-small" : "text-body-s")}
+        >
+          {caption}
+        </span>
+      )}
+    </Link>
+  )
+}
+
+function SharedPost({ id }: { id: string }) {
+  const { data, error, isLoading } = useApi(keys.post(id), () => api.posts.get(id))
+  const image = data?.media.find((m) => m.kind === "image")
+  return (
+    <SharedCard
+      href={`/post/${id}`}
+      loading={isLoading}
+      missing={!!error && !data}
+      author={data?.author}
+      thumb={image?.url ?? null}
+      caption={data?.caption}
+    />
+  )
+}
+
+function SharedReel({ id }: { id: string }) {
+  const { data, error, isLoading } = useApi(keys.reel(id), () => api.reels.get(id))
+  return (
+    <SharedCard
+      clip
+      href={`/clips?id=${id}`}
+      loading={isLoading}
+      missing={!!error && !data}
+      author={data?.author}
+      thumb={data?.thumbnailUrl}
+      caption={data?.caption}
+    />
   )
 }
