@@ -1,19 +1,30 @@
 "use client"
 
-import { useCallback, useEffect, useState } from "react"
-import Image from "next/image"
+/**
+ * Full-screen story viewer (Figma: Story viewer · Desktop / Mobile).
+ * Data: rings (keys.storyRings) for the order + auto-advance; the person's id comes from their ring
+ * (or GET /users/{username} when they have no ring), then GET /users/{id}/stories (keys.userStories).
+ *   • progress bars · tap left/right · hold or Space to pause · ←/→ · Esc closes
+ *   • POST /stories/{id}/views when shown (ring turns grey once all are seen)
+ *   • own story: viewers, sticker answers, delete · others: reply, quick reactions, stickers, report
+ * Switching person updates the URL in place (no remount), so the next ring plays without a flash.
+ */
+import { useCallback, useEffect, useRef, useState, ViewTransition } from "react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
+import { useSWRConfig } from "swr"
 import {
   ChevronLeft,
   ChevronRight,
   Ellipsis,
   Eye,
-  MapPin,
+  Flag,
+  Loader2,
   Pause,
   Play,
   Send,
   Star,
+  Trash2,
   Volume2,
   VolumeX,
   X,
@@ -21,91 +32,266 @@ import {
 import { toast } from "sonner"
 
 import { LogoMark } from "@/components/brand/logo"
+import { prefetchStories, useStoryRings } from "@/components/feed/stories-strip"
+import { ReportDialog } from "@/components/report/report-flow"
+import { InlineError } from "@/components/shared/data-states"
 import { RelativeTime } from "@/components/shared/relative-time"
+import { RemoteImage } from "@/components/shared/remote-image"
 import { UserAvatar } from "@/components/shared/user-avatar"
-import { Sheet, SheetContent, SheetDescription, SheetTitle, SheetTrigger } from "@/components/ui/sheet"
+import { Button } from "@/components/ui/button"
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from "@/components/ui/dialog"
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
+import { api, errorMessage, hasCode } from "@/lib/api"
+import { prefetch, useApi } from "@/lib/api/hooks"
+import { keys } from "@/lib/api/keys"
+import { useMe } from "@/lib/auth/session"
+import { useLocale } from "@/lib/i18n/locale"
 import { cn } from "@/lib/utils"
-import { storyViewers } from "@/mocks/social"
-import type { StoryResponse } from "@/types/api"
+import type { StickerResponse, StoryResponse, StoryRingResponse, UserSummaryResponse } from "@/types/api"
 
-import { StorySticker } from "./story-sticker"
+import { StickerAnswersSheet, ViewersSheet } from "./story-sheets"
+import { StorySticker, type StickerView } from "./story-sticker"
+import {
+  adjacentRing,
+  firstUnseenIndex,
+  markStorySeen,
+  ringsAfterDelete,
+  ringsAfterSeen,
+  storyBackground,
+  storyDurationMs,
+  storyKind,
+} from "./story-utils"
 
-const DURATION = 6000
-const LOCATIONS: Record<string, string> = { "visal.rides": "Kampot", "dara.pp": "Siem Reap", "malis.m": "Koh Rong" }
+const QUICK_REACTIONS = ["😂", "😍", "🔥", "🙏"] as const
+const HOLD_MS = 180
 
-/** Full-screen story viewer (Figma: Story viewer · Desktop / Mobile). */
-export function StoryViewer({ stories, startIndex }: { stories: StoryResponse[]; startIndex: number }) {
+/** Position in the current person's stories; -1 = their last story (when stepping back into them). */
+type Pos = { user: string; i: number }
+
+export function StoryViewer({ username: initialUsername }: { username: string }) {
+  const { t, locale } = useLocale()
   const router = useRouter()
-  const [s, setS] = useState(startIndex)
-  const [i, setI] = useState(0)
-  const [paused, setPaused] = useState(false)
-  const [muted, setMuted] = useState(true)
-  const [reply, setReply] = useState("")
-  const story = stories[s]
-  const item = story.items[i]
-  const isMe = story.author.id === "u_sreypich"
+  const me = useMe()
+  const { mutate } = useSWRConfig()
+  const { rings } = useStoryRings()
 
-  const close = useCallback(() => router.push("/home"), [router])
-  const next = useCallback(() => {
-    if (i < story.items.length - 1) setI(i + 1)
-    else if (s < stories.length - 1) {
-      setS(s + 1)
-      setI(0)
-    } else close()
-  }, [i, s, story.items.length, stories.length, close])
-  const prev = useCallback(() => {
-    if (i > 0) setI(i - 1)
-    else if (s > 0) {
-      setS(s - 1)
-      setI(stories[s - 1].items.length - 1)
-    }
-  }, [i, s, stories])
+  const [username, setUsername] = useState(initialUsername)
+  const ring = rings?.find((r) => r.user.username === username)
+  const isMeUser = username === me.username
+  // No ring (e.g. a link from a profile or notification): resolve the id from the profile
+  const profile = useApi(!ring && !isMeUser ? keys.profile(username) : null, () => api.users.profile(username))
+  const userId = isMeUser ? me.id : (ring?.user.id ?? profile.data?.id ?? null)
+  const storiesKey = userId ? keys.userStories(userId) : null
+  const storiesRes = useApi(storiesKey, () => api.users.stories(userId as string))
+  const list = storiesRes.data
+  const person: UserSummaryResponse | null =
+    ring?.user ?? (isMeUser ? me : null) ?? list?.[0]?.author ?? (profile.data ? { ...profile.data } : null)
+
+  // Start at the first unseen story — decided once per person, so marking seen doesn't move us
+  const [pos, setPos] = useState<Pos | null>(null)
+  if (list && list.length > 0 && (!pos || pos.user !== username)) {
+    setPos({ user: username, i: firstUnseenIndex(list) })
+  }
+  const rawIndex = pos?.user === username ? pos.i : 0
+  const index = list && list.length > 0 ? (rawIndex < 0 ? list.length - 1 : Math.min(rawIndex, list.length - 1)) : 0
+  const story: StoryResponse | null = list?.[index] ?? null
+
+  // ── pause sources ──
+  const [manualPause, setManualPause] = useState(false)
+  const [held, setHeld] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [sheet, setSheet] = useState<"viewers" | "delete" | "report" | null>(null)
+  const [answersFor, setAnswersFor] = useState<StickerResponse | null>(null)
+  const [menuOpen, setMenuOpen] = useState(false)
+  const [hidden, setHidden] = useState(false)
+  const paused = manualPause || held || busy || !!sheet || !!answersFor || menuOpen || hidden
+  const [muted, setMuted] = useState(true)
 
   useEffect(() => {
-    if (paused) return
-    const t = setTimeout(next, DURATION)
-    return () => clearTimeout(t)
-  }, [paused, next, s, i])
+    const onVis = () => setHidden(document.visibilityState === "hidden")
+    document.addEventListener("visibilitychange", onVis)
+    return () => document.removeEventListener("visibilitychange", onVis)
+  }, [])
 
+  // ── navigation ──
+  const close = useCallback(() => {
+    if (window.history.length > 1) router.back()
+    else router.push("/home")
+  }, [router])
+
+  const showPerson = useCallback(
+    (r: StoryRingResponse | null, at: number) => {
+      if (!r) return close()
+      setUsername(r.user.username)
+      setPos({ user: r.user.username, i: at })
+      window.history.replaceState(null, "", `/stories/${encodeURIComponent(r.user.username)}`)
+    },
+    [close],
+  )
+
+  const next = useCallback(() => {
+    if (!list) return
+    if (index < list.length - 1) setPos({ user: username, i: index + 1 })
+    else showPerson(adjacentRing(rings ?? [], userId, 1), 0)
+  }, [list, index, username, rings, userId, showPerson])
+
+  const prev = useCallback(() => {
+    if (index > 0) setPos({ user: username, i: index - 1 })
+    else {
+      const p = adjacentRing(rings ?? [], userId, -1)
+      if (p) showPerson(p, -1)
+    }
+  }, [index, username, rings, userId, showPerson])
+
+  // Warm the next person's stories so auto-advance is instant
+  const nextRing = adjacentRing(rings ?? [], userId, 1)
+  const prevRing = adjacentRing(rings ?? [], userId, -1)
+  useEffect(() => {
+    if (nextRing) prefetchStories(nextRing.user.id)
+  }, [nextRing])
+
+  // An empty person (stories expired meanwhile): move on
+  const emptyList = !!list && list.length === 0
+  useEffect(() => {
+    if (!emptyList) return
+    const id = setTimeout(() => showPerson(nextRing, 0), 1200)
+    return () => clearTimeout(id)
+  }, [emptyList, nextRing, showPerson])
+
+  // ── timer for photo / text / shared-post stories (videos advance on `ended`) ──
+  const kind = story ? storyKind(story) : null
+  const duration = story ? storyDurationMs(story) : 0
+  const elapsed = useRef(0)
+  const storyId = story?.id ?? null
+  useEffect(() => {
+    elapsed.current = 0
+  }, [storyId])
+  useEffect(() => {
+    if (!storyId || paused || kind === "video") return
+    const started = performance.now()
+    const timer = setTimeout(next, Math.max(0, duration - elapsed.current))
+    return () => {
+      clearTimeout(timer)
+      elapsed.current += performance.now() - started
+    }
+  }, [storyId, paused, kind, duration, next])
+
+  // ── seen ──
+  const seenSent = useRef(new Set<string>())
+  useEffect(() => {
+    if (!story || story.isMine || story.seen || !userId || seenSent.current.has(story.id)) return
+    seenSent.current.add(story.id)
+    const id = story.id
+    void mutate<StoryResponse[]>(keys.userStories(userId), (all) => (all ? markStorySeen(all, id) : all), {
+      revalidate: false,
+    })
+    void mutate<StoryRingResponse[]>(
+      keys.storyRings,
+      (all) => (all && list ? ringsAfterSeen(all, userId, markStorySeen(list, id)) : all),
+      { revalidate: false },
+    )
+    api.stories.markSeen(id).catch(() => seenSent.current.delete(id))
+  }, [story, userId, list, mutate])
+
+  // Preload the next photo
+  const upcoming = list?.[index + 1]
+  useEffect(() => {
+    const url = upcoming?.media?.kind === "image" ? upcoming.media.url : null
+    if (url) new Image().src = url
+  }, [upcoming])
+
+  // ── keyboard ──
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if ((e.target as HTMLElement).closest("input,textarea")) return
+      const el = e.target as HTMLElement
+      // Esc in the reply box leaves the box first; a second Esc closes the viewer
+      if (e.key === "Escape" && el.matches("input, textarea")) return el.blur()
+      if (el.closest("input, textarea, [contenteditable], [role=dialog], [role=menu]")) return
       if (e.key === "ArrowRight") next()
-      if (e.key === "ArrowLeft") prev()
-      if (e.key === "Escape") close()
-      if (e.key === " ") {
+      else if (e.key === "ArrowLeft") prev()
+      else if (e.key === "Escape") close()
+      else if (e.key === " ") {
         e.preventDefault()
-        setPaused((p) => !p)
+        setManualPause((p) => !p)
       }
     }
     window.addEventListener("keydown", onKey)
     return () => window.removeEventListener("keydown", onKey)
   }, [next, prev, close])
 
-  const side = (d: -1 | 1) => {
-    const other = stories[s + d]
-    if (!other) return <div className="hidden w-[220px] lg:block" />
-    return (
-      <button
-        type="button"
-        onClick={() => (setS(s + d), setI(0))}
-        className="relative hidden aspect-[220/392] w-[220px] overflow-hidden rounded-[20px] opacity-60 transition-opacity outline-none hover:opacity-90 focus-visible:shadow-focus lg:block"
-        aria-label={`${d < 0 ? "Previous" : "Next"}: ${other.author.username}’s story`}
-      >
-        <Image src={other.items[0].mediaUrl} alt="" fill sizes="220px" className="object-cover" />
-        <span className="absolute inset-0 flex flex-col items-center justify-center gap-1.5 bg-black/35 text-white">
-          <UserAvatar src={other.author.avatarUrl} alt="" size={56} ring={other.seen ? "seen" : "story"} />
-          <span className="text-label-m">{other.author.username}</span>
-          <span className="text-caption text-white/70">
-            <RelativeTime iso={other.items[0].createdAt} />
-          </span>
-        </span>
-      </button>
-    )
+  // ── tap / hold on the media ──
+  const holdTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const didHold = useRef(false)
+  function onPointerDown() {
+    didHold.current = false
+    holdTimer.current = setTimeout(() => {
+      didHold.current = true
+      setHeld(true)
+    }, HOLD_MS)
+  }
+  function onPointerUp(e: React.PointerEvent<HTMLDivElement>) {
+    clearTimeout(holdTimer.current ?? undefined)
+    if (didHold.current) {
+      setHeld(false)
+      return
+    }
+    const rect = e.currentTarget.getBoundingClientRect()
+    if (e.clientX - rect.left < rect.width / 3) prev()
+    else next()
+  }
+  function onPointerCancel() {
+    clearTimeout(holdTimer.current ?? undefined)
+    setHeld(false)
   }
 
+  // ── cache edits ──
+  const patchStory = useCallback(
+    (id: string, fn: (s: StoryResponse) => StoryResponse) => {
+      if (!userId) return
+      void mutate<StoryResponse[]>(keys.userStories(userId), (all) => all?.map((s) => (s.id === id ? fn(s) : s)), {
+        revalidate: false,
+      })
+    },
+    [userId, mutate],
+  )
+  const patchSticker = (s: StickerView) => {
+    if (!story || !s.id) return
+    patchStory(story.id, (st) => ({
+      ...st,
+      stickers: st.stickers.map((x) => (x.id === s.id ? { ...x, ...s } : x)),
+    }))
+  }
+
+  async function deleteStory() {
+    if (!story || !userId || !list) return
+    setSheet(null)
+    const id = story.id
+    const remaining = list.filter((s) => s.id !== id)
+    try {
+      await api.stories.remove(id)
+      void mutate(keys.userStories(userId), remaining, { revalidate: false })
+      void mutate<StoryRingResponse[]>(
+        keys.storyRings,
+        (all) => (all ? ringsAfterDelete(all, userId, remaining.length) : all),
+        {
+          revalidate: false,
+        },
+      )
+      toast.success(t({ en: "Story deleted", km: "បានលុបរឿង" }))
+      if (remaining.length === 0) close()
+    } catch (e) {
+      toast.error(t({ en: "Couldn’t delete this story", km: "មិនអាចលុបរឿងនេះបានទេ" }), {
+        description: errorMessage(e, locale),
+      })
+    }
+  }
+
+  const loading = !list && !storiesRes.error && !profile.error
+  const failed = storiesRes.error ?? profile.error
+  const notFound = hasCode(failed, "NOT_FOUND")
+
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-ink text-white">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-ink text-white" lang={locale}>
       <Link href="/home" className="absolute top-6 left-8 hidden items-center gap-2.5 md:flex" aria-label="Zolie home">
         <LogoMark className="size-9" />
         <span className="text-[28px] leading-9 font-bold tracking-[-0.04em]">zolie</span>
@@ -113,221 +299,493 @@ export function StoryViewer({ stories, startIndex }: { stories: StoryResponse[];
       <button
         type="button"
         onClick={close}
-        aria-label="Close stories"
-        className="absolute top-5 right-6 z-20 hidden size-11 items-center justify-center rounded-full outline-none hover:bg-white/10 focus-visible:shadow-focus md:flex"
+        aria-label={t({ en: "Close stories", km: "បិទរឿង" })}
+        className="absolute top-5 right-6 z-20 hidden size-11 press items-center justify-center rounded-full outline-none hover:bg-white/10 focus-visible:shadow-focus md:flex"
       >
         <X className="size-6" />
       </button>
 
-      <div className="flex items-center gap-10">
-        {side(-1)}
+      <div className="flex items-center gap-8 lg:gap-10">
+        <SidePerson ring={prevRing} label={t({ en: "Previous", km: "មុន" })} onClick={() => showPerson(prevRing, 0)} />
         <button
           type="button"
           onClick={prev}
-          disabled={s === 0 && i === 0}
-          aria-label="Previous"
-          className="hidden size-11 items-center justify-center rounded-full outline-none hover:bg-white/10 focus-visible:shadow-focus disabled:opacity-30 md:flex"
+          disabled={!story || (index === 0 && !prevRing)}
+          aria-label={t({ en: "Previous story", km: "រឿងមុន" })}
+          className="hidden size-11 press items-center justify-center rounded-full outline-none hover:bg-white/10 focus-visible:shadow-focus disabled:opacity-30 md:flex"
         >
           <ChevronLeft className="size-6" />
         </button>
 
         <section
-          aria-roledescription="story"
-          aria-label={`${story.author.username}’s story, ${i + 1} of ${story.items.length}`}
-          className="relative h-dvh w-screen overflow-hidden bg-black md:aspect-[450/800] md:h-[min(800px,calc(100dvh-80px))] md:w-auto md:rounded-[28px]"
-          onPointerDown={(e) => e.pointerType === "touch" && setPaused(true)}
-          onPointerUp={(e) => e.pointerType === "touch" && setPaused(false)}
+          aria-roledescription={t({ en: "story", km: "រឿង" })}
+          aria-label={person ? `${person.username} · ${list ? `${index + 1} / ${list.length}` : ""}` : undefined}
+          className="relative h-dvh w-screen overflow-hidden bg-black select-none md:aspect-[9/16] md:h-[min(800px,calc(100dvh-80px))] md:w-auto md:rounded-[28px]"
         >
-          <Image
-            key={item.id}
-            src={item.mediaUrl}
-            alt={item.caption ?? `${story.author.displayName}’s story`}
-            fill
-            priority
-            sizes="(min-width: 768px) 450px, 100vw"
-            className="object-cover"
-          />
-          <div className="pointer-events-none absolute inset-x-0 top-0 h-32 bg-[linear-gradient(180deg,rgba(0,0,0,0.45),transparent)]" />
-          <div className="pointer-events-none absolute inset-x-0 bottom-0 h-40 bg-[linear-gradient(0deg,rgba(0,0,0,0.5),transparent)]" />
+          {/* media */}
+          {story && (
+            <div key={story.id} className="absolute inset-0 animate-fade-in">
+              <StoryMedia
+                story={story}
+                paused={paused}
+                muted={muted}
+                onEnded={next}
+                onExpired={() => storiesKey && void mutate(storiesKey)}
+              />
+            </div>
+          )}
+          {loading && (
+            <div className="absolute inset-0 flex items-center justify-center bg-ink-raised" aria-busy="true">
+              <Loader2 className="size-8 animate-spin text-white/60" />
+            </div>
+          )}
+          {!loading && (failed || emptyList) && (
+            <div className="absolute inset-0 flex items-center justify-center p-6">
+              {failed && !notFound ? (
+                <InlineError
+                  error={failed}
+                  onRetry={() => void storiesRes.mutate()}
+                  className="w-full text-foreground"
+                />
+              ) : (
+                <p className="text-center text-title-m text-white/80">
+                  {t({ en: "No stories right now", km: "មិនមានរឿងនៅពេលនេះទេ" })}
+                </p>
+              )}
+            </div>
+          )}
 
-          {/* tap zones on phones */}
-          <button
-            type="button"
-            aria-label="Previous"
-            onClick={prev}
-            className="absolute inset-y-24 left-0 w-1/3 md:hidden"
-          />
-          <button
-            type="button"
-            aria-label="Next"
-            onClick={next}
-            className="absolute inset-y-24 right-0 w-1/3 md:hidden"
-          />
+          <div className="pointer-events-none absolute inset-x-0 top-0 h-32 bg-[linear-gradient(180deg,rgba(0,0,0,0.5),transparent)]" />
+          <div className="pointer-events-none absolute inset-x-0 bottom-0 h-40 bg-[linear-gradient(0deg,rgba(0,0,0,0.55),transparent)]" />
+
+          {/* tap left / right, hold to pause */}
+          {story && (
+            <div
+              role="presentation"
+              className="absolute inset-x-0 top-20 bottom-20 touch-manipulation"
+              onPointerDown={onPointerDown}
+              onPointerUp={onPointerUp}
+              onPointerCancel={onPointerCancel}
+              onPointerLeave={() => held && onPointerCancel()}
+              onContextMenu={(e) => e.preventDefault()}
+            />
+          )}
 
           {/* progress */}
           <div className="absolute inset-x-3 top-3 flex gap-1" aria-hidden="true">
-            {story.items.map((it, k) => (
-              <span key={it.id} className="h-[3px] flex-1 overflow-hidden rounded-full bg-white/35">
-                <span
-                  key={`${s}-${i}-${k}`}
-                  className={cn(
-                    "block h-full origin-left rounded-full bg-white",
-                    k < i ? "scale-x-100" : k === i ? "animate-progress" : "scale-x-0",
-                  )}
-                  style={
-                    k === i
-                      ? { animationDuration: `${DURATION}ms`, animationPlayState: paused ? "paused" : "running" }
-                      : undefined
-                  }
-                />
+            {(list ?? [null]).map((s, k) => (
+              <span key={s?.id ?? k} className="h-[3px] flex-1 overflow-hidden rounded-full bg-white/35">
+                {s && (
+                  <ProgressFill
+                    key={k === index ? `${s.id}-on` : s.id}
+                    state={k < index ? "done" : k === index ? "active" : "todo"}
+                    duration={duration}
+                    paused={paused}
+                    video={kind === "video" && k === index}
+                  />
+                )}
               </span>
             ))}
           </div>
 
           {/* header */}
           <header className="absolute inset-x-3 top-7 flex items-center gap-2.5">
-            <Link href={`/u/${story.author.username}`} className="flex min-w-0 items-center gap-2.5">
-              <UserAvatar
-                src={story.author.avatarUrl}
-                alt=""
-                size={36}
-                ring={story.closeFriends ? "close-friends" : "none"}
-              />
-              <span className="min-w-0">
-                <span className="flex items-center gap-1.5 text-label-m">
-                  {story.author.username}
-                  <span className="text-caption text-white/75">
-                    <RelativeTime iso={item.createdAt} />
+            {person && (
+              <Link
+                href={`/u/${person.username}`}
+                className="flex min-w-0 items-center gap-2.5 rounded-full outline-none focus-visible:shadow-focus"
+              >
+                <ViewTransition name={`story-${person.id}`} share="morph" default="none">
+                  <span className="block rounded-full">
+                    <UserAvatar src={person.avatarUrl} alt="" size={36} />
                   </span>
-                  {story.closeFriends && (
+                </ViewTransition>
+                <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 text-label-m">
+                  <span className="truncate">{person.username}</span>
+                  {story && (
+                    <span className="text-caption text-white/75">
+                      <RelativeTime iso={story.createdAt} />
+                    </span>
+                  )}
+                  {story?.audience === "close_friends" && (
                     <span className="flex items-center gap-0.5 rounded-full bg-[#22c55e] px-1.5 text-[10px] font-bold">
-                      <Star className="size-2.5 fill-current" /> Close friends
+                      <Star className="size-2.5 fill-current" aria-hidden="true" />{" "}
+                      {t({ en: "Close friends", km: "មិត្តជិតស្និទ្ធ" })}
                     </span>
                   )}
                 </span>
-                {LOCATIONS[story.author.username] && (
-                  <span className="flex items-center gap-1 text-caption text-white/80">
-                    <MapPin className="size-3" /> {LOCATIONS[story.author.username]}
-                  </span>
-                )}
-              </span>
-            </Link>
+              </Link>
+            )}
             <div className="ml-auto flex items-center">
-              <IconBtn label={paused ? "Play" : "Pause"} onClick={() => setPaused((p) => !p)}>
+              <IconBtn
+                label={manualPause ? t({ en: "Play", km: "ចាក់" }) : t({ en: "Pause", km: "ផ្អាក" })}
+                onClick={() => setManualPause((p) => !p)}
+              >
                 {paused ? <Play className="size-5 fill-current" /> : <Pause className="size-5 fill-current" />}
               </IconBtn>
-              <IconBtn label={muted ? "Unmute" : "Mute"} onClick={() => setMuted((m) => !m)}>
-                {muted ? <VolumeX className="size-5" /> : <Volume2 className="size-5" />}
-              </IconBtn>
-              <IconBtn label="More options" onClick={() => toast("Report, mute or copy link")}>
-                <Ellipsis className="size-5" />
-              </IconBtn>
-              <IconBtn label="Close" onClick={close} className="md:hidden">
+              {kind === "video" && (
+                <IconBtn
+                  label={muted ? t({ en: "Unmute", km: "បើកសំឡេង" }) : t({ en: "Mute", km: "បិទសំឡេង" })}
+                  onClick={() => setMuted((m) => !m)}
+                >
+                  {muted ? <VolumeX className="size-5" /> : <Volume2 className="size-5" />}
+                </IconBtn>
+              )}
+              {story && (
+                <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
+                  <DropdownMenuTrigger asChild>
+                    <button
+                      type="button"
+                      aria-label={t({ en: "More options", km: "ជម្រើសផ្សេងទៀត" })}
+                      className="flex size-9 items-center justify-center rounded-full outline-none hover:bg-white/15 focus-visible:shadow-focus"
+                    >
+                      <Ellipsis className="size-5" />
+                    </button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end" lang={locale}>
+                    {story.isMine ? (
+                      <DropdownMenuItem variant="destructive" onSelect={() => setSheet("delete")}>
+                        <Trash2 /> {t({ en: "Delete story", km: "លុបរឿង" })}
+                      </DropdownMenuItem>
+                    ) : (
+                      <DropdownMenuItem onSelect={() => setSheet("report")}>
+                        <Flag /> {t({ en: "Report story", km: "រាយការណ៍រឿង" })}
+                      </DropdownMenuItem>
+                    )}
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              )}
+              <IconBtn label={t({ en: "Close", km: "បិទ" })} onClick={close} className="md:hidden">
                 <X className="size-6" />
               </IconBtn>
             </div>
           </header>
 
-          {item.sticker && (
+          {/* stickers at their saved spots */}
+          {story?.stickers.map((s) => (
             <div
-              className="absolute inset-x-0 top-[38%] flex justify-center"
-              onFocus={() => setPaused(true)}
-              onBlur={() => setPaused(false)}
+              key={s.id}
+              className="absolute z-10"
+              style={{
+                left: `${s.x * 100}%`,
+                top: `${s.y * 100}%`,
+                transform: `translate(-50%,-50%) scale(${(s.scale || 1) * 0.92}) rotate(${s.rotation || 0}deg)`,
+              }}
             >
-              <StorySticker sticker={item.sticker} />
+              {/* The enter animation lives on an inner box so it can't override the positioning transform */}
+              <div className="animate-scale-in">
+                <StorySticker
+                  sticker={s}
+                  storyId={story.id}
+                  isMine={story.isMine}
+                  onInteract={setBusy}
+                  onChange={patchSticker}
+                  onOpenAnswers={() => setAnswersFor(s)}
+                />
+              </div>
             </div>
-          )}
-          {item.caption && !item.sticker && (
-            <p className="absolute inset-x-6 top-1/3 text-center text-h3 drop-shadow-lg">{item.caption}</p>
-          )}
+          ))}
 
           {/* footer */}
-          <footer className="absolute inset-x-3 bottom-[max(12px,env(safe-area-inset-bottom))] flex items-center gap-2">
-            {isMe ? (
-              <Sheet onOpenChange={(o) => setPaused(o)}>
-                <SheetTrigger asChild>
-                  <button
-                    type="button"
-                    className="flex h-11 items-center gap-2 rounded-full bg-white/15 px-4 text-label-m backdrop-blur-md"
-                  >
-                    <Eye className="size-5" /> {item.viewCount ?? 0} viewers
-                  </button>
-                </SheetTrigger>
-                <SheetContent side="bottom" className="mx-auto max-w-[480px] rounded-t-[28px] p-0">
-                  <SheetTitle className="px-6 pt-6 text-title-l">Viewers · {item.viewCount}</SheetTitle>
-                  <SheetDescription className="px-6 text-body-s text-muted-foreground">
-                    Only you can see who viewed your story.
-                  </SheetDescription>
-                  <ul className="flex flex-col gap-1 p-4">
-                    {storyViewers.map((v) => (
-                      <li key={v.user.id} className="flex items-center gap-3 rounded-[14px] p-2 hover:bg-subtle">
-                        <UserAvatar src={v.user.avatarUrl} alt="" size={44} />
-                        <span className="flex-1">
-                          <span className="block text-title-s">{v.user.displayName}</span>
-                          <span className="block text-caption text-faint">{v.ago} ago</span>
-                        </span>
-                        {v.reaction && <span className="text-[22px]">{v.reaction}</span>}
-                      </li>
-                    ))}
-                  </ul>
-                </SheetContent>
-              </Sheet>
-            ) : (
-              <form
-                className="flex flex-1 items-center gap-2"
-                onSubmit={(e) => {
-                  e.preventDefault()
-                  if (!reply.trim()) return
-                  toast.success(`Reply sent to ${story.author.username}`)
-                  setReply("")
-                }}
-              >
-                <label className="sr-only" htmlFor="story-reply">
-                  Reply to {story.author.username}
-                </label>
-                <input
-                  id="story-reply"
-                  value={reply}
-                  onFocus={() => setPaused(true)}
-                  onBlur={() => setPaused(false)}
-                  onChange={(e) => setReply(e.target.value)}
-                  placeholder={`Reply to ${story.author.username}…`}
-                  className="h-11 min-w-0 flex-1 rounded-full border border-white/50 bg-transparent px-4 text-body-m text-white outline-none placeholder:text-white/70 focus-visible:border-white"
-                />
-                {["😂", "😍", "🔥"].map((e) => (
-                  <button
-                    key={e}
-                    type="button"
-                    aria-label={`React ${e}`}
-                    onClick={() => toast(`You reacted ${e}`)}
-                    className="text-[22px] transition-transform hover:scale-125"
-                  >
-                    {e}
-                  </button>
-                ))}
+          {story && (
+            <footer className="absolute inset-x-3 bottom-[max(12px,env(safe-area-inset-bottom))] z-10 flex items-center gap-2">
+              {story.isMine ? (
                 <button
-                  type="submit"
-                  aria-label="Send reply"
-                  className="flex size-10 items-center justify-center rounded-full outline-none hover:bg-white/10 focus-visible:shadow-focus"
+                  type="button"
+                  onClick={() => setSheet("viewers")}
+                  className="flex h-11 press items-center gap-2 rounded-full bg-white/15 px-4 text-label-m backdrop-blur-md outline-none focus-visible:shadow-focus"
                 >
-                  <Send className="size-5" />
+                  <Eye className="size-5" aria-hidden="true" />
+                  {t({ en: `${story.viewCount ?? 0} viewers`, km: `អ្នកមើល ${story.viewCount ?? 0}` })}
                 </button>
-              </form>
-            )}
-          </footer>
+              ) : (
+                <ReplyBar key={story.id} story={story} onBusy={setBusy} />
+              )}
+            </footer>
+          )}
         </section>
 
         <button
           type="button"
           onClick={next}
-          aria-label="Next"
-          className="hidden size-11 items-center justify-center rounded-full outline-none hover:bg-white/10 focus-visible:shadow-focus md:flex"
+          disabled={!story}
+          aria-label={t({ en: "Next story", km: "រឿងបន្ទាប់" })}
+          className="hidden size-11 press items-center justify-center rounded-full outline-none hover:bg-white/10 focus-visible:shadow-focus disabled:opacity-30 md:flex"
         >
           <ChevronRight className="size-6" />
         </button>
-        {side(1)}
+        <SidePerson ring={nextRing} label={t({ en: "Next", km: "បន្ទាប់" })} onClick={() => showPerson(nextRing, 0)} />
       </div>
+
+      {story?.isMine && (
+        <ViewersSheet
+          storyId={story.id}
+          viewCount={story.viewCount}
+          open={sheet === "viewers"}
+          onOpenChange={(o) => setSheet(o ? "viewers" : null)}
+        />
+      )}
+      {story?.isMine && (
+        <StickerAnswersSheet storyId={story.id} sticker={answersFor} onOpenChange={(o) => !o && setAnswersFor(null)} />
+      )}
+      {story && !story.isMine && sheet === "report" && (
+        <ReportDialog
+          target={{ type: "story", id: story.id, label: `@${story.author.username}` }}
+          open
+          onOpenChange={(o) => !o && setSheet(null)}
+        />
+      )}
+      <Dialog open={sheet === "delete"} onOpenChange={(o) => !o && setSheet(null)}>
+        <DialogContent className="sm:max-w-[400px]">
+          <DialogTitle>{t({ en: "Delete this story?", km: "លុបរឿងនេះ?" })}</DialogTitle>
+          <DialogDescription>
+            {t({
+              en: "It will disappear for everyone, with its replies and sticker answers.",
+              km: "វានឹងបាត់សម្រាប់គ្រប់គ្នា រួមទាំងការឆ្លើយតប និងចម្លើយស្ទីគ័រ។",
+            })}
+          </DialogDescription>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setSheet(null)}>
+              {t({ en: "Cancel", km: "បោះបង់" })}
+            </Button>
+            <Button variant="destructive" onClick={() => void deleteStory()}>
+              {t({ en: "Delete", km: "លុប" })}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
+  )
+}
+
+function StoryMedia({
+  story,
+  paused,
+  muted,
+  onEnded,
+  onExpired,
+}: {
+  story: StoryResponse
+  paused: boolean
+  muted: boolean
+  onEnded: () => void
+  onExpired: () => void
+}) {
+  const { t, locale } = useLocale()
+  const videoRef = useRef<HTMLVideoElement>(null)
+  const kind = storyKind(story)
+
+  useEffect(() => {
+    const v = videoRef.current
+    if (!v) return
+    if (paused) v.pause()
+    else void v.play().catch(() => {})
+  }, [paused])
+
+  if (kind === "image") {
+    return (
+      <RemoteImage
+        src={story.media?.url}
+        alt={t({ en: `${story.author.displayName}’s story`, km: `រឿងរបស់ ${story.author.displayName}` })}
+        fill
+        priority
+        sizes="(min-width: 768px) 450px, 100vw"
+        className="object-cover"
+        placeholderClassName="bg-ink-raised"
+        onExpired={onExpired}
+      />
+    )
+  }
+  if (kind === "video") {
+    return (
+      <video
+        ref={videoRef}
+        src={story.media?.url ?? undefined}
+        autoPlay
+        muted={muted}
+        playsInline
+        preload="auto"
+        onEnded={onEnded}
+        onError={onExpired}
+        onTimeUpdate={(e) => {
+          const v = e.currentTarget
+          const bar = document.getElementById(`story-video-bar`)
+          if (bar && v.duration > 0) bar.style.transform = `scaleX(${v.currentTime / v.duration})`
+        }}
+        className="absolute inset-0 size-full object-cover"
+      />
+    )
+  }
+  if (kind === "post" && story.sharedPost) {
+    const p = story.sharedPost
+    const cover = p.media.find((m) => m.kind === "image")?.url ?? null
+    return (
+      <div className="absolute inset-0 flex items-center justify-center bg-[linear-gradient(160deg,#2a1458,#0d0620)] p-8">
+        <Link
+          href={`/post/${p.id}`}
+          onMouseEnter={() => prefetch(keys.post(p.id), () => api.posts.get(p.id))}
+          className="relative z-20 w-full max-w-[300px] animate-scale-in overflow-hidden rounded-[22px] bg-surface text-foreground shadow-lg outline-none focus-visible:shadow-focus"
+        >
+          <span className="flex items-center gap-2 p-3">
+            <UserAvatar src={p.author.avatarUrl} alt="" size={28} />
+            <span className="truncate text-label-m">{p.author.username}</span>
+          </span>
+          {cover && (
+            <span className="relative block aspect-square">
+              <RemoteImage src={cover} alt="" fill sizes="300px" className="object-cover" onExpired={onExpired} />
+            </span>
+          )}
+          {p.caption && (
+            <span dir="auto" className="line-clamp-3 p-3 text-body-s text-muted-foreground">
+              {p.caption}
+            </span>
+          )}
+          <span lang={locale} className="block border-t border-line p-3 text-center text-label-m text-brand-text">
+            {t({ en: "View post", km: "មើលការបង្ហោះ" })}
+          </span>
+        </Link>
+      </div>
+    )
+  }
+  const bg = storyBackground(story.textBackground)
+  return (
+    <div
+      className={cn("absolute inset-0 flex items-center justify-center p-8", bg.className)}
+      style={bg.color ? { background: bg.color } : undefined}
+    >
+      <p
+        dir="auto"
+        className="text-center text-h2 leading-snug font-bold [overflow-wrap:anywhere] whitespace-pre-line drop-shadow"
+      >
+        {story.text}
+      </p>
+    </div>
+  )
+}
+
+function ProgressFill({
+  state,
+  duration,
+  paused,
+  video,
+}: {
+  state: "done" | "active" | "todo"
+  duration: number
+  paused: boolean
+  video: boolean
+}) {
+  if (state !== "active") {
+    return (
+      <span
+        className={cn("block h-full origin-left rounded-full bg-white", state === "done" ? "scale-x-100" : "scale-x-0")}
+      />
+    )
+  }
+  if (video) {
+    // Driven by the video's timeupdate (transform only)
+    return <span id="story-video-bar" className="block h-full origin-left scale-x-0 rounded-full bg-white" />
+  }
+  return (
+    <span
+      className="block h-full origin-left animate-progress rounded-full bg-white"
+      style={{ animationDuration: `${duration}ms`, animationPlayState: paused ? "paused" : "running" }}
+    />
+  )
+}
+
+function ReplyBar({ story, onBusy }: { story: StoryResponse; onBusy: (b: boolean) => void }) {
+  const { t, locale } = useLocale()
+  const [text, setText] = useState("")
+  const [sending, setSending] = useState(false)
+
+  async function send(value: string) {
+    const body = value.trim()
+    if (!body || sending) return
+    setSending(true)
+    try {
+      await api.stories.reply(story.id, body)
+      setText("")
+      toast.success(t({ en: `Sent to ${story.author.username}`, km: `បានផ្ញើទៅ ${story.author.username}` }), {
+        description: t({ en: "You’ll find it in Messages.", km: "អ្នកនឹងឃើញវានៅក្នុងសារ។" }),
+      })
+    } catch (e) {
+      toast.error(
+        hasCode(e, "FORBIDDEN")
+          ? t({ en: "This person doesn’t accept replies from you.", km: "បុគ្គលនេះមិនទទួលការឆ្លើយតបពីអ្នកទេ។" })
+          : errorMessage(e, locale),
+      )
+    } finally {
+      setSending(false)
+    }
+  }
+
+  return (
+    <form
+      className="flex flex-1 items-center gap-1.5"
+      onSubmit={(e) => {
+        e.preventDefault()
+        void send(text)
+      }}
+    >
+      <label className="sr-only" htmlFor="story-reply">
+        {t({ en: `Reply to ${story.author.username}`, km: `ឆ្លើយតប ${story.author.username}` })}
+      </label>
+      <input
+        id="story-reply"
+        value={text}
+        maxLength={2000}
+        dir="auto"
+        onFocus={() => onBusy(true)}
+        onBlur={() => onBusy(false)}
+        onChange={(e) => setText(e.target.value)}
+        placeholder={t({ en: `Reply to ${story.author.username}…`, km: `ឆ្លើយតប ${story.author.username}…` })}
+        className="h-11 min-w-0 flex-1 rounded-full border border-white/50 bg-transparent px-4 text-body-m text-white outline-none placeholder:text-white/70 focus-visible:border-white"
+      />
+      {text.trim() ? (
+        <button
+          type="submit"
+          disabled={sending}
+          aria-label={t({ en: "Send reply", km: "ផ្ញើការឆ្លើយតប" })}
+          className="flex size-10 press animate-scale-in items-center justify-center rounded-full outline-none hover:bg-white/10 focus-visible:shadow-focus"
+        >
+          {sending ? <Loader2 className="size-5 animate-spin" /> : <Send className="size-5" />}
+        </button>
+      ) : (
+        QUICK_REACTIONS.map((e) => (
+          <button
+            key={e}
+            type="button"
+            aria-label={t({ en: `React ${e}`, km: `ប្រតិកម្ម ${e}` })}
+            onClick={() => void send(e)}
+            className="text-[22px] transition-transform duration-micro hover:scale-125 active:scale-90"
+          >
+            {e}
+          </button>
+        ))
+      )}
+    </form>
+  )
+}
+
+function SidePerson({ ring, label, onClick }: { ring: StoryRingResponse | null; label: string; onClick: () => void }) {
+  if (!ring) return <div className="hidden w-[180px] lg:block" />
+  const u = ring.user
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      onMouseEnter={() => prefetchStories(u.id)}
+      aria-label={`${label}: ${u.username}`}
+      className="hidden aspect-[9/16] w-[180px] press flex-col items-center justify-center gap-2 rounded-[20px] bg-white/5 opacity-70 transition-opacity duration-standard outline-none hover:opacity-100 focus-visible:shadow-focus lg:flex"
+    >
+      <UserAvatar
+        src={u.avatarUrl}
+        alt=""
+        size={64}
+        ring={!ring.hasUnseen ? "seen" : ring.isCloseFriends ? "close-friends" : "story"}
+      />
+      <span className="max-w-full truncate px-3 text-label-m">{u.username}</span>
+    </button>
   )
 }
 

@@ -1,29 +1,20 @@
 import { Suspense } from "react"
 import type { Metadata } from "next"
 
-import { ClipsFeed } from "@/components/clips/clips-feed"
-import { getComments, getReels } from "@/lib/api"
-import { moreFromCreator } from "@/mocks"
+import { ClipSkeleton, ClipsFeed } from "@/components/clips/clips-feed"
 
 export const metadata: Metadata = { title: "Clips" }
-
-async function Clips() {
-  const [reels, comments] = await Promise.all([getReels(), getComments("r_kbal")])
-  const clipComments = comments.map((c, i) => ({
-    ...c,
-    text:
-      ["Need this trip asap 😍", "Which road did you take from Kampot?", "The colours 🔥", "Saving this"][i] ?? c.text,
-    author: c.author,
-  }))
-  return <ClipsFeed reels={reels} comments={clipComments} more={moreFromCreator} />
-}
 
 export default function ClipsPage() {
   return (
     <Suspense
-      fallback={<div className="mx-auto mt-24 aspect-[470/836] h-[70dvh] animate-pulse rounded-[28px] bg-subtle" />}
+      fallback={
+        <div className="fixed inset-0 md:relative md:mx-auto md:mt-[68px] md:aspect-[9/16] md:h-[min(836px,calc(100dvh-108px))] md:overflow-hidden md:rounded-[28px]">
+          <ClipSkeleton />
+        </div>
+      }
     >
-      <Clips />
+      <ClipsFeed />
     </Suspense>
   )
 }
