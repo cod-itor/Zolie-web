@@ -1,6 +1,9 @@
 import type { Metadata } from "next"
 
+import { Tr } from "@/components/events/tr"
 import { MobileHeader } from "@/components/layout/mobile-header"
+import { PageColumn } from "@/components/layout/page-columns"
+import { SnehGate } from "@/components/sneh/sneh-gate"
 import { SnehHeader } from "@/components/sneh/sneh-header"
 import { SnehStatus } from "@/components/sneh/sneh-status"
 
@@ -9,11 +12,13 @@ export const metadata: Metadata = { title: "My dating profile · Sneh" }
 export default function SnehProfilePage() {
   return (
     <>
-      <MobileHeader title="My dating profile" backHref="/sneh" />
-      <main className="mx-auto max-w-[680px] px-4 pt-2 pb-12 md:px-6 md:pt-7">
+      <MobileHeader title={<Tr en="My dating profile" km="ប្រវត្តិរូបណាត់ជួប" />} backHref="/sneh" />
+      <PageColumn width="max-w-[880px]">
         <SnehHeader active="profile" />
-        <SnehStatus />
-      </main>
+        <SnehGate allow={["paused", "off"]}>
+          <SnehStatus />
+        </SnehGate>
+      </PageColumn>
     </>
   )
 }
