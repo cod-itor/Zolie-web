@@ -35,6 +35,7 @@ import {
   DEFAULT_COUNTDOWN_MS,
   defaultStickerPosition,
   MAX_STICKERS,
+  STICKER_OPTION_MAX,
   STICKER_PROMPT_MAX,
   stickerProblem,
   STORY_BACKGROUNDS,
@@ -61,6 +62,9 @@ const STICKER_KINDS: { type: StickerType; label: Copy }[] = [
   { type: "question", label: { en: "Question", km: "សំណួរ" } },
   { type: "emoji_slider", label: { en: "Emoji slider", km: "ស្លាយអារម្មណ៍" } },
   { type: "countdown", label: { en: "Countdown", km: "រាប់ថយក្រោយ" } },
+  { type: "poll", label: { en: "Poll", km: "ការបោះឆ្នោត" } },
+  { type: "quiz", label: { en: "Quiz", km: "សំណួរប្រកួត" } },
+  { type: "link", label: { en: "Link", km: "តំណ" } },
 ]
 const SLIDER_EMOJIS = ["😍", "🔥", "🌶️", "😂", "🙏", "💜"]
 const COUNTDOWN_OPTIONS = [1, 3, 6, 12, 23].map((h) => h * 3_600_000)
@@ -71,6 +75,9 @@ const newSticker = (type: StickerType, index: number): StickerDraft => ({
   emoji: type === "emoji_slider" ? "😍" : "",
   endsInMs: DEFAULT_COUNTDOWN_MS,
   ...defaultStickerPosition(index),
+  options: type === "poll" ? ["Yes", "No"] : ["", ""],
+  correctOption: 0,
+  url: "",
 })
 
 export function CreateStory() {
@@ -382,6 +389,13 @@ export function CreateStory() {
                     prompt: s.prompt || (s.type === "countdown" ? t({ en: "Countdown", km: "រាប់ថយក្រោយ" }) : null),
                     emoji: s.emoji || null,
                     endsAt: new Date(now + s.endsInMs).toISOString(),
+                    options: s.options.map((text, index) => ({
+                      index,
+                      text: text || "…",
+                      voteCount: null,
+                      percent: null,
+                    })),
+                    url: s.url || null,
                   }}
                   className="pointer-events-none"
                 />
@@ -707,11 +721,88 @@ function StickerFields({ draft, onChange }: { draft: StickerDraft; onChange: (p:
             ? t({ en: "Ask me anything", km: "សួរខ្ញុំអ្វីក៏បាន" })
             : draft.type === "countdown"
               ? t({ en: "What are you counting down to?", km: "តើអ្នករាប់ថយក្រោយទៅអ្វី?" })
-              : t({ en: "Question (optional)", km: "សំណួរ (ស្រេចចិត្ត)" })
+              : draft.type === "quiz"
+                ? t({ en: "Your quiz question", km: "សំណួរប្រកួតរបស់អ្នក" })
+                : draft.type === "link"
+                  ? t({ en: "Button text (optional)", km: "អត្ថបទប៊ូតុង (ស្រេចចិត្ត)" })
+                  : t({ en: "Question (optional)", km: "សំណួរ (ស្រេចចិត្ត)" })
         }
         aria-label={t({ en: "Sticker text", km: "អត្ថបទស្ទីគ័រ" })}
         className={input}
       />
+      {(draft.type === "poll" || draft.type === "quiz") && (
+        <div className="flex flex-col gap-1.5" role={draft.type === "quiz" ? "radiogroup" : undefined}>
+          {draft.options.map((o, i) => (
+            <div key={i} className="flex items-center gap-2">
+              {draft.type === "quiz" && (
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={draft.correctOption === i}
+                  aria-label={t({ en: `Choice ${i + 1} is right`, km: `ជម្រើសទី ${i + 1} ត្រឹមត្រូវ` })}
+                  onClick={() => onChange({ correctOption: i })}
+                  className={cn(
+                    "flex size-9 shrink-0 press items-center justify-center rounded-full border outline-none focus-visible:shadow-focus",
+                    draft.correctOption === i ? "border-[#22c55e] bg-[#22c55e] text-white" : "border-line-default",
+                  )}
+                >
+                  {draft.correctOption === i && <Check className="size-4" aria-hidden="true" />}
+                </button>
+              )}
+              <input
+                value={o}
+                dir="auto"
+                maxLength={STICKER_OPTION_MAX}
+                onChange={(e) => onChange({ options: draft.options.map((x, k) => (k === i ? e.target.value : x)) })}
+                placeholder={t({ en: `Choice ${i + 1}`, km: `ជម្រើសទី ${i + 1}` })}
+                aria-label={t({ en: `Choice ${i + 1}`, km: `ជម្រើសទី ${i + 1}` })}
+                className={input}
+              />
+              {draft.options.length > 2 && (
+                <button
+                  type="button"
+                  aria-label={t({ en: "Remove choice", km: "ដកជម្រើសចេញ" })}
+                  onClick={() =>
+                    onChange({
+                      options: draft.options.filter((_, k) => k !== i),
+                      correctOption:
+                        draft.correctOption >= i && draft.correctOption > 0
+                          ? draft.correctOption - 1
+                          : draft.correctOption,
+                    })
+                  }
+                  className="flex size-9 shrink-0 items-center justify-center rounded-full outline-none hover:bg-subtle focus-visible:shadow-focus"
+                >
+                  <X className="size-4" aria-hidden="true" />
+                </button>
+              )}
+            </div>
+          ))}
+          {draft.options.length < 4 && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="self-start"
+              onClick={() => onChange({ options: [...draft.options, ""] })}
+            >
+              {t({ en: "Add choice", km: "បន្ថែមជម្រើស" })}
+            </Button>
+          )}
+        </div>
+      )}
+      {draft.type === "link" && (
+        <input
+          value={draft.url}
+          type="url"
+          inputMode="url"
+          maxLength={500}
+          onChange={(e) => onChange({ url: e.target.value })}
+          placeholder="https://"
+          aria-label={t({ en: "Link address", km: "អាសយដ្ឋានតំណ" })}
+          className={input}
+        />
+      )}
       {draft.type === "countdown" && (
         <label className="flex items-center gap-2 text-body-s text-muted-foreground">
           {t({ en: "Ends in", km: "បញ្ចប់ក្នុង" })}
@@ -734,7 +825,13 @@ function StickerFields({ draft, onChange }: { draft: StickerDraft; onChange: (p:
             ? t({ en: "Add the sticker text.", km: "សូមបន្ថែមអត្ថបទស្ទីគ័រ។" })
             : problem === "emoji"
               ? t({ en: "Pick an emoji.", km: "សូមជ្រើសអារម្មណ៍។" })
-              : t({ en: "The countdown must end within 24 hours.", km: "ការរាប់ថយក្រោយត្រូវបញ្ចប់ក្នុង 24 ម៉ោង។" })}
+              : problem === "options"
+                ? t({ en: "Add 2 to 4 choices (up to 40 characters).", km: "បន្ថែមជម្រើស ២ ដល់ ៤ (មិនលើស ៤០ តួ)។" })
+                : problem === "correct"
+                  ? t({ en: "Mark the right answer.", km: "សូមសម្គាល់ចម្លើយត្រឹមត្រូវ។" })
+                  : problem === "url"
+                    ? t({ en: "Enter a link starting with https://", km: "បញ្ចូលតំណដែលចាប់ផ្តើមដោយ https://" })
+                    : t({ en: "The countdown must end within 24 hours.", km: "ការរាប់ថយក្រោយត្រូវបញ្ចប់ក្នុង 24 ម៉ោង។" })}
         </p>
       )}
     </div>

@@ -8,7 +8,7 @@
 import { useState } from "react"
 import Link from "next/link"
 import { useSWRConfig } from "swr"
-import { Ban, Check, Eye, EyeOff, Heart, Lock, Star, X } from "lucide-react"
+import { Ban, VolumeX, ShieldMinus, MessageSquareOff, Check, Eye, EyeOff, Heart, Lock, Star, X } from "lucide-react"
 
 import { InlineError, ListFooter } from "@/components/shared/data-states"
 import { UserAvatar } from "@/components/shared/user-avatar"
@@ -127,6 +127,22 @@ export function PrivacySettings() {
           icon={<Ban />}
           title={{ en: "Blocked accounts", km: "គណនីដែលបានបិទបាំង" }}
           href="/settings/privacy/blocked"
+        />
+        <LinkRow
+          icon={<VolumeX />}
+          title={{ en: "Muted accounts", km: "គណនីដែលបានបិទសំឡេង" }}
+          href="/settings/privacy/muted"
+        />
+        <LinkRow
+          icon={<ShieldMinus />}
+          title={{ en: "Restricted accounts", km: "គណនីដែលបានកំហិត" }}
+          href="/settings/privacy/restricted"
+        />
+        <LinkRow
+          icon={<MessageSquareOff />}
+          title={{ en: "Hidden words", km: "ពាក្យដែលលាក់" }}
+          description={{ en: "Filter comments and message requests", km: "ត្រងមតិ និងសំណើសារ" }}
+          href="/settings/privacy/hidden-words"
         />
         <LinkRow
           icon={<EyeOff />}

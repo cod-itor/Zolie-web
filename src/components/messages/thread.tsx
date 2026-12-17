@@ -24,12 +24,14 @@ import {
   ShieldCheck,
   Smile,
   X,
+  Search,
 } from "lucide-react"
 import { toast } from "sonner"
 import { useSWRConfig } from "swr"
 
 import { EmptyState } from "@/components/shared/bits"
 import { InlineError, useFirstLoad } from "@/components/shared/data-states"
+import { RelativeTime } from "@/components/shared/relative-time"
 import { UserAvatar } from "@/components/shared/user-avatar"
 import { Button } from "@/components/ui/button"
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet"
@@ -60,21 +62,38 @@ import {
   sendPending,
   forgetConversation,
   isGoneError,
+  applyMessageChange,
+  asRemoved,
+  chatKeys,
 } from "./chat-live"
 import { prefersReducedMotion } from "./chat-motion"
+import { ChatSearch } from "./chat-search"
+import { ForwardDialog } from "./forward-dialog"
 import { ComposerSkeleton, ThreadBubblesSkeleton, ThreadHeaderSkeleton } from "./page-skeletons"
-import { openThreads, pending, useGone, usePending, useReceipts, useTyping, type PendingMessage } from "./chat-store"
+import {
+  openThreads,
+  pending,
+  useGone,
+  usePending,
+  useReceipts,
+  useTyping,
+  type PendingMessage,
+  useDelivered,
+} from "./chat-store"
 import {
   applyReaction,
   conversationTitle,
   dayKey,
   dayLabel,
   firstName,
-  lastSeenMessageId,
   MAX_MESSAGE,
   sameRun,
   systemText,
   upsertMessage,
+  participantTimes,
+  tickFor,
+  canEdit,
+  canUnsend,
 } from "./chat-utils"
 import { ConversationAvatar, MESSAGE_PAGE, TypingDots } from "./conversation-list"
 
@@ -142,18 +161,28 @@ export function Thread({ id, dock }: { id: string; dock?: DockControls }) {
     const fromOthers = confirmed.filter((m) => m.senderId !== me.id && m.type !== "system")
     return fromOthers[Math.min(unreadAtOpen, fromOthers.length) - 1]?.id ?? null
   }, [unreadAtOpen, confirmed, me.id])
-  const seenId = !isGroup && c?.otherUser ? lastSeenMessageId(confirmed, me.id, receipts[c.otherUser.id]) : null
-  const groupSeen = useMemo(() => {
-    if (!isGroup) return null
-    const mine = confirmed.find((m) => m.senderId === me.id && m.type !== "system")
-    if (!mine) return null
-    const n = Object.entries(receipts).filter(
-      ([uid, iso]) => uid !== me.id && Date.parse(iso) >= Date.parse(mine.createdAt),
-    ).length
-    return n ? { id: mine.id, n } : null
-  }, [isGroup, confirmed, receipts, me.id])
-  const newestMineId = confirmed.find((m) => m.senderId === me.id && m.type !== "system")?.id
+  const newestMine = confirmed.find((m) => m.senderId === me.id && m.type !== "system" && !m.removed)
+  const newestMineId = newestMine?.id
+  // Sent → delivered → seen for my newest message: server readStates + live receipts (b909494)
+  const delivered = useDelivered(id)
+  const members = useApi(isGroup ? chatKeys.members(id) : null, () => api.conversations.members(id))
+  const tick = useMemo(() => {
+    if (!c || !newestMine) return null
+    const people: { id: string; avatarUrl: string | null; name: string }[] = c.otherUser
+      ? [{ id: c.otherUser.id, avatarUrl: c.otherUser.avatarUrl, name: c.otherUser.displayName }]
+      : (members.data ?? [])
+          .filter((x) => x.user.id !== me.id && !x.isRequest)
+          .map((x) => ({ id: x.user.id, avatarUrl: x.user.avatarUrl, name: x.user.displayName }))
+    const ids = people.length
+      ? people.map((x) => x.id)
+      : (c.readStates ?? []).map((r) => r.userId).filter((u) => u !== me.id)
+    const times = ids.map((uid) => participantTimes(c, uid, { read: receipts[uid], delivered: delivered[uid] }))
+    const t0 = Date.parse(newestMine.createdAt)
+    const seenBy = people.filter((_, i) => times[i]?.read && Date.parse(times[i].read!) >= t0)
+    return { state: tickFor(newestMine, times), seenBy, anySeen: seenBy.length }
+  }, [c, newestMine, members.data, receipts, delivered, me.id])
 
+  const tickState = tick?.state === "seen" ? "seen" : tick?.state
   const rows = useMemo<Row[]>(() => {
     const out: Row[] = []
     const ordered = [...confirmed].reverse()
@@ -175,11 +204,11 @@ export function Thread({ id, dock }: { id: string; dock?: DockControls }) {
         kind: "message",
         m,
         pending: p,
-        status: p ? p.status : m.id === newestMineId ? "sent" : null,
+        status: p ? p.status : m.id === newestMineId ? (tickState ?? "sent") : null,
       })
     }
     return out
-  }, [confirmed, pendings, me, newestMineId, firstUnreadId, unreadAtOpen])
+  }, [confirmed, pendings, me, newestMineId, firstUnreadId, unreadAtOpen, tickState])
 
   // ── Scrolling: start at the bottom, keep position when older pages load, follow new messages ──
   const scroller = useRef<HTMLDivElement>(null)
@@ -296,6 +325,23 @@ export function Thread({ id, dock }: { id: string; dock?: DockControls }) {
   )
   const retry = (p: PendingMessage) => void sendPending(ctx, p, failText, locale)
 
+  async function saveEdit(m: MessageResponse, text: string) {
+    setEditing(null)
+    if (text === m.text) return
+    await optimistic({
+      apply: () =>
+        applyMessageChange(ctx, {
+          event: "message_updated",
+          message: { ...m, text, edited: true, editedAt: new Date().toISOString() },
+        }),
+      rollback: () => applyMessageChange(ctx, { event: "message_updated", message: m }),
+      request: () => api.messages.edit(m.id, text),
+      onSuccess: (saved) => applyMessageChange(ctx, { event: "message_updated", message: saved }),
+      failMessage: t({ en: "Couldn’t edit", km: "មិនអាចកែបានទេ" }),
+      locale,
+    })
+  }
+
   // ── Reactions (optimistic) ──────────────────────────────────────
   async function react(m: MessageResponse, emoji: string | null) {
     const before = m
@@ -310,10 +356,65 @@ export function Thread({ id, dock }: { id: string; dock?: DockControls }) {
   }
 
   // Stable callbacks so memoized rows only re-render when their own message changes
-  const handlers = useRef({ react, retry, refresh: list.refresh })
+  // Composer modes + dialogs driven by the bubble menu
+  const [replyTo, setReplyTo] = useState<MessageResponse | null>(null)
+  const [editing, setEditing] = useState<MessageResponse | null>(null)
+  const [forwarding, setForwarding] = useState<MessageResponse | null>(null)
+  const [searchOpen, setSearchOpen] = useState(false)
+
+  async function unsend(m: MessageResponse) {
+    await optimistic({
+      apply: () => applyMessageChange(ctx, { event: "message_updated", message: asRemoved(m) }),
+      rollback: () => applyMessageChange(ctx, { event: "message_updated", message: m }),
+      request: () => api.messages.remove(m.id, "everyone"),
+      failMessage: t({ en: "Couldn’t unsend", km: "មិនអាចដកបានទេ" }),
+      locale,
+    })
+  }
+  async function deleteForMe(m: MessageResponse) {
+    await optimistic({
+      apply: () => list.update((items) => items.filter((x) => x.id !== m.id)),
+      rollback: () => void list.refresh(),
+      request: () => api.messages.remove(m.id, "me"),
+      failMessage: t({ en: "Couldn’t delete", km: "មិនអាចលុបបានទេ" }),
+      locale,
+    })
+  }
+  function action(kind: MessageAction, m: MessageResponse) {
+    if (kind === "reply") {
+      setEditing(null)
+      setReplyTo(m)
+    } else if (kind === "edit") {
+      setReplyTo(null)
+      setEditing(m)
+    } else if (kind === "forward") setForwarding(m)
+    else if (kind === "unsend") void unsend(m)
+    else if (kind === "deleteForMe") void deleteForMe(m)
+  }
+
+  /** Search result → scroll to it, loading older pages (up to 6) until it's there */
+  async function jumpTo(m: MessageResponse) {
+    setSearchOpen(false)
+    for (let i = 0; i < 6; i++) {
+      const el = document.getElementById(`msg-${m.id}`)
+      if (el) {
+        atBottom.current = false
+        el.scrollIntoView({ block: "center", behavior: prefersReducedMotion() ? "auto" : "smooth" })
+        el.animate([{ opacity: 0.35 }, { opacity: 1 }], { duration: 700, easing: "ease-out" })
+        return
+      }
+      if (!list.hasMore) break
+      list.loadMore()
+      await new Promise((r) => setTimeout(r, 700))
+    }
+    toast(t({ en: "That message is further back in the chat", km: "សារនោះនៅខាងដើមការជជែកទៀត" }))
+  }
+
+  const handlers = useRef({ react, retry, refresh: list.refresh, action })
   useEffect(() => {
-    handlers.current = { react, retry, refresh: list.refresh }
+    handlers.current = { react, retry, refresh: list.refresh, action }
   })
+  const onAction = useCallback((kind: MessageAction, m: MessageResponse) => handlers.current.action(kind, m), [])
   const onReact = useCallback((m: MessageResponse, e: string | null) => void handlers.current.react(m, e), [])
   const onRetry = useCallback((p: PendingMessage) => handlers.current.retry(p), [])
   const onExpired = useCallback(() => void handlers.current.refresh(), [])
@@ -439,6 +540,11 @@ export function Thread({ id, dock }: { id: string; dock?: DockControls }) {
                       </span>
                     ) : c.otherUserOnline ? (
                       <span className="text-success">{t({ en: "Active now", km: "កំពុងសកម្ម" })}</span>
+                    ) : c.otherUserLastActiveAt ? (
+                      <span className="text-faint">
+                        {t({ en: "Active ", km: "សកម្ម " })}
+                        <RelativeTime iso={c.otherUserLastActiveAt} long />
+                      </span>
                     ) : (
                       <span className="text-faint">@{c.otherUser?.username}</span>
                     )}
@@ -471,6 +577,17 @@ export function Thread({ id, dock }: { id: string; dock?: DockControls }) {
                 <Button
                   variant="ghost"
                   size="icon"
+                  className="max-md:size-11"
+                  aria-label={t({ en: "Search in this chat", km: "ស្វែងរកក្នុងការជជែកនេះ" })}
+                  aria-pressed={searchOpen}
+                  onClick={() => setSearchOpen((o) => !o)}
+                >
+                  <Search />
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className="max-md:size-11"
                   aria-label={t({ en: "Chat info", km: "ព័ត៌មានការជជែក" })}
                   aria-pressed={infoOpen}
                   onClick={() => setInfoOpen((o) => !o)}
@@ -484,6 +601,9 @@ export function Thread({ id, dock }: { id: string; dock?: DockControls }) {
           </header>
         )}
 
+        {searchOpen && !dock && (
+          <ChatSearch conversationId={id} onPick={(m) => void jumpTo(m)} onClose={() => setSearchOpen(false)} />
+        )}
         <div className="relative min-h-0 flex-1">
           <div
             ref={scroller}
@@ -543,12 +663,12 @@ export function Thread({ id, dock }: { id: string; dock?: DockControls }) {
                       rows[i - 1]?.kind === "message" ? (rows[i - 1] as { m: MessageResponse }).m : undefined
                     const after =
                       rows[i + 1]?.kind === "message" ? (rows[i + 1] as { m: MessageResponse }).m : undefined
-                    const seenLabel =
-                      m.id === seenId
-                        ? t({ en: "Seen", km: "បានឃើញ" })
-                        : groupSeen?.id === m.id
-                          ? t({ en: `Seen by ${groupSeen.n}`, km: `បានឃើញដោយ ${groupSeen.n}` })
-                          : undefined
+                    const seen = m.id === newestMineId && tick && tick.anySeen > 0 && !r.pending
+                    const seenLabel = seen
+                      ? isGroup
+                        ? t({ en: `Seen by ${tick.anySeen}`, km: `បានឃើញដោយ ${tick.anySeen}` })
+                        : t({ en: "Seen", km: "បានឃើញ" })
+                      : undefined
                     return (
                       <MessageRow
                         key={r.pending ? r.pending.clientMessageId : (m.clientMessageId ?? m.id)}
@@ -556,6 +676,7 @@ export function Thread({ id, dock }: { id: string; dock?: DockControls }) {
                         pending={r.pending}
                         status={seenLabel ? null : r.status}
                         seenLabel={seenLabel}
+                        seenBy={seen ? tick.seenBy : undefined}
                         meId={me.id}
                         isGroup={!!isGroup}
                         joinedAbove={sameRun(before, m)}
@@ -564,6 +685,7 @@ export function Thread({ id, dock }: { id: string; dock?: DockControls }) {
                         onReact={onReact}
                         onRetry={onRetry}
                         onExpired={onExpired}
+                        onAction={onAction}
                       />
                     )
                   })}
@@ -625,7 +747,22 @@ export function Thread({ id, dock }: { id: string; dock?: DockControls }) {
         </div>
 
         {c?.isRequest && <RequestBanner c={c} />}
-        {c ? <Composer c={c} onSend={enqueue} /> : <ComposerSkeleton />}
+        {c ? (
+          <Composer
+            c={c}
+            onSend={enqueue}
+            replyTo={replyTo}
+            editing={editing}
+            onCancelMode={() => {
+              setReplyTo(null)
+              setEditing(null)
+            }}
+            onEdit={(m, text) => void saveEdit(m, text)}
+          />
+        ) : (
+          <ComposerSkeleton />
+        )}
+        <ForwardDialog message={forwarding} onOpenChange={(o) => !o && setForwarding(null)} />
       </section>
 
       {c && !dock && infoOpen && wide && (
@@ -676,6 +813,7 @@ function toMessage(
     storyId: null,
     sharedPostId: null,
     sharedReelId: null,
+    replyTo: p.replyTo ?? null,
     reactions: [],
     createdAt: p.createdAt,
   }
@@ -807,6 +945,18 @@ function useTypingPublisher(id: string) {
 
 const drafts = new Map<string, string>()
 
+type MessageAction = "reply" | "forward" | "edit" | "unsend" | "deleteForMe"
+
+/** Quote shown on an optimistic reply until the server's replyTo arrives */
+const replyPreview = (m: MessageResponse) => ({
+  id: m.id,
+  senderId: m.senderId,
+  senderName: m.sender?.displayName ?? null,
+  type: m.type,
+  text: m.text,
+  unavailable: false,
+})
+
 const IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp"]
 /** Images from a paste or a drop (the backend accepts jpeg / png / webp, 10 per go) */
 const imagesFrom = (list: FileList | null | undefined) =>
@@ -817,9 +967,17 @@ const imagesFrom = (list: FileList | null | undefined) =>
 function Composer({
   c,
   onSend,
+  replyTo,
+  editing,
+  onCancelMode,
+  onEdit,
 }: {
   c: ConversationResponse
   onSend: (p: Omit<PendingMessage, "clientMessageId" | "conversationId" | "status" | "createdAt">) => void
+  replyTo: MessageResponse | null
+  editing: MessageResponse | null
+  onCancelMode: () => void
+  onEdit: (m: MessageResponse, text: string) => void
 }) {
   const { t } = useLocale()
   // Draft per conversation: survives minimising a docked window and navigating away
@@ -843,6 +1001,27 @@ function Composer({
     el.style.height = `${Math.min(el.scrollHeight, 140)}px`
   }, [text])
 
+  // Edit mode: the draft is parked and the message text goes into the input; Esc / ✕ restores it
+  const [stash, setStash] = useState("")
+  const [editingId, setEditingId] = useState<string | null>(null)
+  if ((editing?.id ?? null) !== editingId) {
+    setEditingId(editing?.id ?? null)
+    if (editing) {
+      setStash(text)
+      setText(editing.text ?? "")
+    }
+  }
+  useEffect(() => {
+    if (replyTo || editing) area.current?.focus()
+  }, [replyTo, editing])
+  function cancelMode() {
+    if (editing) {
+      setText(stash)
+      setStash("")
+    }
+    onCancelMode()
+  }
+
   const [emojiOpen, setEmojiOpen] = useState(false)
   /** Insert at the caret (keeps the picker open for a few in a row) */
   function insertEmoji(emoji: string) {
@@ -861,131 +1040,172 @@ function Composer({
     e?.preventDefault()
     const value = text.trim()
     if (!value) return
-    onSend({ type: "text", text: value })
+    if (editing) {
+      onEdit(editing, value)
+      setText(stash)
+      setStash("")
+      return
+    }
+    onSend({ type: "text", text: value, ...(replyTo ? { replyTo: replyPreview(replyTo) } : {}) })
+    onCancelMode()
     setText("")
     typing.stop()
     area.current?.focus()
   }
 
   return (
-    <form
-      onSubmit={submit}
-      className="flex shrink-0 items-end gap-1 border-t border-line bg-surface px-3 py-3 pb-[max(12px,env(safe-area-inset-bottom))] md:px-5"
-    >
-      {recording ? (
-        <VoiceRecorder
-          onCancel={() => setRecording(false)}
-          onError={(msg) => {
-            setRecording(false)
-            toast.error(msg)
-          }}
-          onDone={(file, durationMs) => {
-            setRecording(false)
-            onSend({ type: "voice", file, durationMs, previewUrl: URL.createObjectURL(file) })
-          }}
-        />
-      ) : (
-        <>
+    <>
+      {(replyTo || editing) && (
+        <div className="flex shrink-0 animate-slide-up items-center gap-3 border-t border-line bg-surface px-4 pt-2.5 md:px-6">
+          <span className="h-9 w-[3px] shrink-0 rounded-full bg-primary" aria-hidden="true" />
+          <span className="min-w-0 flex-1">
+            <span className="block text-label-s text-brand-text">
+              {editing
+                ? t({ en: "Editing message", km: "កំពុងកែសារ" })
+                : t({
+                    en: `Replying to ${replyTo?.sender?.displayName ?? ""}`,
+                    km: `កំពុងឆ្លើយតប ${replyTo?.sender?.displayName ?? ""}`,
+                  })}
+            </span>
+            <span className="block truncate text-body-s text-muted-foreground">
+              {(editing ?? replyTo)?.text ?? t({ en: "Attachment", km: "ឯកសារភ្ជាប់" })}
+            </span>
+          </span>
           <Button
             type="button"
             variant="ghost"
-            size="icon"
-            aria-label={t({ en: "Send a photo", km: "ផ្ញើរូបថត" })}
-            className="press text-brand-text"
-            onClick={() => fileRef.current?.click()}
+            size="icon-sm"
+            className="max-md:size-11"
+            aria-label={t({ en: "Cancel", km: "បោះបង់" })}
+            onClick={cancelMode}
           >
-            <ImageIcon />
+            <X />
           </Button>
-          <input
-            ref={fileRef}
-            type="file"
-            accept="image/jpeg,image/png,image/webp"
-            multiple
-            hidden
-            onChange={(e) => {
-              for (const file of Array.from(e.target.files ?? []).slice(0, 10)) {
-                onSend({ type: "image", file, previewUrl: URL.createObjectURL(file) })
-              }
-              e.target.value = ""
+        </div>
+      )}
+      <form
+        onSubmit={submit}
+        onKeyDown={(e) => e.key === "Escape" && (replyTo || editing) && cancelMode()}
+        className={cn(
+          "flex shrink-0 items-end gap-1 bg-surface px-3 py-3 pb-[max(12px,env(safe-area-inset-bottom))] md:px-5",
+          !(replyTo || editing) && "border-t border-line",
+        )}
+      >
+        {recording ? (
+          <VoiceRecorder
+            onCancel={() => setRecording(false)}
+            onError={(msg) => {
+              setRecording(false)
+              toast.error(msg)
+            }}
+            onDone={(file, durationMs) => {
+              setRecording(false)
+              onSend({ type: "voice", file, durationMs, previewUrl: URL.createObjectURL(file) })
             }}
           />
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            aria-label={t({ en: "Record a voice note", km: "ថតសារសំឡេង" })}
-            className="press text-brand-text"
-            onClick={() => setRecording(true)}
-          >
-            <Mic />
-          </Button>
-          <label className="flex min-h-11 min-w-0 flex-1 items-center rounded-[22px] bg-subtle py-1.5 pr-3 pl-4 focus-within:shadow-focus">
-            <span className="sr-only">{t({ en: `Message ${name}`, km: `ផ្ញើសារទៅ ${name}` })}</span>
-            <textarea
-              ref={area}
-              rows={1}
-              value={text}
-              maxLength={MAX_MESSAGE}
-              lang={km ? "km" : undefined}
+        ) : (
+          <>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              aria-label={t({ en: "Send a photo", km: "ផ្ញើរូបថត" })}
+              className="press text-brand-text"
+              onClick={() => fileRef.current?.click()}
+            >
+              <ImageIcon />
+            </Button>
+            <input
+              ref={fileRef}
+              type="file"
+              accept="image/jpeg,image/png,image/webp"
+              multiple
+              hidden
               onChange={(e) => {
-                setText(e.target.value)
-                if (e.target.value.trim()) typing.ping()
-                else typing.stop()
-              }}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
-                  e.preventDefault()
-                  submit()
+                for (const file of Array.from(e.target.files ?? []).slice(0, 10)) {
+                  onSend({ type: "image", file, previewUrl: URL.createObjectURL(file) })
                 }
+                e.target.value = ""
               }}
-              onBlur={typing.stop}
-              onPaste={(e) => {
-                const files = imagesFrom(e.clipboardData?.files)
-                if (!files.length) return
-                e.preventDefault()
-                for (const file of files) onSend({ type: "image", file, previewUrl: URL.createObjectURL(file) })
-              }}
-              placeholder={t({ en: "Write a message…", km: "សរសេរសារ…" })}
-              className={cn(
-                "max-h-[140px] min-w-0 flex-1 resize-none bg-transparent py-1 outline-none placeholder:text-faint",
-                km ? "font-khmer text-km-body" : "text-body-m",
-              )}
             />
-            <Popover open={emojiOpen} onOpenChange={setEmojiOpen}>
-              <PopoverTrigger asChild>
-                <button
-                  type="button"
-                  aria-label={t({ en: "Emoji", km: "អារម្មណ៍" })}
-                  className="-mr-1 ml-1 flex size-9 shrink-0 items-center justify-center self-end rounded-full text-muted-foreground outline-none hover:bg-pressed hover:text-foreground focus-visible:shadow-focus aria-expanded:text-brand-text max-md:size-11"
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              aria-label={t({ en: "Record a voice note", km: "ថតសារសំឡេង" })}
+              className="press text-brand-text"
+              onClick={() => setRecording(true)}
+            >
+              <Mic />
+            </Button>
+            <label className="flex min-h-11 min-w-0 flex-1 items-center rounded-[22px] bg-subtle py-1.5 pr-3 pl-4 focus-within:shadow-focus">
+              <span className="sr-only">{t({ en: `Message ${name}`, km: `ផ្ញើសារទៅ ${name}` })}</span>
+              <textarea
+                ref={area}
+                rows={1}
+                value={text}
+                maxLength={MAX_MESSAGE}
+                lang={km ? "km" : undefined}
+                onChange={(e) => {
+                  setText(e.target.value)
+                  if (e.target.value.trim()) typing.ping()
+                  else typing.stop()
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                    e.preventDefault()
+                    submit()
+                  }
+                }}
+                onBlur={typing.stop}
+                onPaste={(e) => {
+                  const files = imagesFrom(e.clipboardData?.files)
+                  if (!files.length) return
+                  e.preventDefault()
+                  for (const file of files) onSend({ type: "image", file, previewUrl: URL.createObjectURL(file) })
+                }}
+                placeholder={t({ en: "Write a message…", km: "សរសេរសារ…" })}
+                className={cn(
+                  "max-h-[140px] min-w-0 flex-1 resize-none bg-transparent py-1 outline-none placeholder:text-faint",
+                  km ? "font-khmer text-km-body" : "text-body-m",
+                )}
+              />
+              <Popover open={emojiOpen} onOpenChange={setEmojiOpen}>
+                <PopoverTrigger asChild>
+                  <button
+                    type="button"
+                    aria-label={t({ en: "Emoji", km: "អារម្មណ៍" })}
+                    className="-mr-1 ml-1 flex size-9 shrink-0 items-center justify-center self-end rounded-full text-muted-foreground outline-none hover:bg-pressed hover:text-foreground focus-visible:shadow-focus aria-expanded:text-brand-text max-md:size-11"
+                  >
+                    <Smile className="size-5" />
+                  </button>
+                </PopoverTrigger>
+                <PopoverContent
+                  side="top"
+                  align="end"
+                  className="w-auto p-0"
+                  // Picking returns focus to the input (caret); that must not close the picker
+                  onFocusOutside={(e) => e.preventDefault()}
                 >
-                  <Smile className="size-5" />
-                </button>
-              </PopoverTrigger>
-              <PopoverContent
-                side="top"
-                align="end"
-                className="w-auto p-0"
-                // Picking returns focus to the input (caret); that must not close the picker
-                onFocusOutside={(e) => e.preventDefault()}
-              >
-                {emojiOpen && <EmojiPicker onPick={insertEmoji} />}
-              </PopoverContent>
-            </Popover>
-          </label>
-        </>
-      )}
-      {!recording && (
-        <Button
-          type="submit"
-          size="icon"
-          aria-label={t({ en: "Send", km: "ផ្ញើ" })}
-          disabled={!text.trim()}
-          className={cn("ml-1 press transition-transform duration-micro", text.trim() ? "scale-100" : "scale-90")}
-        >
-          <Send />
-        </Button>
-      )}
-    </form>
+                  {emojiOpen && <EmojiPicker onPick={insertEmoji} />}
+                </PopoverContent>
+              </Popover>
+            </label>
+          </>
+        )}
+        {!recording && (
+          <Button
+            type="submit"
+            size="icon"
+            aria-label={t({ en: "Send", km: "ផ្ញើ" })}
+            disabled={!text.trim()}
+            className={cn("ml-1 press transition-transform duration-micro", text.trim() ? "scale-100" : "scale-90")}
+          >
+            <Send />
+          </Button>
+        )}
+      </form>
+    </>
   )
 }
 
@@ -1003,11 +1223,15 @@ const MessageRow = memo(function MessageRow({
   onReact,
   onRetry,
   onExpired,
+  onAction,
+  seenBy,
 }: {
   m: MessageResponse
   pending?: PendingMessage
   status: BubbleStatus
   seenLabel?: string
+  seenBy?: { id: string; avatarUrl: string | null; name: string }[]
+  onAction: (kind: MessageAction, m: MessageResponse) => void
   meId: string
   isGroup: boolean
   joinedAbove: boolean
@@ -1052,6 +1276,18 @@ const MessageRow = memo(function MessageRow({
           showMeta={!joinedBelow || !!p}
           status={status}
           seenLabel={seenLabel}
+          seenBy={seenBy}
+          handlers={
+            p || m.removed
+              ? undefined
+              : {
+                  reply: () => onAction("reply", m),
+                  forward: m.type !== "intro" && m.type !== "story_reply" ? () => onAction("forward", m) : undefined,
+                  edit: canEdit(m, meId) ? () => onAction("edit", m) : undefined,
+                  unsend: canUnsend(m, meId) ? () => onAction("unsend", m) : undefined,
+                  deleteForMe: () => onAction("deleteForMe", m),
+                }
+          }
           progress={p?.progress}
           localUrl={p?.previewUrl}
           onRetry={p ? () => onRetry(p) : undefined}

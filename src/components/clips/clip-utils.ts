@@ -116,19 +116,11 @@ export function clipFileProblem(file: { type: string; size: number }, durationMs
 
 // ── Clip editor (trim + cover) ──
 
-/**
- * Server-side trim / cover is behind a flag until the backend ships it (NEXT_PUBLIC_REEL_TRIM=on).
- * Outside production builds, localStorage "zolie:reel-trim" = "on" previews the UI.
- */
+/** Server-side trim / cover (live on the API). On unless NEXT_PUBLIC_REEL_TRIM=off. */
 export function reelTrimEnabled(): boolean {
-  if (process.env.NEXT_PUBLIC_REEL_TRIM === "on") return true
-  if (process.env.NODE_ENV === "production" || typeof window === "undefined") return false
-  try {
-    return localStorage.getItem("zolie:reel-trim") === "on"
-  } catch {
-    return false
-  }
+  return process.env.NEXT_PUBLIC_REEL_TRIM !== "off"
 }
+
 export const TRIM_MIN_MS = 1000
 
 export type ClipEdits = { trimStartMs: number; trimEndMs: number; coverTimeMs: number }

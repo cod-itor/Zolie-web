@@ -123,7 +123,7 @@ export function SearchView() {
           </div>
           <div id="search-results" role="tabpanel" className="mt-4">
             {type === "top" && <TopPeople q={q} />}
-            <Results key={`${type}:${q}`} q={q} type={type === "top" ? "posts" : type} />
+            <Results key={`${type}:${q}`} q={q} type={type === "top" ? "posts" : type} top={type === "top"} />
           </div>
         </>
       ) : (
@@ -133,8 +133,11 @@ export function SearchView() {
   )
 }
 
-function Results({ q, type }: { q: string; type: SearchType }) {
-  const { t } = useLocale()
+function Results({ q, type, top = false }: { q: string; type: SearchType; top?: boolean }) {
+  const { t, locale } = useLocale()
+  // Top tab: the people above share this query (same key as TopPeople), so the empty state can account for them
+  const people = useApi(top ? ["search", "users", q, "top"] : null, () => api.search(q, "users", { limit: 3 }))
+  const hasPeople = (people.data?.items.length ?? 0) > 0
   const list = useCursorList<SearchResult[SearchType]>(["search", type, q], (cursor) =>
     api.search(q, type, { cursor, limit: type === "reels" ? 16 : 20 }),
   )
@@ -147,6 +150,13 @@ function Results({ q, type }: { q: string; type: SearchType }) {
   }
   if (list.error && list.items.length === 0)
     return <InlineError error={list.error} onRetry={() => void list.refresh()} />
+  if (list.items.length === 0 && top && (hasPeople || people.isLoading)) {
+    return hasPeople ? (
+      <p lang={locale} className="animate-fade-in px-2 text-body-s text-muted-foreground">
+        {t({ en: "No posts match this search.", km: "គ្មានការបង្ហោះត្រូវនឹងការស្វែងរកនេះទេ។" })}
+      </p>
+    ) : null
+  }
   if (list.items.length === 0) {
     return (
       <div className="animate-fade-in rounded-[24px] border border-line bg-surface">

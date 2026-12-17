@@ -23,7 +23,7 @@ import { Button } from "@/components/ui/button"
 import { useSession } from "@/lib/auth/session"
 import { useLocale } from "@/lib/i18n/locale"
 
-const PUBLIC_PREFIXES = ["/guest", "/post", "/u", "/events", "/clips", "/tag", "/place", "/sounds"]
+const PUBLIC_PREFIXES = ["/guest", "/search", "/post", "/u", "/events", "/clips", "/tag", "/place", "/sounds"]
 const PRIVATE_EXCEPTIONS = [
   /^\/events\/new$/,
   /^\/events\/[^/]+\/edit$/,

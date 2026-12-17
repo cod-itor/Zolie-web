@@ -489,5 +489,15 @@ export function demoAdminUser(id: string): AdminUserResponse | null {
     createdAt: ago(60 * 24 * 90),
     reportsAgainst: against,
     actions: [],
+    verified: o.id === users.dara.id,
+    verifiedAt: o.id === users.dara.id ? ago(60 * 24 * 30) : null,
+    deactivatedAt: null,
+    deleteAfter: null,
+    lastActiveAt: ago(45),
   }
+}
+
+/** Every demo account (owners of reported content + the demo people), for GET /admin/users. */
+export function demoAdminUserIds(): string[] {
+  return [...Object.values(users), ...Object.values(OWNERS)].map((x) => x.id)
 }

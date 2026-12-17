@@ -16,6 +16,7 @@ import { longDate } from "@/lib/format"
 import { useMe, useSession } from "@/lib/auth/session"
 import { useLocale } from "@/lib/i18n/locale"
 
+import { DataExport, Deactivate } from "./account-privacy"
 import { DeletionBanner } from "./delete-account"
 import { InfoRow, LinkRow, SettingsCard, SettingsPage } from "./settings-ui"
 
@@ -71,6 +72,8 @@ export function AccountSettings() {
         <InfoRow icon={<CalendarDays />} title={{ en: "Joined", km: "ចូលរួម" }} value={fmt(me.createdAt, locale)} />
       </SettingsCard>
       <EmailVerification />
+      <DataExport />
+      <Deactivate />
     </SettingsPage>
   )
 }

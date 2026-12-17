@@ -9,6 +9,8 @@
  */
 import { useSyncExternalStore } from "react"
 
+import type { ReplyPreviewResponse } from "@/types/api"
+
 type Listener = () => void
 
 export class Store<T> {
@@ -50,6 +52,8 @@ export interface PendingMessage {
   durationMs?: number
   file?: File
   mediaId?: string
+  /** Replying to a message (b909494): sent as replyToMessageId, shown as a quote meanwhile */
+  replyTo?: ReplyPreviewResponse
   status: "sending" | "failed"
   progress?: number
   createdAt: string
@@ -140,6 +144,20 @@ export function setReceipt(conversationId: string, readerId: string, readUpTo: s
 }
 
 export const useReceipts = (conversationId: string) => useStore(receiptStore, (s) => s[conversationId] ?? NO_RECEIPTS)
+
+/** Delivered receipts (b909494): conversation → user → deliveredUpTo, this session */
+export const deliveredStore = new Store<Record<string, Record<string, string>>>({})
+
+export function setDelivered(conversationId: string, userId: string, upTo: string) {
+  deliveredStore.set((s) => {
+    const cur = s[conversationId] ?? NO_RECEIPTS
+    if (cur[userId] && Date.parse(cur[userId]) >= Date.parse(upTo)) return s
+    return { ...s, [conversationId]: { ...cur, [userId]: upTo } }
+  })
+}
+
+export const useDelivered = (conversationId: string) =>
+  useStore(deliveredStore, (s) => s[conversationId] ?? NO_RECEIPTS)
 
 // ── Open threads ───────────────────────────────────────────────────
 

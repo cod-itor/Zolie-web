@@ -188,7 +188,14 @@ function AnswersList({ storyId, sticker }: { storyId: string; sticker: StickerRe
               <PersonRow key={`${a.user.id}-${a.createdAt}`} user={a.user} style={staggerStyle(i, firstLoad)}>
                 <span className="block text-body-s [overflow-wrap:anywhere] text-muted-foreground" dir="auto">
                   {a.text ??
-                    (a.value != null ? (
+                    (a.option != null ? (
+                      <span className="inline-flex items-center gap-1.5">
+                        {sticker.type === "quiz" && sticker.correctOption != null && (
+                          <span aria-hidden="true">{sticker.correctOption === a.option ? "✅" : "❌"}</span>
+                        )}
+                        {sticker.options?.find((o) => o.index === a.option)?.text ?? `#${a.option + 1}`}
+                      </span>
+                    ) : a.value != null ? (
                       <span className="inline-flex items-center gap-2">
                         <span className="text-[18px]">{sticker.emoji}</span>
                         <span className="h-1.5 w-24 overflow-hidden rounded-full bg-subtle">

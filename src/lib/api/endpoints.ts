@@ -4,7 +4,18 @@
  * Components and hooks call these (directly or through src/lib/api/hooks.ts) — never fetch().
  */
 import type {
+  AdminActionResponse,
   AdminReportResponse,
+  AdminStatsResponse,
+  AdminUserActionRequest,
+  AdminUserRowResponse,
+  AdminUserStatusFilter,
+  DataExportResponse,
+  HiddenWordsRequest,
+  HiddenWordsResponse,
+  LoginEventResponse,
+  MuteRequest,
+  MuteResponse,
   AdminUserResponse,
   AvailabilityResponse,
   CollectionResponse,
@@ -12,6 +23,7 @@ import type {
   ConversationFolder,
   ConversationResponse,
   CountResponse,
+  GroupedNotificationResponse,
   CreateGroupRequest,
   CreatePostRequest,
   CreateReelRequest,
@@ -35,6 +47,10 @@ import type {
   EventRequest,
   EventResponse,
   BulkFollowResponse,
+  NotMeResponse,
+  ExploreInterestResponse,
+  HashtagFollowResponse,
+  PlaceDetailResponse,
   ExploreItem,
   FeedTab,
   FollowResponse,
@@ -87,6 +103,10 @@ import type {
   UploadUrlRequest,
   UploadUrlResponse,
   UserSummaryResponse,
+  HighlightDetailResponse,
+  HighlightRequest,
+  HighlightResponse,
+  StickerResponse,
 } from "@/types/api"
 
 import { del, get, patch, post, put } from "./client"
@@ -107,6 +127,8 @@ export const auth = {
     post<CustomTokenResponse>("/auth/email-codes/login", { identifier, code }, { auth: "none" }),
   resetPassword: (identifier: string, code: string, newPassword: string) =>
     post<void>("/auth/password-reset", { identifier, code, newPassword }, { auth: "none" }),
+  /** "That wasn't me" link from a login-alert email: logs out every device of that account */
+  notMe: (token: string) => post<NotMeResponse>("/auth/not-me", { token }, { auth: "none" }),
 }
 
 // ── Me / account ───────────────────────────────────────────────────
@@ -140,11 +162,25 @@ export const me = {
   acceptFollowRequest: (userId: ID) => post<void>(`/me/follow-requests/${userId}/accept`),
   declineFollowRequest: (userId: ID) => del<void>(`/me/follow-requests/${userId}`),
   removeFollower: (userId: ID) => del<void>(`/me/followers/${userId}`),
+  /** Hashtags I follow */
+  hashtags: () => get<HashtagResponse[]>("/me/hashtags"),
+  /** Places I saved */
+  places: () => get<PlaceDetailResponse[]>("/me/places"),
   /** Follow several people at once (onboarding), max 30 */
   followMany: (userIds: ID[]) => post<BulkFollowResponse>("/me/follows/bulk", { userIds }),
   reports: (page: Page = {}) => get<CursorPage<ReportResponse>>("/me/reports", page),
   setNote: (text: string) => put<NoteResponse>("/me/note", { text }),
   deleteNote: () => del<void>("/me/note"),
+  // Account & privacy (V9/V10)
+  muted: (page: Page = {}) => get<CursorPage<MuteResponse>>("/me/muted", page),
+  restricted: (page: Page = {}) => get<CursorPage<UserSummaryResponse>>("/me/restricted", page),
+  hiddenWords: () => get<HiddenWordsResponse>("/me/hidden-words"),
+  setHiddenWords: (body: HiddenWordsRequest) => put<HiddenWordsResponse>("/me/hidden-words", body),
+  loginActivity: (page: Page = {}) => get<CursorPage<LoginEventResponse>>("/me/login-activity", page),
+  loginNotMe: (id: ID) => post<NotMeResponse>(`/me/login-activity/${id}/not-me`),
+  dataExport: () => get<DataExportResponse>("/me/data-export"),
+  requestDataExport: () => post<DataExportResponse>("/me/data-export"),
+  deactivate: () => post<void>("/me/deactivate"),
 }
 
 export const interests = {
@@ -164,6 +200,11 @@ export const users = {
   unfollow: (userId: ID) => del<FollowResponse>(`/users/${userId}/follow`),
   block: (userId: ID) => put<void>(`/users/${userId}/block`),
   unblock: (userId: ID) => del<void>(`/users/${userId}/block`),
+  // Account & privacy (V9/V10)
+  mute: (userId: ID, body?: MuteRequest) => put<MuteResponse>(`/users/${userId}/mute`, body),
+  unmute: (userId: ID) => del<void>(`/users/${userId}/mute`),
+  restrict: (userId: ID) => put<void>(`/users/${userId}/restrict`),
+  unrestrict: (userId: ID) => del<void>(`/users/${userId}/restrict`),
   /** People you might like (rail card, in-feed row); hidden when the API isn't there or returns none */
   suggested: (limit = 12) => get<SuggestedUsersResponse>("/users/suggested", { limit }),
 }
@@ -184,7 +225,7 @@ export const feed = {
 // ── Explore (discovery release; 404 on older servers) ────────────────
 export const explore = {
   feed: (page: Page & { interest?: number } = {}) => get<CursorPage<ExploreItem>>("/explore", page),
-  interests: () => get<InterestResponse[]>("/explore/interests"),
+  interests: () => get<ExploreInterestResponse[]>("/explore/interests"),
 }
 
 export const posts = {
@@ -207,6 +248,10 @@ export const posts = {
   comments: (id: ID, page: Page = {}) => get<CursorPage<CommentResponse>>(`/posts/${id}/comments`, page),
   addComment: (id: ID, text: string, parentId?: ID) =>
     post<CommentResponse>(`/posts/${id}/comments`, { text, ...(parentId ? { parentId } : {}) }),
+  // Comments (V10): owner pins one comment; owner reviews comments held back by hidden words
+  pinComment: (id: ID, commentId: ID) => put<CommentResponse>(`/posts/${id}/pinned-comment`, { commentId }),
+  unpinComment: (id: ID) => del<void>(`/posts/${id}/pinned-comment`),
+  hiddenComments: (id: ID, page: Page = {}) => get<CursorPage<CommentResponse>>(`/posts/${id}/comments/hidden`, page),
 }
 
 export const comments = {
@@ -214,6 +259,9 @@ export const comments = {
   like: (id: ID) => put<LikeResponse>(`/comments/${id}/like`),
   unlike: (id: ID) => del<LikeResponse>(`/comments/${id}/like`),
   remove: (id: ID) => del<void>(`/comments/${id}`),
+  // Comments (V10)
+  edit: (id: ID, text: string) => patch<CommentResponse>(`/comments/${id}`, { text }),
+  approve: (id: ID) => post<CommentResponse>(`/comments/${id}/approve`),
 }
 
 // ── Reels (Clips) ──────────────────────────────────────────────────
@@ -235,6 +283,10 @@ export const reels = {
   comments: (id: ID, page: Page = {}) => get<CursorPage<CommentResponse>>(`/reels/${id}/comments`, page),
   addComment: (id: ID, text: string, parentId?: ID) =>
     post<CommentResponse>(`/reels/${id}/comments`, { text, ...(parentId ? { parentId } : {}) }),
+  // Comments (V10)
+  pinComment: (id: ID, commentId: ID) => put<CommentResponse>(`/reels/${id}/pinned-comment`, { commentId }),
+  unpinComment: (id: ID) => del<void>(`/reels/${id}/pinned-comment`),
+  hiddenComments: (id: ID, page: Page = {}) => get<CursorPage<CommentResponse>>(`/reels/${id}/comments/hidden`, page),
 }
 
 // ── Stories ────────────────────────────────────────────────────────
@@ -253,6 +305,25 @@ export const stories = {
     get<StickerAnswersResponse>(`/stories/${id}/stickers/${stickerId}/responses`, page),
   setReminder: (id: ID, stickerId: ID) => put<void>(`/stories/${id}/stickers/${stickerId}/reminder`),
   removeReminder: (id: ID, stickerId: ID) => del<void>(`/stories/${id}/stickers/${stickerId}/reminder`),
+  /** Poll / quiz: option index (from 0); returns the sticker with counts */
+  vote: (id: ID, stickerId: ID, option: number) =>
+    post<StickerResponse>(`/stories/${id}/stickers/${stickerId}/votes`, { option }),
+  /** Quick reaction (sent to the author as a DM with the story preview) */
+  react: (id: ID, reaction: ReactionEmoji) => post<MessageResponse>(`/stories/${id}/reactions`, { reaction }),
+  unreact: (id: ID) => del<void>(`/stories/${id}/reactions`),
+  /** My expired stories (for highlights) */
+  archive: (page: Page = {}) => get<CursorPage<StoryResponse>>("/me/stories/archive", page),
+}
+
+// ── Highlights (V10) ───────────────────────────────────────────────
+export const highlights = {
+  byUser: (userId: ID) => get<HighlightResponse[]>(`/users/${userId}/highlights`),
+  get: (id: ID) => get<HighlightDetailResponse>(`/highlights/${id}`),
+  create: (body: HighlightRequest) => post<HighlightResponse>("/me/highlights", body),
+  update: (id: ID, body: HighlightRequest) => patch<HighlightResponse>(`/me/highlights/${id}`, body),
+  remove: (id: ID) => del<void>(`/me/highlights/${id}`),
+  addStory: (id: ID, storyId: ID) => put<void>(`/me/highlights/${id}/stories/${storyId}`),
+  removeStory: (id: ID, storyId: ID) => del<void>(`/me/highlights/${id}/stories/${storyId}`),
 }
 
 // ── Messages ───────────────────────────────────────────────────────
@@ -279,11 +350,27 @@ export const conversations = {
   setRole: (id: ID, userId: ID, role: "admin" | "member") =>
     put<GroupMemberResponse[]>(`/conversations/${id}/members/${userId}/role`, { role }),
   leave: (id: ID) => post<void>(`/conversations/${id}/leave`),
+  // Messaging (b909494)
+  /** Number of conversations with unread messages (the nav badge) */
+  unreadCount: () => get<CountResponse>("/conversations/unread-count"),
+  pin: (id: ID) => put<void>(`/conversations/${id}/pin`),
+  unpin: (id: ID) => del<void>(`/conversations/${id}/pin`),
+  searchMessages: (id: ID, q: string, page: Page = {}) =>
+    get<CursorPage<MessageResponse>>(`/conversations/${id}/messages/search`, { q, ...page }),
 }
 
 export const messages = {
   react: (id: ID, emoji: string) => put<MessageResponse>(`/messages/${id}/reaction`, { reaction: emoji }),
   unreact: (id: ID) => del<MessageResponse>(`/messages/${id}/reaction`),
+  // Messaging (b909494)
+  /** Search my messages across every conversation */
+  search: (q: string, page: Page = {}) => get<CursorPage<MessageResponse>>("/messages/search", { q, ...page }),
+  /** Within 15 minutes of sending */
+  edit: (id: ID, text: string) => patch<MessageResponse>(`/messages/${id}`, { text }),
+  /** "everyone" = unsend (own text / image / voice, within 1 hour); "me" = hide it just for me */
+  remove: (id: ID, scope: "me" | "everyone") => del<void>(`/messages/${id}?for=${scope}`),
+  /** Up to 5 conversations at once */
+  forward: (id: ID, conversationIds: ID[]) => post<MessageResponse[]>(`/messages/${id}/forward`, { conversationIds }),
 }
 
 export const notes = {
@@ -295,6 +382,9 @@ export const notifications = {
   list: (page: Page = {}) => get<CursorPage<NotificationResponse>>("/notifications", page),
   unreadCount: () => get<UnreadCountResponse>("/notifications/unread-count"),
   markRead: (upToId?: ID) => post<void>("/notifications/read", upToId ? { upToId } : {}),
+  /** Grouped (V10): same-target likes / reactions / comments within 24 h as one item with actors + actorCount */
+  listGrouped: (page: Page = {}) =>
+    get<CursorPage<GroupedNotificationResponse>>("/notifications", { ...page, grouped: true }),
 }
 
 // ── Search & discovery ─────────────────────────────────────────────
@@ -315,11 +405,17 @@ export const hashtags = {
   search: (q?: string) => get<HashtagResponse[]>("/hashtags", { q }),
   posts: (tag: string, page: Page = {}) => get<CursorPage<PostResponse>>(`/hashtags/${enc(tag)}/posts`, page),
   reels: (tag: string, page: Page = {}) => get<CursorPage<ReelResponse>>(`/hashtags/${enc(tag)}/reels`, page),
+  follow: (tag: string) => put<HashtagFollowResponse>(`/hashtags/${enc(tag)}/follow`),
+  unfollow: (tag: string) => del<HashtagFollowResponse>(`/hashtags/${enc(tag)}/follow`),
 }
 
 export const places = {
   search: (q?: string) => get<PlaceResponse[]>("/places", { q }),
   popular: () => get<PlaceResponse[]>("/places/popular"),
+  get: (id: ID) => get<PlaceDetailResponse>(`/places/${id}`),
+  posts: (id: ID, page: Page = {}) => get<CursorPage<PostResponse>>(`/places/${id}/posts`, page),
+  save: (id: ID) => put<{ saved: boolean }>(`/places/${id}/save`),
+  unsave: (id: ID) => del<{ saved: boolean }>(`/places/${id}/save`),
 }
 
 export const sounds = {
@@ -402,4 +498,14 @@ export const admin = {
   act: (reportId: ID, body: ModerationActionRequest) =>
     post<AdminReportResponse>(`/admin/reports/${reportId}/actions`, body),
   user: (userId: ID) => get<AdminUserResponse>(`/admin/users/${userId}`),
+  // V9
+  users: (filters: { q?: string; status?: AdminUserStatusFilter; verified?: boolean } & Page = {}) =>
+    get<CursorPage<AdminUserRowResponse>>("/admin/users", {
+      ...filters,
+      verified: filters.verified === undefined ? undefined : String(filters.verified),
+    }),
+  actOnUser: (userId: ID, body: AdminUserActionRequest) =>
+    post<AdminUserResponse>(`/admin/users/${userId}/actions`, body),
+  actions: (page: Page = {}) => get<CursorPage<AdminActionResponse>>("/admin/actions", page),
+  stats: () => get<AdminStatsResponse>("/admin/stats"),
 }

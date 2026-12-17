@@ -35,6 +35,7 @@ import {
   UserMinus,
   UserRoundX,
   VolumeX,
+  Star,
   ShieldMinus,
 } from "lucide-react"
 
@@ -66,9 +67,10 @@ import { cn } from "@/lib/utils"
 import type { ConversationResponse, ProfileResponse } from "@/types/api"
 
 import { CollectionsGrid } from "./collections"
-import { ACCOUNT_FEATURES, isVerified } from "./account-features"
+import { isVerified } from "./account-features"
 import { DefaultCover } from "./default-cover"
 import { FollowButton, withFollowStatus } from "./follow-button"
+import { MuteDialog, RestrictDialog, useRelation } from "./mute-restrict"
 import { ProfileSkeleton, TileRowSkeleton } from "./page-skeletons"
 import { GridSkeleton, PostTile, ReelTile } from "./profile-grid"
 import { accountKeys, firstName, mergePinned, mutualLine, placeName, websiteHref, websiteLabel } from "./profile-utils"
@@ -330,6 +332,15 @@ export function ProfileHeader({
             <h1 className="flex items-center gap-2 text-h2 break-words md:text-[36px] md:leading-[44px] md:font-bold md:tracking-[-0.015em]">
               <span className="min-w-0">{profile.displayName}</span>
               {isVerified(profile) && <VerifiedBadge className="size-4" />}
+              {!profile.isMe && profile.isCloseFriend && (
+                <span
+                  title={t({ en: "On your Close friends list", km: "នៅក្នុងបញ្ជីមិត្តជិតស្និទ្ធរបស់អ្នក" })}
+                  className="inline-flex size-5 shrink-0 items-center justify-center rounded-full bg-[#22c55e] text-white"
+                >
+                  <Star className="size-3 fill-current" aria-hidden="true" />
+                  <span className="sr-only">{t({ en: "Close friend", km: "មិត្តជិតស្និទ្ធ" })}</span>
+                </span>
+              )}
               {profile.isPrivate && (
                 <Lock
                   className="size-5 shrink-0 text-muted-foreground"
@@ -686,6 +697,12 @@ function ProfileMenu({
 }) {
   const { t, locale } = useLocale()
   const [reportOpen, setReportOpen] = useState(false)
+  const [menuOpen, setMenuOpen] = useState(false)
+  const [muteOpen, setMuteOpen] = useState(false)
+  const [restrictOpen, setRestrictOpen] = useState(false)
+  // Mute / restrict state comes from the viewer's own lists; fetched the first time the menu opens
+  const [wantRelation, setWantRelation] = useState(false)
+  const relation = useRelation(profile.id, wantRelation && !profile.isMe)
   const { mutate } = useSWRConfig()
   const name = firstName(profile.displayName)
 
@@ -735,7 +752,13 @@ function ProfileMenu({
 
   return (
     <>
-      <DropdownMenu>
+      <DropdownMenu
+        open={menuOpen}
+        onOpenChange={(o) => {
+          setMenuOpen(o)
+          if (o) setWantRelation(true)
+        }}
+      >
         <DropdownMenuTrigger asChild>
           <Button
             variant="ghost"
@@ -756,25 +779,20 @@ function ProfileMenu({
             </DropdownMenuItem>
           )}
           <DropdownMenuSeparator />
-          {/* Mute posts · Mute stories · Restrict — shown only once the server supports them (account-features.ts) */}
-          {ACCOUNT_FEATURES.mute && !profile.isBlockedByMe && (
+          {/* Mute posts · Mute stories · Restrict · Block · Report */}
+          {!profile.isBlockedByMe && (
             <>
-              <DropdownMenuItem
-                onSelect={() => toast(t({ en: "Muting isn’t available yet", km: "មិនទាន់អាចបិទសំឡេងបានទេ" }))}
-              >
-                <VolumeX /> {t({ en: "Mute posts", km: "បិទការបង្ហោះ" })}
+              <DropdownMenuItem onSelect={() => setMuteOpen(true)}>
+                <VolumeX />{" "}
+                {relation.mute
+                  ? t({ en: "Muted · Edit", km: "បានបិទសំឡេង · កែ" })
+                  : t({ en: "Mute posts & stories", km: "បិទការបង្ហោះ និងរឿង" })}
               </DropdownMenuItem>
-              <DropdownMenuItem
-                onSelect={() => toast(t({ en: "Muting isn’t available yet", km: "មិនទាន់អាចបិទសំឡេងបានទេ" }))}
-              >
-                <VolumeX /> {t({ en: "Mute stories", km: "បិទរឿង" })}
+              <DropdownMenuItem onSelect={() => setRestrictOpen(true)}>
+                <ShieldMinus />{" "}
+                {relation.restricted ? t({ en: "Unrestrict", km: "ឈប់កំហិត" }) : t({ en: "Restrict", km: "កំហិត" })}
               </DropdownMenuItem>
             </>
-          )}
-          {ACCOUNT_FEATURES.restrict && !profile.isBlockedByMe && (
-            <DropdownMenuItem onSelect={() => toast(t({ en: "Restrict isn’t available yet", km: "មិនទាន់អាចកំហិតបានទេ" }))}>
-              <ShieldMinus /> {t({ en: "Restrict", km: "កំហិត" })}
-            </DropdownMenuItem>
           )}
           <DropdownMenuItem onSelect={() => void toggleBlock()} className="text-danger focus:text-danger">
             <Ban />{" "}
@@ -787,6 +805,13 @@ function ProfileMenu({
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
+      <MuteDialog user={profile} current={relation.mute} open={muteOpen} onOpenChange={setMuteOpen} />
+      <RestrictDialog
+        user={profile}
+        restricted={!!relation.restricted}
+        open={restrictOpen}
+        onOpenChange={setRestrictOpen}
+      />
       <ReportDialog
         target={{ type: "user", id: profile.id, label: name }}
         open={reportOpen}

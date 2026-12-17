@@ -216,7 +216,7 @@ export function SuggestedRow() {
             ))
           : items.map((s, i) => {
               const u = s.user
-              const verified = u.isVerified ?? u.verified
+              const verified = !!u.verified
               return (
                 <li
                   key={u.id}

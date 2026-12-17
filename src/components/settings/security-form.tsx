@@ -21,12 +21,14 @@ import { authClient } from "@/lib/auth/auth-client"
 import { useSession } from "@/lib/auth/session"
 import { useLocale } from "@/lib/i18n/locale"
 
+import { LoginActivity } from "./account-privacy"
 import { SettingsCard, SettingsPage } from "./settings-ui"
 
 export function SecurityForm() {
   return (
     <SettingsPage title={{ en: "Password & security", km: "ពាក្យសម្ងាត់ និងសុវត្ថិភាព" }}>
       <ChangePassword />
+      <LoginActivity />
       <RevokeSessions />
     </SettingsPage>
   )

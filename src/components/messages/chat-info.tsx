@@ -21,6 +21,8 @@ import {
   UserPlus,
   UserRound,
   X,
+  Pin,
+  PinOff,
 } from "lucide-react"
 import { toast } from "sonner"
 import { useSWRConfig } from "swr"
@@ -70,6 +72,17 @@ export function ChatInfo({ c, onClose }: { c: ConversationResponse; onClose?: ()
   const [busy, setBusy] = useState(false)
   const [report, setReport] = useState(false)
   const [adding, setAdding] = useState(false)
+
+  async function togglePin() {
+    const next = !c.pinned
+    await optimistic({
+      apply: () => patchConversation(ctx, c.id, (x) => ({ ...x, pinned: next })),
+      rollback: () => patchConversation(ctx, c.id, (x) => ({ ...x, pinned: !next })),
+      request: () => (next ? api.conversations.pin(c.id) : api.conversations.unpin(c.id)),
+      failMessage: t({ en: "Couldn’t change the pin", km: "មិនអាចខ្ទាស់បានទេ" }),
+      locale,
+    })
+  }
 
   async function toggleMute() {
     const next = !c.muted
@@ -147,6 +160,13 @@ export function ChatInfo({ c, onClose }: { c: ConversationResponse; onClose?: ()
       label: c.muted ? { en: "Unmute", km: "បើកសំឡេង" } : { en: "Mute", km: "បិទសំឡេង" },
       onClick: toggleMute,
     },
+    {
+      icon: c.pinned ? PinOff : Pin,
+      label: c.pinned ? { en: "Unpin", km: "ឈប់ខ្ទាស់" } : { en: "Pin", km: "ខ្ទាស់" },
+      onClick: togglePin,
+      // Pinning is for the inbox (not requests / Sneh)
+      hidden: c.isRequest || c.type === "dating",
+    },
     { icon: Trash2, label: { en: "Clear", km: "សម្អាត" }, onClick: () => setConfirm(clearChat) },
     isGroup
       ? { icon: LogOut, label: { en: "Leave", km: "ចាកចេញ" }, onClick: () => setConfirm(leave), danger: true }
@@ -183,7 +203,7 @@ export function ChatInfo({ c, onClose }: { c: ConversationResponse; onClose?: ()
         </>
       )}
 
-      <div className="mt-4 grid w-full grid-cols-4 gap-2">
+      <div className="mt-4 grid w-full grid-cols-3 gap-2 min-[380px]:grid-cols-4">
         {actions
           .filter((a) => !a.hidden)
           .map((a) => (

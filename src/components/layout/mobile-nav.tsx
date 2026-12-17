@@ -2,7 +2,7 @@
 
 import Link from "next/link"
 import { usePathname } from "next/navigation"
-import { Calendar, House, LogIn, MessageSquareText, Plus, SquarePlay, User, UserPlus } from "lucide-react"
+import { Compass, House, LogIn, MessageSquareText, Plus, Search, SquarePlay, User, UserPlus } from "lucide-react"
 import { cn } from "@/lib/utils"
 
 import { CountBadge } from "@/components/shared/bits"
@@ -142,13 +142,13 @@ function MobileNavRestoring({ pathname }: { pathname: string }) {
   )
 }
 
-/** Phones, signed out: Explore, Clips, Join, Events, Log in */
+/** Phones, signed out: Explore, Search, Join, Clips, Log in (Events: Explore page + Search chips) */
 export function GuestMobileNav({ pathname }: { pathname: string }) {
   const { t } = useLocale()
   const items = [
-    { label: t({ en: "Explore", km: "រុករក" }), href: "/guest", icon: House },
+    { label: t({ en: "Explore", km: "រុករក" }), href: "/guest", icon: Compass },
+    { label: t({ en: "Search", km: "ស្វែងរក" }), href: "/search", icon: Search },
     { label: t({ en: "Clips", km: "ក្លីប" }), href: "/clips", icon: SquarePlay },
-    { label: t({ en: "Events", km: "ព្រឹត្តិការណ៍" }), href: "/events", icon: Calendar },
     { label: t({ en: "Log in", km: "ចូល" }), href: `/login?next=${encodeURIComponent(pathname)}`, icon: LogIn },
   ]
   const link = (it: (typeof items)[number]) => {

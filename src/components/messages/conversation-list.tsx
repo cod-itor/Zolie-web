@@ -8,7 +8,7 @@
 import { useDeferredValue, useEffect, useState } from "react"
 import { unstable_serialize as serialize, useSWRConfig, type Cache } from "swr"
 import Link from "next/link"
-import { BellOff, Heart, MessageSquareText, Pencil, Search, StickyNote, Users, X } from "lucide-react"
+import { BellOff, Heart, MessageSquareText, Pencil, Pin, Search, StickyNote, Users, X } from "lucide-react"
 
 import { CountBadge, EmptyState } from "@/components/shared/bits"
 import { SegmentedTabs } from "@/components/shared/segmented-tabs"
@@ -197,6 +197,7 @@ export function ConversationList({ activeId }: { activeId?: string }) {
           </ul>
         )}
         {!list.isLoading && <ListFooter list={list} skeleton={<ConversationRowsSkeleton count={1} />} />}
+        {query && <MessageResults query={query} />}
       </div>
 
       <NewChatDialog open={newChat} onOpenChange={setNewChat} />
@@ -294,6 +295,9 @@ function ConversationRow({ c, active }: { c: ConversationResponse; active: boole
       <span className="min-w-0 flex-1">
         <span className="flex items-center gap-2">
           <span className={cn("truncate text-title-s", unread && "font-bold")}>{conversationTitle(c)}</span>
+          {c.pinned && (
+            <Pin className="size-3.5 shrink-0 rotate-45 text-faint" aria-label={t({ en: "Pinned", km: "បានខ្ទាស់" })} />
+          )}
           {c.muted && (
             <BellOff className="size-3.5 shrink-0 text-faint" aria-label={t({ en: "Muted", km: "បានបិទសំឡេង" })} />
           )}
@@ -391,5 +395,57 @@ function EmptyFolder({
         ) : undefined
       }
     />
+  )
+}
+
+/** Inbox search also finds messages (GET /messages/search) — a result opens that chat */
+function MessageResults({ query }: { query: string }) {
+  const { t, locale } = useLocale()
+  const list = useCursorList(["message-search", query], (cursor) => api.messages.search(query, { cursor, limit: 20 }))
+  if (!list.isLoading && list.items.length === 0) return null
+  return (
+    <section className="mt-2 animate-fade-in" aria-label={t({ en: "Messages", km: "សារ" })}>
+      <h2
+        lang={locale}
+        className={cn("px-3 pt-2 pb-1 text-overline text-muted-foreground", locale === "en" && "uppercase")}
+      >
+        {t({ en: "Messages", km: "សារ" })}
+      </h2>
+      {list.isLoading ? (
+        <ConversationRowsSkeleton count={2} />
+      ) : (
+        <ul>
+          {list.items.map((m) => {
+            const km = hasKhmer(m.text ?? "")
+            return (
+              <li key={m.id}>
+                <Link
+                  href={`/messages/${m.conversationId}`}
+                  className="flex items-center gap-3 rounded-[18px] px-3 py-3 outline-none hover:bg-subtle focus-visible:shadow-focus"
+                >
+                  <UserAvatar src={m.sender?.avatarUrl} alt="" size={48} />
+                  <span className="min-w-0 flex-1">
+                    <span className="flex items-center gap-2">
+                      <span className="truncate text-title-s">{m.sender?.displayName}</span>
+                      <RelativeTime iso={m.createdAt} className="ml-auto shrink-0 text-caption text-faint" />
+                    </span>
+                    <span
+                      lang={km ? "km" : undefined}
+                      className={cn(
+                        "line-clamp-2 text-muted-foreground",
+                        km ? "font-khmer text-km-small" : "text-body-s",
+                      )}
+                    >
+                      {m.text}
+                    </span>
+                  </span>
+                </Link>
+              </li>
+            )
+          })}
+        </ul>
+      )}
+      <ListFooter list={list} skeleton={<ConversationRowsSkeleton count={1} />} />
+    </section>
   )
 }

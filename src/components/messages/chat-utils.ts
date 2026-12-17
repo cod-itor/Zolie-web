@@ -52,12 +52,68 @@ export function foldersFor(c: ConversationResponse): ConversationFolder[] {
 export const sortTime = (c: ConversationResponse) => Date.parse(c.lastMessageAt ?? c.createdAt)
 
 /** Insert or replace a conversation and keep the list ordered newest first. */
-export function upsertConversation(items: ConversationResponse[], c: ConversationResponse): ConversationResponse[] {
+/**
+ * Insert or replace a conversation, newest first. `pinnedFirst` (the inbox) keeps pinned chats on top:
+ * a pinned chat keeps its place among the pins (server order: pinned_at), a new pin goes first.
+ */
+export function upsertConversation(
+  items: ConversationResponse[],
+  c: ConversationResponse,
+  { pinnedFirst = false }: { pinnedFirst?: boolean } = {},
+): ConversationResponse[] {
+  const idx = items.findIndex((x) => x.id === c.id)
+  if (pinnedFirst && c.pinned) {
+    if (idx >= 0 && items[idx].pinned) {
+      const next = items.slice()
+      next[idx] = c
+      return next
+    }
+    return [c, ...items.filter((x) => x.id !== c.id)]
+  }
   const rest = items.filter((x) => x.id !== c.id)
   const t = sortTime(c)
-  const at = rest.findIndex((x) => sortTime(x) <= t)
+  const start = pinnedFirst ? rest.findIndex((x) => !x.pinned) : 0
+  const from = start === -1 ? rest.length : start
+  const at = rest.findIndex((x, i) => i >= from && sortTime(x) <= t)
   return at === -1 ? [...rest, c] : [...rest.slice(0, at), c, ...rest.slice(at)]
 }
+
+/** Effective read / delivered time of a participant: server readStates merged with live receipts */
+export function participantTimes(
+  c: ConversationResponse | undefined,
+  userId: string,
+  live: { read?: string; delivered?: string } | undefined,
+) {
+  const state = c?.readStates?.find((r) => r.userId === userId)
+  const later = (a?: string | null, b?: string | null) =>
+    !a ? (b ?? undefined) : !b ? a : Date.parse(a) >= Date.parse(b) ? a : b
+  const read = later(state?.lastReadAt, live?.read)
+  // Reading implies delivery
+  const delivered = later(later(state?.deliveredAt, live?.delivered), read)
+  return { read, delivered }
+}
+
+/** Tick state of one of my messages for a set of other participants */
+export function tickFor(
+  m: MessageResponse,
+  others: { read?: string; delivered?: string }[],
+): "sent" | "delivered" | "seen" {
+  const t = Date.parse(m.createdAt)
+  if (others.length && others.every((o) => o.read && Date.parse(o.read) >= t)) return "seen"
+  if (others.length && others.every((o) => o.delivered && Date.parse(o.delivered) >= t)) return "delivered"
+  return "sent"
+}
+
+/** Server limits (ConversationServiceImpl EDIT_WINDOW / UNSEND_WINDOW / UNSENDABLE) */
+export const EDIT_WINDOW_MS = 15 * 60_000
+export const UNSEND_WINDOW_MS = 60 * 60_000
+export const canEdit = (m: MessageResponse, meId: string | undefined, now = Date.now()) =>
+  m.senderId === meId && m.type === "text" && !m.removed && now - Date.parse(m.createdAt) < EDIT_WINDOW_MS
+export const canUnsend = (m: MessageResponse, meId: string | undefined, now = Date.now()) =>
+  m.senderId === meId &&
+  !m.removed &&
+  ["text", "image", "voice", "shared_post", "shared_reel"].includes(m.type) &&
+  now - Date.parse(m.createdAt) < UNSEND_WINDOW_MS
 
 export function removeConversation(items: ConversationResponse[], id: string) {
   return items.some((x) => x.id === id) ? items.filter((x) => x.id !== id) : items
@@ -123,6 +179,9 @@ export function groupReactions(m: MessageResponse, meId: string | undefined) {
 export function previewText(m: MessageResponse | null, meId: string | undefined, isGroup: boolean): Copy {
   if (!m) return { en: "Say hi 👋", km: "និយាយសួស្តី 👋" }
   const mine = m.senderId === meId
+  if (m.removed) {
+    return mine ? { en: "You unsent a message", km: "អ្នកបានដកសារមួយ" } : { en: "Message unsent", km: "សារត្រូវបានដក" }
+  }
   const other = isGroup && m.sender ? firstName(m.sender.displayName) : null
   const who: Copy | null = mine ? { en: "You: ", km: "អ្នក៖ " } : other ? { en: `${other}: `, km: `${other}៖ ` } : null
   const prefix = (c: Copy): Copy => (who ? { en: who.en + c.en, km: who.km + c.km } : c)

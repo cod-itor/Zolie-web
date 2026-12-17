@@ -294,7 +294,14 @@ export const routes: MockRoute[] = [
   }),
 
   // ── Notifications ────────────────────────────────────────────────
-  route("GET", "/notifications", ({ query }) => paginate(notifications, query)),
+  route("GET", "/notifications", ({ query }) =>
+    paginate(
+      query.get("grouped") === "true"
+        ? notifications.map((n) => ({ ...n, actors: n.actor ? [n.actor] : [], actorCount: n.actor ? 1 : 0 }))
+        : notifications,
+      query,
+    ),
+  ),
   route("GET", "/notifications/unread-count", () => ({ unreadCount: notifications.filter((n) => !n.read).length })),
   route("POST", "/notifications/read", ({ body }) => {
     const upTo = body?.upToId

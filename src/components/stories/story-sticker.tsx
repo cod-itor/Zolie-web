@@ -5,10 +5,13 @@
  *   question     → POST /stories/{id}/stickers/{stickerId}/responses {text}
  *   emoji slider → POST …/responses {value 0–100}
  *   countdown    → PUT / DELETE …/reminder
+ *   poll / quiz  → POST …/votes {option} (returns the sticker with counts; quiz reveals the right answer)
+ *   link         → opens the address · mention → the person's profile
  * `preview` renders a static version (story editor, landing page). Own stickers show the answer count.
  */
 import { useState } from "react"
-import { Bell, BellRing, Check, Send } from "lucide-react"
+import Link from "next/link"
+import { Bell, BellRing, Check, Link2, Send, X } from "lucide-react"
 import { toast } from "sonner"
 
 import { api, errorMessage, hasCode } from "@/lib/api"
@@ -40,6 +43,9 @@ type Props = {
 }
 
 export function StorySticker(props: Props) {
+  if (props.sticker.type === "poll" || props.sticker.type === "quiz") return <Choices {...props} />
+  if (props.sticker.type === "link") return <LinkSticker {...props} />
+  if (props.sticker.type === "mention") return <MentionSticker {...props} />
   if (props.sticker.type === "countdown") return <Countdown {...props} />
   if (props.sticker.type === "emoji_slider") return <EmojiSlider {...props} />
   return <Question {...props} />
@@ -290,5 +296,154 @@ function Question({ sticker, className, preview, storyId, isMine, onInteract, on
         </div>
       )}
     </form>
+  )
+}
+
+/** Poll and quiz: tap a choice to vote; afterwards (or for the owner) the results show as bars. */
+function Choices({ sticker, className, preview, storyId, isMine, onChange, onOpenAnswers }: Props) {
+  const { t, locale } = useLocale()
+  const [voting, setVoting] = useState<number | null>(null)
+  const quiz = sticker.type === "quiz"
+  const options = sticker.options ?? []
+  const mine = sticker.myOption ?? null
+  const showResults = !preview && (isMine || mine !== null)
+  const total = options.reduce((n, o) => n + (o.voteCount ?? 0), 0)
+  const num = (n: number) => (locale === "km" ? kmDigits(n) : String(n))
+
+  async function vote(i: number) {
+    if (preview || isMine || mine !== null || voting !== null || !storyId || !sticker.id) return
+    setVoting(i)
+    const before = sticker
+    onChange?.({ ...sticker, myOption: i, answered: true })
+    try {
+      const fresh = await api.stories.vote(storyId, sticker.id, i)
+      onChange?.(fresh)
+    } catch (e) {
+      if (hasCode(e, "ALREADY_ANSWERED")) onChange?.({ ...before, answered: true })
+      else {
+        onChange?.(before)
+        toast.error(errorMessage(e, locale))
+      }
+    } finally {
+      setVoting(null)
+    }
+  }
+
+  return (
+    <div className={cn("w-[280px] rounded-[22px] bg-white p-4 text-ink shadow-lg", className)}>
+      {sticker.prompt && (
+        <p dir="auto" className="mb-3 text-center text-title-m [overflow-wrap:anywhere]">
+          {sticker.prompt}
+        </p>
+      )}
+      {quiz && !sticker.prompt && (
+        <p lang={locale} className="mb-3 text-center text-overline text-[#6e6388] uppercase">
+          {t({ en: "Quiz", km: "សំណួរប្រកួត" })}
+        </p>
+      )}
+      <div className="flex flex-col gap-2" role="group">
+        {options.map((o) => {
+          const picked = mine === o.index
+          const right = quiz && showResults && sticker.correctOption === o.index
+          const wrong = quiz && picked && sticker.correctOption != null && sticker.correctOption !== o.index
+          // Percent from the counts when we have them (the server value is only a fallback), clamped to 0–100
+          const pct = Math.min(
+            100,
+            Math.max(0, total > 0 && o.voteCount != null ? Math.round((o.voteCount * 100) / total) : (o.percent ?? 0)),
+          )
+          return (
+            <button
+              key={o.index}
+              type="button"
+              disabled={preview || isMine || mine !== null || voting !== null}
+              aria-pressed={picked}
+              onClick={() => void vote(o.index)}
+              className={cn(
+                "relative flex min-h-11 items-center overflow-hidden rounded-[14px] border px-3 text-left text-label-l outline-none focus-visible:shadow-focus disabled:cursor-default",
+                right ? "border-[#22c55e]" : wrong ? "border-danger" : picked ? "border-primary" : "border-[#e3dbf3]",
+              )}
+            >
+              {showResults && (
+                <span
+                  aria-hidden="true"
+                  className={cn(
+                    "absolute inset-y-0 left-0 origin-left transition-transform duration-large ease-enter",
+                    right ? "bg-[#22c55e]/20" : wrong ? "bg-danger/15" : "bg-[#efe7ff]",
+                  )}
+                  style={{ width: "100%", transform: `scaleX(${pct / 100})` }}
+                />
+              )}
+              <span dir="auto" className="relative flex-1 py-2 [overflow-wrap:anywhere]">
+                {o.text}
+              </span>
+              {voting === o.index && (
+                <span className="relative size-4 animate-spin rounded-full border-2 border-primary/30 border-t-primary" />
+              )}
+              {showResults && (
+                <span className="relative flex items-center gap-1 text-label-s text-[#6e6388] tabular-nums">
+                  {right && <Check className="size-4 animate-pop text-[#16a34a]" aria-hidden="true" />}
+                  {wrong && <X className="size-4 animate-pop text-danger" aria-hidden="true" />}
+                  {num(pct)}%
+                </span>
+              )}
+            </button>
+          )
+        })}
+      </div>
+      {!preview && quiz && mine !== null && sticker.isCorrect != null && (
+        <p lang={locale} className="mt-2 animate-fade-in text-center text-label-m">
+          {sticker.isCorrect ? t({ en: "You got it! 🎉", km: "ត្រឹមត្រូវ! 🎉" }) : t({ en: "Not quite", km: "មិនទាន់ត្រូវ" })}
+        </p>
+      )}
+      {!preview && isMine && <OwnerCount light count={sticker.responseCount ?? 0} onOpen={onOpenAnswers} />}
+    </div>
+  )
+}
+
+function hostOf(url: string) {
+  try {
+    return new URL(url).hostname.replace(/^www\./, "")
+  } catch {
+    return url
+  }
+}
+
+function LinkSticker({ sticker, className, preview }: Props) {
+  const label = sticker.prompt || (sticker.url ? hostOf(sticker.url) : "Link")
+  const body = (
+    <span className="inline-flex max-w-[260px] items-center gap-2 rounded-full bg-white px-4 py-2.5 text-label-l text-brand-text shadow-lg">
+      <Link2 className="size-4 shrink-0" aria-hidden="true" />
+      <span className="truncate">{label}</span>
+    </span>
+  )
+  if (preview || !sticker.url) return <span className={className}>{body}</span>
+  return (
+    <a
+      href={sticker.url}
+      target="_blank"
+      rel="noopener noreferrer nofollow"
+      className={cn("block rounded-full outline-none focus-visible:shadow-focus", className)}
+    >
+      {body}
+    </a>
+  )
+}
+
+function MentionSticker({ sticker, className, preview }: Props) {
+  const u = sticker.mentionedUser
+  if (!u) return null
+  const body = (
+    <span className="inline-flex items-center rounded-[12px] bg-white px-3 py-1.5 text-title-m text-ink uppercase shadow-lg">
+      @{u.username}
+    </span>
+  )
+  if (preview) return <span className={className}>{body}</span>
+  return (
+    <Link
+      href={`/u/${u.username}`}
+      className={cn("block rounded-[12px] outline-none focus-visible:shadow-focus", className)}
+    >
+      {body}
+    </Link>
   )
 }

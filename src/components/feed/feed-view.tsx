@@ -78,7 +78,7 @@ function useStoredTab(userId: string | undefined): FeedTab | null {
       if (!userId) return null
       try {
         const v = localStorage.getItem(tabKey(userId))
-        return v === "for_you" || v === "following" ? v : null
+        return v === "for_you" || v === "following" || v === "nearby" ? v : null
       } catch {
         return null
       }
@@ -190,6 +190,7 @@ export function HomeFeed({ mode }: { mode: "home" | "public" }) {
           items={[
             { id: "for_you", label: t({ en: "For you", km: "សម្រាប់អ្នក" }), lang: locale },
             { id: "following", label: t({ en: "Following", km: "កំពុងតាមដាន" }), lang: locale },
+            { id: "nearby", label: t({ en: "Nearby", km: "ជិតខ្ញុំ" }), lang: locale },
           ]}
         />
       )}

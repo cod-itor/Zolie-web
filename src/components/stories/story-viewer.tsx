@@ -9,7 +9,7 @@
  *   • own story: viewers, sticker answers, delete · others: reply, quick reactions, stickers, report
  * Switching person updates the URL in place (no remount), so the next ring plays without a flash.
  */
-import { useCallback, useEffect, useRef, useState, ViewTransition } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState, ViewTransition } from "react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { useSWRConfig } from "swr"
@@ -44,13 +44,21 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { api, errorMessage, hasCode } from "@/lib/api"
 import { prefetch, useApi } from "@/lib/api/hooks"
 import { keys } from "@/lib/api/keys"
+import { optimistic } from "@/lib/api/optimistic"
 import { useMe } from "@/lib/auth/session"
 import { useLocale } from "@/lib/i18n/locale"
 import { REACTIONS } from "@/lib/reactions"
 import { cn } from "@/lib/utils"
-import type { StickerResponse, StoryResponse, StoryRingResponse, UserSummaryResponse } from "@/types/api"
+import type {
+  HighlightDetailResponse,
+  ReactionEmoji,
+  StickerResponse,
+  StoryResponse,
+  StoryRingResponse,
+  UserSummaryResponse,
+} from "@/types/api"
 
-import { useHighlightsAvailable } from "./story-highlights"
+import { AddToHighlightDialog, highlightKey, highlightsKey, useHighlightsAvailable } from "./story-highlights"
 import { StickerAnswersSheet, ViewersSheet } from "./story-sheets"
 import { StorySticker, type StickerView } from "./story-sticker"
 import {
@@ -69,29 +77,47 @@ const HOLD_MS = 180
 /** Position in the current person's stories; -1 = their last story (when stepping back into them). */
 type Pos = { user: string; i: number }
 
-export function StoryViewer({ username: initialUsername }: { username: string }) {
+/** Opens a person's current stories (`username`) or one highlight (`highlightId`). */
+export function StoryViewer({
+  username: initialUsername = "",
+  highlightId,
+}: {
+  username?: string
+  highlightId?: string
+}) {
   const { t, locale } = useLocale()
   const router = useRouter()
   const me = useMe()
   const { mutate } = useSWRConfig()
   const { rings } = useStoryRings()
 
-  const [username, setUsername] = useState(initialUsername)
-  const ring = rings?.find((r) => r.user.username === username)
-  const isMeUser = username === me.username
+  // Highlight mode: one highlight's stories, no ring navigation, no "seen" tracking
+  const hlKey = highlightId ? highlightKey(highlightId) : null
+  const hl = useApi(hlKey, () => api.highlights.get(highlightId as string))
+  const [username, setUsername] = useState(highlightId ? `highlight:${highlightId}` : initialUsername)
+  const ring = highlightId ? undefined : rings?.find((r) => r.user.username === username)
+  const isMeUser = highlightId ? hl.data?.owner.id === me.id : username === me.username
   // No ring (e.g. a link from a profile or notification): resolve the id from the profile
-  const profile = useApi(!ring && !isMeUser ? keys.profile(username) : null, () => api.users.profile(username))
-  const userId = isMeUser ? me.id : (ring?.user.id ?? profile.data?.id ?? null)
-  const storiesKey = userId ? keys.userStories(userId) : null
+  const profile = useApi(!highlightId && !ring && !isMeUser ? keys.profile(username) : null, () =>
+    api.users.profile(username),
+  )
+  const userId = highlightId
+    ? (hl.data?.owner.id ?? null)
+    : isMeUser
+      ? me.id
+      : (ring?.user.id ?? profile.data?.id ?? null)
+  const storiesKey = !highlightId && userId ? keys.userStories(userId) : null
   const storiesRes = useApi(storiesKey, () => api.users.stories(userId as string))
-  const list = storiesRes.data
-  const person: UserSummaryResponse | null =
-    ring?.user ?? (isMeUser ? me : null) ?? list?.[0]?.author ?? (profile.data ? { ...profile.data } : null)
+  const list = highlightId ? hl.data?.stories : storiesRes.data
+  const navRings = useMemo(() => (highlightId ? [] : (rings ?? [])), [highlightId, rings])
+  const person: UserSummaryResponse | null = highlightId
+    ? (hl.data?.owner ?? null)
+    : (ring?.user ?? (isMeUser ? me : null) ?? list?.[0]?.author ?? (profile.data ? { ...profile.data } : null))
 
   // Start at the first unseen story — decided once per person, so marking seen doesn't move us
   const [pos, setPos] = useState<Pos | null>(null)
   if (list && list.length > 0 && (!pos || pos.user !== username)) {
-    setPos({ user: username, i: firstUnseenIndex(list) })
+    setPos({ user: username, i: highlightId ? 0 : firstUnseenIndex(list) })
   }
   const rawIndex = pos?.user === username ? pos.i : 0
   const index = list && list.length > 0 ? (rawIndex < 0 ? list.length - 1 : Math.min(rawIndex, list.length - 1)) : 0
@@ -134,20 +160,20 @@ export function StoryViewer({ username: initialUsername }: { username: string })
   const next = useCallback(() => {
     if (!list) return
     if (index < list.length - 1) setPos({ user: username, i: index + 1 })
-    else showPerson(adjacentRing(rings ?? [], userId, 1), 0)
-  }, [list, index, username, rings, userId, showPerson])
+    else showPerson(adjacentRing(navRings, userId, 1), 0)
+  }, [list, index, username, navRings, userId, showPerson])
 
   const prev = useCallback(() => {
     if (index > 0) setPos({ user: username, i: index - 1 })
     else {
-      const p = adjacentRing(rings ?? [], userId, -1)
+      const p = adjacentRing(navRings, userId, -1)
       if (p) showPerson(p, -1)
     }
-  }, [index, username, rings, userId, showPerson])
+  }, [index, username, navRings, userId, showPerson])
 
   // Warm the next person's stories so auto-advance is instant
-  const nextRing = adjacentRing(rings ?? [], userId, 1)
-  const prevRing = adjacentRing(rings ?? [], userId, -1)
+  const nextRing = adjacentRing(navRings, userId, 1)
+  const prevRing = adjacentRing(navRings, userId, -1)
 
   // Live: a story removed while it is on screen → the next one takes its place; at the end, next person
   useStoryLiveUpdates((e) => {
@@ -188,7 +214,7 @@ export function StoryViewer({ username: initialUsername }: { username: string })
   // ── seen ──
   const seenSent = useRef(new Set<string>())
   useEffect(() => {
-    if (!story || story.isMine || story.seen || !userId || seenSent.current.has(story.id)) return
+    if (highlightId || !story || story.isMine || story.seen || !userId || seenSent.current.has(story.id)) return
     seenSent.current.add(story.id)
     const id = story.id
     void mutate<StoryResponse[]>(keys.userStories(userId), (all) => (all ? markStorySeen(all, id) : all), {
@@ -200,7 +226,7 @@ export function StoryViewer({ username: initialUsername }: { username: string })
       { revalidate: false },
     )
     api.stories.markSeen(id).catch(() => seenSent.current.delete(id))
-  }, [story, userId, list, mutate])
+  }, [highlightId, story, userId, list, mutate])
 
   // Preload the next photo
   const upcoming = list?.[index + 1]
@@ -256,12 +282,20 @@ export function StoryViewer({ username: initialUsername }: { username: string })
   // ── cache edits ──
   const patchStory = useCallback(
     (id: string, fn: (s: StoryResponse) => StoryResponse) => {
+      if (hlKey) {
+        void mutate<HighlightDetailResponse>(
+          hlKey,
+          (h) => (h ? { ...h, stories: h.stories.map((s) => (s.id === id ? fn(s) : s)) } : h),
+          { revalidate: false },
+        )
+        return
+      }
       if (!userId) return
       void mutate<StoryResponse[]>(keys.userStories(userId), (all) => all?.map((s) => (s.id === id ? fn(s) : s)), {
         revalidate: false,
       })
     },
-    [userId, mutate],
+    [hlKey, userId, mutate],
   )
   const patchSticker = (s: StickerView) => {
     if (!story || !s.id) return
@@ -271,11 +305,40 @@ export function StoryViewer({ username: initialUsername }: { username: string })
     }))
   }
 
+  function reactTo(emoji: ReactionEmoji) {
+    if (!story) return
+    const id = story.id
+    const prev = story.myReaction ?? null
+    const next = prev === emoji ? null : emoji
+    void optimistic({
+      apply: () => patchStory(id, (s) => ({ ...s, myReaction: next })),
+      rollback: () => patchStory(id, (s) => ({ ...s, myReaction: prev })),
+      request: async () => void (next ? await api.stories.react(id, next) : await api.stories.unreact(id)),
+      failMessage: t({ en: "Couldn’t send your reaction", km: "មិនអាចផ្ញើប្រតិកម្មបានទេ" }),
+      locale,
+    })
+  }
+
   async function deleteStory() {
     if (!story || !userId || !list) return
     setSheet(null)
     const id = story.id
     const remaining = list.filter((s) => s.id !== id)
+    if (highlightId && hlKey) {
+      // In a highlight, "delete" removes the story from the highlight only
+      try {
+        await api.highlights.removeStory(highlightId, id)
+        void mutate<HighlightDetailResponse>(hlKey, (h) => (h ? { ...h, stories: remaining } : h), {
+          revalidate: false,
+        })
+        void mutate(highlightsKey(userId))
+        toast.success(t({ en: "Removed from the highlight", km: "បានដកចេញពីរឿងលេចធ្លោ" }))
+        if (remaining.length === 0) close()
+      } catch (e) {
+        toast.error(errorMessage(e, locale))
+      }
+      return
+    }
     try {
       await api.stories.remove(id)
       void mutate(keys.userStories(userId), remaining, { revalidate: false })
@@ -295,8 +358,8 @@ export function StoryViewer({ username: initialUsername }: { username: string })
     }
   }
 
-  const loading = !list && !storiesRes.error && !profile.error
-  const failed = storiesRes.error ?? profile.error
+  const loading = !list && !storiesRes.error && !profile.error && !hl.error
+  const failed = storiesRes.error ?? profile.error ?? hl.error
   const notFound = hasCode(failed, "NOT_FOUND")
 
   return (
@@ -339,7 +402,10 @@ export function StoryViewer({ username: initialUsername }: { username: string })
                 paused={paused}
                 muted={muted}
                 onEnded={next}
-                onExpired={() => storiesKey && void mutate(storiesKey)}
+                onExpired={() => {
+                  const key = hlKey ?? storiesKey
+                  if (key) void mutate(key)
+                }}
               />
             </div>
           )}
@@ -411,6 +477,7 @@ export function StoryViewer({ username: initialUsername }: { username: string })
                 </ViewTransition>
                 <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 text-label-m">
                   <span className="truncate">{person.username}</span>
+                  {hl.data && <span className="truncate text-caption text-white/75">· {hl.data.title}</span>}
                   {story && (
                     <span className="text-caption text-white/75">
                       <RelativeTime iso={story.createdAt} />
@@ -452,15 +519,17 @@ export function StoryViewer({ username: initialUsername }: { username: string })
                     </button>
                   </DropdownMenuTrigger>
                   <DropdownMenuContent align="end" lang={locale}>
-                    {story.isMine && highlightsAvailable && (
-                      // Shown only once the highlights API exists (capability-gated)
+                    {story.isMine && highlightsAvailable && !highlightId && (
                       <DropdownMenuItem onSelect={() => setSheet("highlight")}>
                         <Star /> {t({ en: "Add to highlight", km: "បន្ថែមទៅរឿងលេចធ្លោ" })}
                       </DropdownMenuItem>
                     )}
                     {story.isMine ? (
                       <DropdownMenuItem variant="destructive" onSelect={() => setSheet("delete")}>
-                        <Trash2 /> {t({ en: "Delete story", km: "លុបរឿង" })}
+                        <Trash2 />{" "}
+                        {highlightId
+                          ? t({ en: "Remove from highlight", km: "ដកចេញពីរឿងលេចធ្លោ" })
+                          : t({ en: "Delete story", km: "លុបរឿង" })}
                       </DropdownMenuItem>
                     ) : (
                       <DropdownMenuItem onSelect={() => setSheet("report")}>
@@ -504,7 +573,7 @@ export function StoryViewer({ username: initialUsername }: { username: string })
           {/* footer */}
           {story && (
             <footer className="absolute inset-x-3 bottom-[max(12px,env(safe-area-inset-bottom))] z-10 flex items-center gap-2">
-              {story.isMine ? (
+              {highlightId ? null : story.isMine ? (
                 <button
                   type="button"
                   onClick={() => setSheet("viewers")}
@@ -517,7 +586,7 @@ export function StoryViewer({ username: initialUsername }: { username: string })
                   })}
                 </button>
               ) : (
-                <ReplyBar key={story.id} story={story} onBusy={setBusy} />
+                <ReplyBar key={story.id} story={story} onBusy={setBusy} onReact={reactTo} />
               )}
             </footer>
           )}
@@ -535,6 +604,9 @@ export function StoryViewer({ username: initialUsername }: { username: string })
         <SidePerson ring={nextRing} label={t({ en: "Next", km: "បន្ទាប់" })} onClick={() => showPerson(nextRing, 0)} />
       </div>
 
+      {story?.isMine && !highlightId && sheet === "highlight" && (
+        <AddToHighlightDialog storyId={story.id} open onOpenChange={(o) => !o && setSheet(null)} />
+      )}
       {story?.isMine && (
         <ViewersSheet
           storyId={story.id}
@@ -711,7 +783,16 @@ function ProgressFill({
   )
 }
 
-function ReplyBar({ story, onBusy }: { story: StoryResponse; onBusy: (b: boolean) => void }) {
+function ReplyBar({
+  story,
+  onBusy,
+  onReact,
+}: {
+  story: StoryResponse
+  onBusy: (b: boolean) => void
+  /** Toggle my reaction (POST / DELETE /stories/{id}/reactions) */
+  onReact: (emoji: ReactionEmoji) => void
+}) {
   const { t, locale } = useLocale()
   const [text, setText] = useState("")
   const [sending, setSending] = useState(false)
@@ -759,19 +840,23 @@ function ReplyBar({ story, onBusy }: { story: StoryResponse; onBusy: (b: boolean
           })}
         </p>
       )}
-      {/* Quick reactions (same 7 as posts): sent as a reply, which arrives in Messages with the story preview */}
+      {/* Quick reactions (same 7 as posts): the author gets them in Messages with the story preview */}
       <div className="flex items-center justify-between" role="group" aria-label={t({ en: "React", km: "ប្រតិកម្ម" })}>
         {REACTIONS.map((r) => (
           <button
             key={r.emoji}
             type="button"
-            disabled={sending}
             aria-label={locale === "km" ? r.labelKm : r.label}
+            aria-pressed={story.myReaction === r.emoji}
             onClick={() => {
               setPopped(r.emoji)
-              void send(r.emoji)
+              setSentCount((n) => n + 1)
+              onReact(r.emoji)
             }}
-            className="flex size-11 items-center justify-center rounded-full text-[24px] outline-none focus-visible:shadow-focus disabled:opacity-60"
+            className={cn(
+              "flex size-11 items-center justify-center rounded-full text-[24px] transition-colors duration-micro outline-none focus-visible:shadow-focus",
+              story.myReaction === r.emoji && "bg-white/25",
+            )}
           >
             <span
               key={popped === r.emoji ? `${r.emoji}-${sentCount}` : r.emoji}

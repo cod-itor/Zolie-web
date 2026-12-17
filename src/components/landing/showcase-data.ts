@@ -87,6 +87,12 @@ export const showcaseSticker: StickerResponse = {
   answered: false,
   reminderSet: false,
   responseCount: null,
+  options: null,
+  myOption: null,
+  correctOption: null,
+  isCorrect: null,
+  url: null,
+  mentionedUser: null,
 }
 
 const msg = (id: string, sender: UserSummaryResponse, text: string | null, extra: Partial<MessageResponse> = {}) =>

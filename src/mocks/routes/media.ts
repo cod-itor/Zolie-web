@@ -1,5 +1,6 @@
 /** Demo routes. Owner: Agent B — reels (Clips) and stories. Real paths (relative to /api/v1), real response shapes. */
 import type {
+  HighlightDetailResponse,
   CommentResponse,
   MessageResponse,
   ReactionEmoji,
@@ -25,6 +26,7 @@ let reels: ReelResponse[] = structuredClone(demoReels)
 let stories: StoryResponse[] = createDemoStories()
 const reelComments = new Map<string, CommentResponse[]>()
 const answers = new Map<string, StickerAnswerResponse[]>()
+let highlights: HighlightDetailResponse[] = []
 /** Demo uploads: reel id → time it becomes ready */
 const processingUntil = new Map<string, number>()
 let seq = 100
@@ -242,6 +244,8 @@ export const routes: MockRoute[] = [
       text: body.text?.trim() ?? null,
       textBackground: body.textBackground ?? null,
       sharedPost: null,
+      sharedReel: null,
+      myReaction: null,
       audience: body.audience ?? "everyone",
       seen: true,
       isMine: true,
@@ -259,12 +263,91 @@ export const routes: MockRoute[] = [
         answered: false,
         reminderSet: false,
         responseCount: 0,
+        options: Array.isArray(st.options)
+          ? (st.options as string[]).map((text, index) => ({ index, text, voteCount: 0, percent: 0 }))
+          : null,
+        myOption: null,
+        correctOption: typeof st.correctOption === "number" ? st.correctOption : null,
+        isCorrect: null,
+        url: (st.url as string) ?? null,
+        mentionedUser: null,
       })),
       createdAt: new Date(now).toISOString(),
       expiresAt: new Date(now + 24 * 3_600_000).toISOString(),
     }
     stories = [...stories, s]
     return s
+  }),
+  // V10: reactions, poll / quiz votes, archive, highlights
+  route("POST", "/stories/:id/reactions", ({ params, body }) => {
+    const s = findStory(params.id)
+    if (s.isMine) fail(422, "RULE_VIOLATION", "You cannot react to your own story.")
+    s.myReaction = body?.reaction ?? "💜"
+    return message(s.myReaction as string, s.id)
+  }),
+  route("DELETE", "/stories/:id/reactions", ({ params }) => void (findStory(params.id).myReaction = null)),
+  route("POST", "/stories/:id/stickers/:stickerId/votes", ({ params, body }) => {
+    const st = findStory(params.id).stickers.find((x) => x.id === params.stickerId)
+    if (!st || !st.options) return fail(422, "RULE_VIOLATION", "Only poll and quiz stickers take votes.")
+    if (st.myOption != null) fail(409, "ALREADY_ANSWERED", "You already voted.")
+    const option = Number(body?.option)
+    if (!st.options.some((o) => o.index === option)) fail(422, "RULE_VIOLATION", "option must be one of the choices.")
+    st.options = st.options.map((o) => ({ ...o, voteCount: (o.voteCount ?? 0) + (o.index === option ? 1 : 0) }))
+    const total = st.options.reduce((n, o) => n + (o.voteCount ?? 0), 0)
+    st.options = st.options.map((o) => ({ ...o, percent: Math.round(((o.voteCount ?? 0) * 100) / total) }))
+    st.myOption = option
+    st.answered = true
+    if (st.type === "quiz") st.isCorrect = st.correctOption === option
+    return st
+  }),
+  route("GET", "/me/stories/archive", ({ query }) =>
+    paginate(
+      stories.filter((s) => s.isMine),
+      query,
+      30,
+    ),
+  ),
+  route("GET", "/users/:id/highlights", ({ params }) =>
+    highlights
+      .filter((h) => h.owner.id === params.id)
+      .map(({ owner, stories: list, ...h }) => {
+        void owner
+        return { ...h, storyCount: list.length }
+      }),
+  ),
+  route("GET", "/highlights/:id", ({ params }) => {
+    const h = highlights.find((x) => x.id === params.id)
+    if (!h) return fail(404, "NOT_FOUND", "This highlight doesn’t exist.")
+    return h
+  }),
+  route("POST", "/me/highlights", ({ body }) => {
+    const picked = stories.filter((s) => (body?.storyIds ?? []).includes(s.id))
+    const now = new Date().toISOString()
+    const h: HighlightDetailResponse = {
+      id: nextId("7"),
+      title: String(body?.title ?? "Highlight").slice(0, 40),
+      owner: me(),
+      cover: picked[0]?.media ?? null,
+      stories: picked,
+      createdAt: now,
+      updatedAt: now,
+    }
+    highlights = [...highlights, h]
+    return { id: h.id, title: h.title, cover: h.cover, storyCount: picked.length, createdAt: now, updatedAt: now }
+  }),
+  route(
+    "DELETE",
+    "/me/highlights/:id",
+    ({ params }) => void (highlights = highlights.filter((h) => h.id !== params.id)),
+  ),
+  route("PUT", "/me/highlights/:id/stories/:storyId", ({ params }) => {
+    const h = highlights.find((x) => x.id === params.id)
+    const s = stories.find((x) => x.id === params.storyId)
+    if (h && s && !h.stories.some((x) => x.id === s.id)) h.stories = [...h.stories, s]
+  }),
+  route("DELETE", "/me/highlights/:id/stories/:storyId", ({ params }) => {
+    const h = highlights.find((x) => x.id === params.id)
+    if (h) h.stories = h.stories.filter((x) => x.id !== params.storyId)
   }),
   route("DELETE", "/stories/:id", ({ params }) => {
     if (!findStory(params.id).isMine) fail(403, "FORBIDDEN", "You can’t delete this story.")
@@ -325,5 +408,6 @@ export function resetMediaDemo() {
   stories = createDemoStories()
   reelComments.clear()
   answers.clear()
+  highlights = []
   processingUntil.clear()
 }

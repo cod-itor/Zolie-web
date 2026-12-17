@@ -18,9 +18,19 @@ import { ApiError, errorMessage, hasCode, type Locale } from "@/lib/api/errors"
 import { keys } from "@/lib/api/keys"
 import { useMaybeMe } from "@/lib/auth/session"
 import { useLocale } from "@/lib/i18n/locale"
-import { useRealtime } from "@/lib/realtime/realtime"
+import { useRealtime, useRealtimeClient } from "@/lib/realtime/realtime"
 import { waitForMedia, uploadMedia } from "@/lib/api/upload"
-import type { ConversationFolder, ConversationResponse, CursorPage, MessageResponse } from "@/types/api"
+import type {
+  ConversationFolder,
+  ConversationResponse,
+  CursorPage,
+  DeliveryReceiptResponse,
+  MessageRemovedEvent,
+  MessageResponse,
+  MessageUpdatedEvent,
+  PresenceEventResponse,
+  ReadReceiptResponse,
+} from "@/types/api"
 
 import {
   applyReactionEvent,
@@ -32,7 +42,16 @@ import {
   withMessage,
   MESSAGE_PAGE,
 } from "./chat-utils"
-import { isGone, markGone, openThreads, pending, setReceipt, setTyping, type PendingMessage } from "./chat-store"
+import {
+  isGone,
+  markGone,
+  openThreads,
+  pending,
+  setReceipt,
+  setTyping,
+  type PendingMessage,
+  setDelivered,
+} from "./chat-store"
 
 export const FOLDERS: ConversationFolder[] = ["inbox", "unread", "requests", "dating"]
 
@@ -77,7 +96,9 @@ export function distributeConversation({ mutate, cache }: Pick<Ctx, "mutate" | "
       infKey(base),
       (pages?: CursorPage<ConversationResponse>[]) =>
         editPages(pages, (items) =>
-          belongs.includes(f) ? upsertConversation(items, c) : removeConversation(items, c.id),
+          belongs.includes(f)
+            ? upsertConversation(items, c, { pinnedFirst: f === "inbox" })
+            : removeConversation(items, c.id),
         ),
       { revalidate: false },
     )
@@ -228,6 +249,7 @@ export async function sendPending(ctx: Ctx, p: PendingMessage, failText: string,
       type: p.type,
       ...(p.text ? { text: p.text } : {}),
       ...(mediaId ? { mediaId } : {}),
+      ...(p.replyTo ? { replyToMessageId: p.replyTo.id } : {}),
     })
     await applyMessage(ctx, sent)
   } catch (e) {
@@ -282,9 +304,17 @@ export async function resyncAfterReconnect(ctx: Ctx) {
   void mutate(NAV_UNREAD_KEY)
 }
 
-function setPresence({ mutate, cache }: Pick<Ctx, "mutate" | "cache">, userId: string, online: boolean) {
+function setPresence(
+  { mutate, cache }: Pick<Ctx, "mutate" | "cache">,
+  userId: string,
+  online: boolean,
+  lastActiveAt?: string | null,
+) {
   const flip = (c: ConversationResponse) =>
-    c.otherUser?.id === userId && c.otherUserOnline !== online ? { ...c, otherUserOnline: online } : c
+    c.otherUser?.id === userId &&
+    (c.otherUserOnline !== online || (lastActiveAt && c.otherUserLastActiveAt !== lastActiveAt))
+      ? { ...c, otherUserOnline: online, otherUserLastActiveAt: lastActiveAt ?? c.otherUserLastActiveAt }
+      : c
   for (const f of FOLDERS) {
     const pages = cachedPages<ConversationResponse>(cache, keys.conversations(f))
     if (!pages?.some((p) => p.items.some((c) => flip(c) !== c))) continue
@@ -299,6 +329,60 @@ function setPresence({ mutate, cache }: Pick<Ctx, "mutate" | "cache">, userId: s
   for (const id of knownConversationIds(cache)) {
     const single = cache.get(serialize(keys.conversation(id)))?.data as ConversationResponse | undefined
     if (single && flip(single) !== single) void mutate(keys.conversation(id), flip(single), { revalidate: false })
+  }
+}
+
+/** Apply a change to one cached message (edited / unsent), and to the row's preview if it's the last one */
+function patchMessage(
+  ctx: Ctx,
+  conversationId: string,
+  messageId: string,
+  fn: (m: MessageResponse) => MessageResponse | null,
+) {
+  const { mutate, cache } = ctx
+  if (cachedPages(cache, keys.messages(conversationId))) {
+    void mutate(
+      infKey(keys.messages(conversationId)),
+      (pages?: CursorPage<MessageResponse>[]) =>
+        editPages(pages, (items) =>
+          items.flatMap((m) => {
+            if (m.id !== messageId) return [m]
+            const next = fn(m)
+            return next ? [next] : []
+          }),
+        ),
+      { revalidate: false },
+    )
+  }
+  patchConversation(ctx, conversationId, (c) => {
+    if (c.lastMessage?.id !== messageId) return c
+    const next = fn(c.lastMessage)
+    return next ? { ...c, lastMessage: next } : c
+  })
+}
+
+/** Unsent for everyone: keep the bubble as a ghost */
+export const asRemoved = (m: MessageResponse): MessageResponse => ({
+  ...m,
+  removed: true,
+  text: null,
+  media: null,
+  sharedPostId: null,
+  sharedReelId: null,
+  linkPreview: null,
+  reactions: [],
+})
+
+/** Message edited / unsent / deleted for me — from STOMP or from my own request */
+export function applyMessageChange(ctx: Ctx, e: MessageUpdatedEvent | MessageRemovedEvent) {
+  if (e.event === "message_updated") {
+    patchMessage(ctx, e.message.conversationId, e.message.id, () => e.message)
+  } else if (e.forEveryone) {
+    patchMessage(ctx, e.conversationId, e.messageId, asRemoved)
+  } else {
+    // Deleted just for me (my other sessions): gone from the list; the preview refreshes with the row
+    patchMessage(ctx, e.conversationId, e.messageId, () => null)
+    refreshConversation(ctx, e.conversationId)
   }
 }
 
@@ -321,10 +405,23 @@ export function ChatLive() {
     }
   }, [])
   const active = () => owners[0] === token.current
+  const { publish } = useRealtimeClient()
   const ctx: Ctx = { mutate, cache, meId: me?.id }
 
-  useRealtime("messages", (m) => {
-    if (active()) void applyMessage(ctx, m)
+  // /queue/messages carries new messages plus message_updated / message_removed (b909494)
+  useRealtime("messages", (payload) => {
+    if (!active()) return
+    const p = payload as MessageResponse | MessageUpdatedEvent | MessageRemovedEvent
+    if ("event" in p && (p.event === "message_updated" || p.event === "message_removed")) {
+      applyMessageChange(ctx, p)
+      return
+    }
+    const m = p as MessageResponse
+    void applyMessage(ctx, m)
+    // Tell the sender it reached this device (rate-limited server side: 4/s per chat)
+    if (me && m.senderId !== me.id && m.type !== "system") {
+      publish(`/app/conversations/${m.conversationId}/delivered`, { lastMessageId: m.id })
+    }
   })
 
   useRealtime("acks", (a) => {
@@ -332,8 +429,12 @@ export function ChatLive() {
     if (active()) pending.update(a.clientMessageId, { status: "sending" })
   })
 
-  useRealtime("receipts", (r) => {
-    if (active()) setReceipt(r.conversationId, r.readerId, r.readUpTo)
+  // /queue/receipts: "read" (ReadReceiptResponse) and "delivered" (DeliveryReceiptResponse)
+  useRealtime("receipts", (payload) => {
+    if (!active()) return
+    const r = payload as ReadReceiptResponse | DeliveryReceiptResponse
+    if (r.type === "delivered") setDelivered(r.conversationId, r.userId, r.deliveredUpTo)
+    else setReceipt(r.conversationId, r.readerId, r.readUpTo)
   })
 
   useRealtime("reactions", (e) => {
@@ -356,6 +457,11 @@ export function ChatLive() {
       forgetConversation(ctx, e.conversationId)
       return
     }
+    const kind = e.event as string
+    if (kind === "pinned" || kind === "unpinned") {
+      // Pinned on another device: move it in the inbox right away (the debounced refresh confirms)
+      patchConversation(ctx, e.conversationId, (c) => ({ ...c, pinned: kind === "pinned" }))
+    }
     void refreshConversation(ctx, e.conversationId)
     if (e.event === "members_changed") void mutate(chatKeys.members(e.conversationId))
   })
@@ -367,7 +473,7 @@ export function ChatLive() {
 
   // Presence (optional on the server): online dots in the inbox and chat header
   useRealtime("presence", (p) => {
-    if (active()) setPresence(ctx, p.userId, p.online)
+    if (active()) setPresence(ctx, p.userId, p.online, (p as Partial<PresenceEventResponse>).lastActiveAt)
   })
 
   useRealtime("errors", (err) => {

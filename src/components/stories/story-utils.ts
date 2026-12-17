@@ -93,7 +93,7 @@ export const clampUnit = (n: number) => Math.min(1, Math.max(0, Number.isFinite(
 
 /** Default spot for a new sticker so several don't stack on top of each other. */
 export function defaultStickerPosition(index: number): { x: number; y: number } {
-  return { x: 0.5, y: [0.62, 0.4, 0.8][index % 3] }
+  return { x: 0.5, y: [0.3, 0.6, 0.86][index % 3] }
 }
 
 export type StickerDraft = {
@@ -104,14 +104,36 @@ export type StickerDraft = {
   endsInMs: number
   x: number
   y: number
+  /** poll / quiz choices (2–4) */
+  options: string[]
+  /** quiz: index of the right choice */
+  correctOption: number
+  /** link sticker address */
+  url: string
 }
+
+export const STICKER_OPTION_MAX = 40
+const cleanOptions = (o: string[]) => o.map((x) => x.trim()).filter(Boolean)
+export const isHttpUrl = (u: string) => /^https?:\/\/[^\s.]+\.[^\s]+$/i.test(u.trim())
 
 export const DEFAULT_COUNTDOWN_MS = 6 * 3_600_000
 const DAY_MS = 24 * 3_600_000
 
 /** Validation that mirrors the backend, so problems show before posting. Returns a message key or null. */
-export function stickerProblem(d: StickerDraft): "prompt" | "emoji" | "countdown" | null {
-  if ((d.type === "question" || d.type === "countdown") && !d.prompt.trim()) return "prompt"
+export function stickerProblem(
+  d: StickerDraft,
+): "prompt" | "emoji" | "countdown" | "options" | "correct" | "url" | null {
+  if ((d.type === "question" || d.type === "countdown" || d.type === "quiz") && !d.prompt.trim()) return "prompt"
+  if (d.type === "poll" || d.type === "quiz") {
+    const o = cleanOptions(d.options)
+    if (o.length < 2 || o.length > 4 || o.some((x) => x.length > STICKER_OPTION_MAX)) return "options"
+    if (
+      d.type === "quiz" &&
+      (d.correctOption < 0 || d.correctOption >= o.length || !d.options[d.correctOption]?.trim())
+    )
+      return "correct"
+  }
+  if (d.type === "link" && !isHttpUrl(d.url)) return "url"
   if (d.type === "emoji_slider" && !d.emoji.trim()) return "emoji"
   if (d.type === "countdown" && (d.endsInMs <= 60_000 || d.endsInMs > DAY_MS - 60_000)) return "countdown"
   return null
@@ -134,6 +156,32 @@ export function toStickerRequest(d: StickerDraft, nowMs: number): StickerRequest
         prompt: d.prompt.trim().slice(0, STICKER_PROMPT_MAX),
         endsAt: new Date(nowMs + d.endsInMs).toISOString(),
       }
+    case "poll":
+    case "quiz": {
+      // Keep the chosen right answer pointing at the same text after empty choices are dropped
+      const kept = d.options.map((x, i) => ({ x: x.trim(), i })).filter((o) => o.x)
+      return {
+        ...base,
+        ...(d.prompt.trim() ? { prompt: d.prompt.trim().slice(0, STICKER_PROMPT_MAX) } : {}),
+        options: kept.map((o) => o.x.slice(0, STICKER_OPTION_MAX)),
+        ...(d.type === "quiz"
+          ? {
+              correctOption: Math.max(
+                0,
+                kept.findIndex((o) => o.i === d.correctOption),
+              ),
+            }
+          : {}),
+      }
+    }
+    case "link":
+      return {
+        ...base,
+        url: d.url.trim(),
+        ...(d.prompt.trim() ? { prompt: d.prompt.trim().slice(0, STICKER_PROMPT_MAX) } : {}),
+      }
+    case "mention":
+      return base
   }
 }
 

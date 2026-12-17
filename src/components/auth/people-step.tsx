@@ -133,7 +133,7 @@ export function PeopleToFollowForm() {
                 <span className="min-w-0 flex-1">
                   <span className="flex items-center gap-1.5">
                     <span className="truncate text-title-s">{it.user.displayName}</span>
-                    {(it.user.isVerified || it.user.verified) && <VerifiedBadge />}
+                    {it.user.verified && <VerifiedBadge />}
                   </span>
                   <span className="block truncate text-body-s text-muted-foreground">{reason}</span>
                 </span>

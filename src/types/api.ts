@@ -97,6 +97,10 @@ export interface UserSummaryResponse {
   username: string
   displayName: string
   avatarUrl: string | null
+  /** Discovery release: the viewer's follow state (null for guests / on some lists) */
+  followStatus?: FollowStatus | null
+  isMe?: boolean | null
+  verified?: boolean
 }
 
 export interface PlaceResponse {
@@ -176,6 +180,9 @@ export interface ProfileResponse {
   mutualFollowers: UserSummaryResponse[]
   mutualFollowerCount: number
   joinedAt: ISODate
+  /** Discovery release */
+  verified?: boolean
+  isCloseFriend?: boolean
 }
 
 export interface AvailabilityResponse {
@@ -379,7 +386,7 @@ export interface ReelResponse {
 }
 
 // ── Stories ───────────────────────────────────────────────────────
-export type StickerType = "question" | "emoji_slider" | "countdown"
+export type StickerType = "question" | "emoji_slider" | "countdown" | "poll" | "quiz" | "link" | "mention"
 
 export interface StickerResponse {
   id: ID
@@ -769,7 +776,8 @@ export interface AdminUserResponse {
   displayName: string
   email: string | null
   role: "user" | "admin"
-  status: "active" | "suspended" | "deleted"
+  /** V9 adds "deactivated" (owner paused the account) and "deleting" (scheduled deletion) */
+  status: "active" | "suspended" | "deactivated" | "deleting" | "deleted"
   ageGroup: "teen" | "adult" | null
   suspendedUntil: ISODate | null
   createdAt: ISODate
@@ -986,12 +994,12 @@ export type PresenceEvent = { type: "presence"; userId: ID; online: boolean }
 export type SuggestionReason = "interest" | "nearby" | "mutual" | "follows_you" | "popular"
 
 export interface SuggestedUserResponse {
-  user: UserSummaryResponse & { followStatus?: FollowStatus; isVerified?: boolean; verified?: boolean }
+  user: UserSummaryResponse
   reason: SuggestionReason
   /** Ready-made one-line reason, e.g. "Into Food · Phnom Penh" */
   reasonLabel: string
-  mutualName?: string | null
-  mutualCount?: number | null
+  mutualName: string | null
+  mutualCount: number | null
 }
 
 /** GET /users/suggested?limit= */
@@ -1001,19 +1009,360 @@ export interface SuggestedUsersResponse {
 
 /** GET /onboarding/suggested-follows */
 export interface SuggestedFollowsResponse {
-  groups: { interest: { id: number; nameEn: string; nameKm: string | null }; items: SuggestedUserResponse[] }[]
+  groups: {
+    /** null for groups that aren't about one interest (e.g. popular nearby) */
+    interest: { id: number; nameEn: string; nameKm: string | null } | null
+    title: string
+    titleKm: string | null
+    items: SuggestedUserResponse[]
+  }[]
 }
 
-/** POST /me/follows/bulk { userIds } (max 30) → per-user follow status */
+/** POST /me/follows/bulk { userIds } (1–30) */
 export interface BulkFollowResponse {
-  results?: { userId: ID; followStatus: FollowStatus }[]
+  results: { userId: ID; followStatus: FollowStatus }[]
+  following: number
+  requested: number
+}
+
+/** GET /explore/interests (chips) */
+export interface ExploreInterestResponse {
+  id: number
+  nameEn: string
+  nameKm: string | null
+  count: number
+  isMine: boolean
+}
+
+/** PUT|DELETE /hashtags/{tag}/follow */
+export interface HashtagFollowResponse {
+  tag: string
+  following: boolean
+}
+
+/** GET /places/{id} (guests allowed), GET /me/places */
+export interface PlaceDetailResponse extends PlaceResponse {
+  latitude: number | null
+  longitude: number | null
+  postCount: number
+  saveCount: number
+  savedByMe: boolean
 }
 
 /** GET /feed/home?tab= */
 export type FeedTab = "for_you" | "following" | "nearby"
 
-/**
- * GET /explore items. PROVISIONAL: shape assumed until the discovery agent publishes it —
- * keep all reads of it in one adapter so the switch is a one-line change.
- */
-export type ExploreItem = { type: "post"; post: PostResponse } | { type: "reel"; reel: ReelResponse }
+/** GET /explore items (discovery release): the other field is null */
+export type ExploreItem =
+  { type: "post"; post: PostResponse; reel: null } | { type: "reel"; reel: ReelResponse; post: null }
+
+/** POST /auth/not-me (login-alert email link) */
+export interface NotMeResponse {
+  sessionsRevoked: boolean
+  resetPasswordSuggested: boolean
+  message: string
+}
+
+// ── Comments (V10) ──
+/** Fields added to CommentResponse in V10 (merged into the interface above). */
+export interface CommentResponse {
+  /** The author changed the text after posting */
+  edited?: boolean
+  editedAt?: ISODate | null
+  /** Pinned by the post / Reel owner (listed first) */
+  isPinned?: boolean
+  /** Only the owner sees these: held back by hidden words until approved */
+  reviewStatus?: "pending_approval" | "hidden" | null
+}
+
+// ── Stories & highlights (V10) ──
+// (merged into the Stories interfaces above; StickerType gained poll / quiz / link / mention)
+
+/** One choice of a poll or quiz sticker (counts are visible after voting, or to the owner) */
+export interface StickerOptionResponse {
+  index: number
+  text: string
+  voteCount: number | null
+  percent: number | null
+}
+
+export interface StickerResponse {
+  options: StickerOptionResponse[] | null
+  /** The option I voted for (poll / quiz) */
+  myOption: number | null
+  /** Quiz: the right choice — sent once I voted, or to the owner */
+  correctOption: number | null
+  isCorrect: boolean | null
+  /** Link sticker */
+  url: string | null
+  /** Mention sticker */
+  mentionedUser: UserSummaryResponse | null
+}
+
+export interface StoryResponse {
+  sharedReel: ReelResponse | null
+  myReaction: ReactionEmoji | null
+}
+
+export interface StickerAnswerResponse {
+  /** Poll / quiz vote (index) */
+  option: number | null
+}
+
+export interface StickerRequest {
+  /** poll / quiz: 2–4 choices (≤ 40 characters) */
+  options?: string[]
+  /** quiz: index of the right choice */
+  correctOption?: number
+  /** link: http(s) address */
+  url?: string
+  /** mention: the account to mention */
+  userId?: ID
+}
+
+export interface CreateStoryRequest {
+  sharedReelId?: ID
+}
+
+export interface HighlightResponse {
+  id: ID
+  title: string
+  cover: MediaItemResponse | null
+  storyCount: number
+  createdAt: ISODate
+  updatedAt: ISODate
+}
+
+export interface HighlightDetailResponse {
+  id: ID
+  title: string
+  owner: UserSummaryResponse
+  cover: MediaItemResponse | null
+  stories: StoryResponse[]
+  createdAt: ISODate
+  updatedAt: ISODate
+}
+
+/** POST / PATCH /me/highlights (storyIds only when creating) */
+export interface HighlightRequest {
+  title?: string
+  coverMediaId?: ID
+  coverStoryId?: ID
+  storyIds?: ID[]
+}
+
+// ── Account & privacy (V9/V10) ──
+/** PUT /users/{id}/mute body: no body = mute posts, stories and notes; explicit flags mute only those */
+export interface MuteRequest {
+  posts?: boolean
+  stories?: boolean
+  notes?: boolean
+}
+
+export interface MuteResponse {
+  user: UserSummaryResponse
+  posts: boolean
+  stories: boolean
+  notes: boolean
+  mutedAt: ISODate
+}
+
+export interface HiddenWordsRequest {
+  /** Replaces the whole list. Up to 100 words, phrases or emojis */
+  words?: string[]
+  /** Also hide comments and message requests with common offensive words */
+  hideOffensive?: boolean
+}
+
+export interface HiddenWordsResponse {
+  words: string[]
+  hideOffensive: boolean
+}
+
+export type DataExportStatus = "none" | "queued" | "running" | "ready" | "failed" | "expired"
+
+export interface DataExportResponse {
+  id: ID | null
+  status: DataExportStatus
+  requestedAt: ISODate | null
+  completedAt: ISODate | null
+  sizeBytes: number | null
+  downloadUrl: string | null
+  expiresAt: ISODate | null
+  nextAllowedAt: ISODate | null
+}
+
+export interface LoginEventResponse {
+  id: ID
+  method: "password" | "email_code" | "device"
+  deviceName: string | null
+  platform: "android" | "ios" | "web" | "unknown"
+  /** e.g. "IP 203.144.•.•" */
+  network: string | null
+  newDevice: boolean
+  disowned: boolean
+  createdAt: ISODate
+}
+
+// ── Admin (V9) ──────────────────────────────────────────────────────
+/** Fields V9 added to GET /admin/users/{id} (merged into AdminUserResponse above). Status can also be "deactivated". */
+export interface AdminUserResponse {
+  verified: boolean
+  verifiedAt: ISODate | null
+  deactivatedAt: ISODate | null
+  deleteAfter: ISODate | null
+  lastActiveAt: ISODate | null
+}
+
+/** Row in GET /admin/users (search accounts) */
+export interface AdminUserRowResponse {
+  id: ID
+  username: string
+  displayName: string
+  email: string | null
+  avatarUrl: string | null
+  role: "user" | "admin"
+  status: "active" | "suspended" | "deactivated"
+  verified: boolean
+  suspendedUntil: ISODate | null
+  /** Set while the account is scheduled for deletion */
+  deleteAfter: ISODate | null
+  followerCount: number
+  postCount: number
+  lastActiveAt: ISODate | null
+  createdAt: ISODate
+}
+
+/** GET /admin/users ?status= filter ("deleting" = scheduled for deletion) */
+export type AdminUserStatusFilter = "active" | "suspended" | "deactivated" | "deleting"
+
+/** POST /admin/users/{id}/actions */
+export interface AdminUserActionRequest {
+  action: "warn" | "suspend" | "unsuspend" | "verify" | "unverify" | "force_logout"
+  suspendedUntil?: ISODate
+  note?: string
+}
+
+/** Row in GET /admin/actions (actions log, newest first) */
+export interface AdminActionResponse {
+  id: ID
+  /** e.g. remove_content, warn_user, suspend_user, unsuspend_user, dismiss_report, verify_user, unverify_user, force_logout */
+  action: string
+  admin: UserSummaryResponse | null
+  targetType: string
+  targetId: ID
+  targetUser: UserSummaryResponse | null
+  reportId: ID | null
+  note: string | null
+  createdAt: ISODate
+}
+
+/** GET /admin/stats */
+export interface AdminStatsResponse {
+  openReports: number
+  openReportsByReason: Partial<Record<ReportReason, number>>
+  newUsersToday: number
+  newUsers7d: number
+  activeUsers24h: number
+  postsToday: number
+  generatedAt: ISODate
+}
+
+// ── Messaging (b909494) ──
+/** Quoted message on a reply (`unavailable` when the original was unsent / hidden) */
+export interface ReplyPreviewResponse {
+  id: ID
+  senderId: ID
+  senderName: string | null
+  type: MessageType
+  text: string | null
+  unavailable: boolean
+}
+
+export interface LinkPreviewResponse {
+  url: string
+  title: string | null
+  description: string | null
+  imageUrl: string | null
+}
+
+/** Per participant: how far they have read / received (ConversationResponse.readStates) */
+export interface ReadStateResponse {
+  userId: ID
+  lastReadMessageId: ID | null
+  lastReadAt: ISODate | null
+  deliveredAt: ISODate | null
+}
+
+/** Fields b909494 added to MessageResponse (merged into the interface above) */
+export interface MessageResponse {
+  replyTo?: ReplyPreviewResponse | null
+  forwarded?: boolean
+  edited?: boolean
+  editedAt?: ISODate | null
+  /** Unsent for everyone: text / media are gone, render a ghost bubble */
+  removed?: boolean
+  linkPreview?: LinkPreviewResponse | null
+  storyReaction?: string | null
+}
+
+/** Fields b909494 added to ConversationResponse (merged into the interface above) */
+export interface ConversationResponse {
+  pinned?: boolean
+  otherUserLastActiveAt?: ISODate | null
+  readStates?: ReadStateResponse[]
+}
+
+export interface SendMessageRequest {
+  replyToMessageId?: ID
+}
+
+/** PATCH /messages/{id} — within 15 minutes of sending */
+export interface EditMessageRequest {
+  text: string
+}
+
+/** POST /messages/{id}/forward — up to 5 conversations */
+export interface ForwardMessageRequest {
+  conversationIds: ID[]
+}
+
+/** /user/queue/messages also carries these two (besides plain MessageResponse) */
+export interface MessageUpdatedEvent {
+  event: "message_updated"
+  message: MessageResponse
+}
+export interface MessageRemovedEvent {
+  event: "message_removed"
+  conversationId: ID
+  messageId: ID
+  /** false = I deleted it for me (only my own sessions get this) */
+  forEveryone: boolean
+}
+
+/** /user/queue/receipts: ReadReceiptResponse now has type "read"; this one is "delivered" */
+export interface ReadReceiptResponse {
+  type?: "read"
+}
+export interface DeliveryReceiptResponse {
+  type: "delivered"
+  conversationId: ID
+  userId: ID
+  deliveredUpTo: ISODate
+}
+
+/** /user/queue/presence */
+export interface PresenceEventResponse {
+  type: "presence"
+  userId: ID
+  online: boolean
+  lastActiveAt: ISODate | null
+}
+
+/** GET /notifications?grouped=true — same-target likes / reactions / comments within 24 h as one item */
+export interface GroupedNotificationResponse extends NotificationResponse {
+  /** Up to 3 people, newest first */
+  actors: UserSummaryResponse[]
+  /** How many different people are in the group */
+  actorCount: number
+}

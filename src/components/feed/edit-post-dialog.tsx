@@ -1,10 +1,11 @@
 "use client"
 
-/** Owner edit: caption, audience, comments on/off, hide like count (PATCH /posts/{id}). */
+/** Owner edit: caption, alt text per photo, audience, comments on/off, hide like count (PATCH /posts/{id}). */
 import { useState } from "react"
 import { Loader2 } from "lucide-react"
 import { toast } from "sonner"
 
+import { RemoteImage } from "@/components/shared/remote-image"
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
@@ -23,6 +24,7 @@ import type { PostResponse, UpdatePostRequest, Visibility } from "@/types/api"
 import { VisibilityPicker } from "./visibility-picker"
 
 const MAX_CAPTION = 2200
+const MAX_ALT = 300
 
 export function EditPostDialog({
   post,
@@ -41,6 +43,10 @@ export function EditPostDialog({
   const [comments, setComments] = useState(post.commentsEnabled)
   const [hideLikes, setHideLikes] = useState(post.hideLikeCount)
   const [saving, setSaving] = useState(false)
+  // Alt text per image (mediaId → text)
+  const images = (post.media ?? []).filter((m) => m.kind === "image")
+  const altOf = () => Object.fromEntries(images.map((m) => [m.id, m.altText ?? ""]))
+  const [alts, setAlts] = useState<Record<string, string>>(altOf)
   // Reset the fields from the latest post every time the dialog opens
   const [wasOpen, setWasOpen] = useState(open)
   if (open !== wasOpen) {
@@ -50,6 +56,7 @@ export function EditPostDialog({
       setVisibility(post.visibility)
       setComments(post.commentsEnabled)
       setHideLikes(post.hideLikeCount)
+      setAlts(altOf())
     }
   }
 
@@ -62,6 +69,13 @@ export function EditPostDialog({
     if (visibility !== post.visibility) body.visibility = visibility
     if (comments !== post.commentsEnabled) body.commentsEnabled = comments
     if (hideLikes !== post.hideLikeCount) body.hideLikeCount = hideLikes
+    // Only the alt texts that changed (an emptied one clears it)
+    const changedAlts = Object.fromEntries(
+      images
+        .filter((m) => (alts[m.id] ?? "").trim() !== (m.altText ?? "").trim())
+        .map((m) => [m.id, (alts[m.id] ?? "").trim().slice(0, MAX_ALT)]),
+    )
+    if (Object.keys(changedAlts).length) body.altTexts = changedAlts
     if (Object.keys(body).length === 0) return onOpenChange(false)
     setSaving(true)
     try {
@@ -102,6 +116,44 @@ export function EditPostDialog({
               {caption.length}/{MAX_CAPTION}
             </span>
           </label>
+          {images.length > 0 && (
+            <div className="flex flex-col gap-3">
+              <div>
+                <p lang={locale} className="text-label-m">
+                  {t({ en: "Describe your photos (alt text)", km: "ពិពណ៌នារូបថត (អត្ថបទជំនួស)" })}
+                </p>
+                <p lang={locale} className="text-caption text-faint">
+                  {t({ en: "Helps people who use screen readers.", km: "ជួយអ្នកដែលប្រើកម្មវិធីអានអេក្រង់។" })}
+                </p>
+              </div>
+              {images.map((m, i) => {
+                const value = alts[m.id] ?? ""
+                return (
+                  <div key={m.id} className="flex items-start gap-3">
+                    <span className="relative size-14 shrink-0 overflow-hidden rounded-[14px] bg-subtle">
+                      <RemoteImage src={m.url} alt="" fill sizes="56px" className="object-cover" />
+                    </span>
+                    <div className="flex min-w-0 flex-1 flex-col gap-1">
+                      <label htmlFor={`alt-${m.id}`} className="sr-only">
+                        {t({ en: `Photo ${i + 1} of ${images.length}`, km: `រូប ${i + 1} នៃ ${images.length}` })}
+                      </label>
+                      <Textarea
+                        id={`alt-${m.id}`}
+                        rows={2}
+                        maxLength={MAX_ALT}
+                        value={value}
+                        onChange={(e) => setAlts((a) => ({ ...a, [m.id]: e.target.value }))}
+                        lang={/[\u1780-\u17FF]/.test(value) ? "km" : undefined}
+                      />
+                      <span className="self-end text-caption text-faint tabular-nums">
+                        {value.length}/{MAX_ALT}
+                      </span>
+                    </div>
+                  </div>
+                )
+              })}
+            </div>
+          )}
           <div className="flex items-center justify-between gap-3">
             <span lang={locale} className="text-label-m">
               {t({ en: "Who can see this", km: "អ្នកដែលអាចមើលឃើញ" })}

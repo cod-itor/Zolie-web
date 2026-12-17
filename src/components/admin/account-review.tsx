@@ -2,34 +2,35 @@
 
 /**
  * Account review (Figma: Admin · Account review): GET /admin/users/{id} → account, reports against it
- * (reportsAgainst) and the moderation actions taken on it (actions). There are no account-level action
- * endpoints, so a suspension is lifted through one of the reports against the account
- * (POST /admin/reports/{id}/actions {action: "unsuspend"}); everything else happens in the queue.
+ * (reportsAgainst) and the moderation actions taken on it (actions). Account-level actions (V9) go through
+ * POST /admin/users/{id}/actions (see AccountActions).
  */
-import { useState } from "react"
 import Link from "next/link"
 import { useParams } from "next/navigation"
-import { ArrowLeft, Loader2, RotateCw, UserX } from "lucide-react"
-import { toast } from "sonner"
+import { ArrowLeft, UserX } from "lucide-react"
 
-import { EmptyState } from "@/components/shared/bits"
+import { EmptyState, VerifiedBadge } from "@/components/shared/bits"
 import { AdminUserBodySkeleton } from "@/components/events/page-skeletons"
 import { InlineError } from "@/components/shared/data-states"
 import { RelativeTime } from "@/components/shared/relative-time"
 import { UserAvatar } from "@/components/shared/user-avatar"
 import { Button } from "@/components/ui/button"
 import { api } from "@/lib/api"
-import { errorMessage, hasCode } from "@/lib/api/errors"
+import { hasCode } from "@/lib/api/errors"
 import { useApi } from "@/lib/api/hooks"
 import { longDate } from "@/lib/format"
 import { useLocale, type Copy, type Locale } from "@/lib/i18n/locale"
 import { cn } from "@/lib/utils"
 import type { AdminUserResponse, ModerationActionResponse } from "@/types/api"
 
+import { AccountActions } from "./account-actions"
 import { ReasonBadge, TARGET_LABEL } from "./reason-badge"
 
 const ACTION_LABEL: Record<string, { label: Copy; dot: string }> = {
   remove_content: { label: { en: "Content removed", km: "បានដកខ្លឹមសារ" }, dot: "bg-[#dc2626]" },
+  verify_user: { label: { en: "Verified", km: "បានផ្ទៀងផ្ទាត់" }, dot: "bg-[#2563eb]" },
+  unverify_user: { label: { en: "Verification removed", km: "បានដកការផ្ទៀងផ្ទាត់" }, dot: "bg-line-strong" },
+  force_logout: { label: { en: "Signed out everywhere", km: "បានចាកចេញគ្រប់ទីកន្លែង" }, dot: "bg-[#f59e0b]" },
   warn_user: { label: { en: "Warned", km: "បានព្រមាន" }, dot: "bg-[#f59e0b]" },
   suspend_user: { label: { en: "Suspended", km: "បានផ្អាក" }, dot: "bg-[#dc2626]" },
   unsuspend_user: { label: { en: "Suspension lifted", km: "បានលុបការផ្អាក" }, dot: "bg-[#16a34a]" },
@@ -72,27 +73,8 @@ export function AccountReview() {
 
 function Review({ account: a, onChange }: { account: AdminUserResponse; onChange: (a: AdminUserResponse) => void }) {
   const { t, locale } = useLocale()
-  const [busy, setBusy] = useState(false)
-  const suspended = a.status === "suspended"
   const open = a.reportsAgainst.filter((r) => r.status === "open" || r.status === "reviewing").length
-  // Unsuspend goes through a report about this account (the API has no account-level action)
-  const via = a.reportsAgainst[0]
-
-  async function unsuspend() {
-    if (!via) return
-    setBusy(true)
-    try {
-      await api.admin.act(via.id, { action: "unsuspend", note: "Suspension lifted from account review." })
-      onChange({ ...a, status: "active", suspendedUntil: null })
-      toast.success(t({ en: `@${a.username} can use Zolie again`, km: `@${a.username} អាចប្រើ Zolie វិញហើយ` }))
-    } catch (e) {
-      toast.error(t({ en: "Couldn’t lift the suspension", km: "មិនអាចលុបការផ្អាកបានទេ" }), {
-        description: errorMessage(e, locale),
-      })
-    } finally {
-      setBusy(false)
-    }
-  }
+  const status = a.deleteAfter ? "deleting" : a.status
 
   const facts = [
     a.displayName,
@@ -100,40 +82,44 @@ function Review({ account: a, onChange }: { account: AdminUserResponse; onChange
     `${t({ en: "role", km: "តួនាទី" })} ${a.role}`,
     a.ageGroup && `${t({ en: "age group", km: "ក្រុមអាយុ" })} ${a.ageGroup}`,
     `${t({ en: "joined", km: "ចូលរួម" })} ${fmtDate(a.createdAt, locale)}`,
+    a.lastActiveAt && `${t({ en: "last active", km: "សកម្មចុងក្រោយ" })} ${fmtDate(a.lastActiveAt, locale)}`,
+    a.deleteAfter && `${t({ en: "deletes on", km: "លុបនៅ" })} ${fmtDate(a.deleteAfter, locale)}`,
   ].filter(Boolean)
 
   return (
     <div className="px-4 pt-5 pb-12 md:px-8 md:pt-7">
       <Link
-        href="/admin/reports"
+        href="/admin/users"
         lang={locale}
         className="mb-4 inline-flex items-center gap-1.5 rounded-full text-label-m text-muted-foreground outline-none hover:text-foreground focus-visible:shadow-focus"
       >
-        <ArrowLeft className="size-4" aria-hidden="true" /> {t({ en: "Report queue", km: "ជួររបាយការណ៍" })}
+        <ArrowLeft className="size-4" aria-hidden="true" /> {t({ en: "Accounts", km: "គណនី" })}
       </Link>
 
       <section className="flex animate-enter flex-col gap-5 rounded-[24px] border border-line bg-surface p-5 md:flex-row md:items-center">
         <UserAvatar src={null} alt="" size={72} className="shrink-0" />
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
-            <h1 className="text-h2 break-all text-foreground">@{a.username}</h1>
+            <h1 className="flex items-center gap-1.5 text-h2 break-all text-foreground">
+              @{a.username} {a.verified && <VerifiedBadge className="size-5" />}
+            </h1>
             <span
               lang={locale}
               className={cn(
                 "rounded-full px-2.5 py-0.5 text-label-s",
-                a.status === "active" && "bg-success-soft text-success",
-                a.status === "suspended" && "bg-warning-soft text-warning",
-                a.status === "deleted" && "bg-danger-soft text-danger",
+                status === "active" && "bg-success-soft text-success",
+                status === "suspended" && "bg-warning-soft text-warning",
+                status !== "active" && status !== "suspended" && "bg-subtle text-muted-foreground",
               )}
             >
-              {a.status === "suspended"
+              {status === "suspended"
                 ? a.suspendedUntil
                   ? t({
                       en: `suspended until ${fmtDate(a.suspendedUntil, locale)}`,
                       km: `ផ្អាករហូតដល់ ${fmtDate(a.suspendedUntil, locale)}`,
                     })
                   : t({ en: "suspended until lifted", km: "ផ្អាករហូតដល់លុបចោល" })
-                : a.status}
+                : status}
             </span>
           </div>
           <p className="mt-1 text-body-s break-words text-muted-foreground">{facts.join(" · ")}</p>
@@ -154,20 +140,7 @@ function Review({ account: a, onChange }: { account: AdminUserResponse; onChange
               {t({ en: "Open profile", km: "បើកប្រវត្តិរូប" })}
             </Link>
           </Button>
-          {suspended && (
-            <Button variant="secondary" onClick={() => void unsuspend()} disabled={busy || !via} lang={locale}>
-              {busy ? <Loader2 className="animate-spin" /> : <RotateCw />}
-              {t({ en: "Lift suspension", km: "លុបការផ្អាក" })}
-            </Button>
-          )}
-          {suspended && !via && (
-            <p lang={locale} className="text-caption text-faint">
-              {t({
-                en: "Lift it from the report that led to it (queue → Resolved).",
-                km: "លុបវាពីរបាយការណ៍ដែលនាំឱ្យមាន (ជួរ → បានដោះស្រាយ)។",
-              })}
-            </p>
-          )}
+          <AccountActions account={a} onChange={onChange} />
         </div>
       </section>
 

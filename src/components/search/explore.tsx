@@ -72,7 +72,8 @@ export function Explore() {
   const explore = useCursorList<ExploreItem>(discovery.available ? ["explore", interest] : null, (cursor) =>
     api.explore.feed({ cursor, limit: 24, ...(interest !== null ? { interest } : {}) }),
   )
-  const suggested = useApi(discovery.available ? ["users-suggested", 12] : null, () => api.users.suggested(12), {
+  // Member-only (401 for guests): guests get the authors fallback
+  const suggested = useApi(discovery.available && me ? ["users-suggested", 12] : null, () => api.users.suggested(12), {
     shouldRetryOnError: false,
     revalidateOnFocus: false,
   })

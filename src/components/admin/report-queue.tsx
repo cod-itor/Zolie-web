@@ -26,7 +26,8 @@ import { Textarea } from "@/components/ui/textarea"
 import { useMediaQuery } from "@/hooks/use-media-query"
 import { api } from "@/lib/api"
 import { errorMessage } from "@/lib/api/errors"
-import { useCursorList } from "@/lib/api/hooks"
+import { useApi, useCursorList } from "@/lib/api/hooks"
+import { fullNumber } from "@/lib/format"
 import { useLocale, type Copy } from "@/lib/i18n/locale"
 import { cn } from "@/lib/utils"
 import type { AdminReportResponse, ModerationActionRequest, ReportReason, ReportStatus } from "@/types/api"
@@ -162,6 +163,7 @@ export function ReportQueue() {
         { description: item.targetOwner ? `@${item.targetOwner.username}` : undefined },
       )
       void mutate(reportsKey(res.report.status))
+      void mutate(["admin-stats"])
       if (body.action === "unsuspend") list.update((items) => items.map((r) => (r.report.id === id ? res : r)))
     } catch (e) {
       list.update((items) => {
@@ -244,6 +246,8 @@ export function ReportQueue() {
           </kbd>
         </div>
       </div>
+
+      <StatsBand />
 
       <div className="mt-5 flex flex-wrap items-center justify-between gap-3">
         <div
@@ -692,5 +696,49 @@ function UnsuspendBox({ onUnsuspend }: { onUnsuspend: (note: string) => Promise<
       {busy && <Loader2 className="animate-spin" />}
       {t({ en: "Lift the owner’s suspension", km: "លុបការផ្អាករបស់ម្ចាស់" })}
     </Button>
+  )
+}
+
+/** Dashboard numbers (GET /admin/stats, refreshed every minute while visible; same key as the nav badge). */
+function StatsBand() {
+  const { t, locale } = useLocale()
+  const { data } = useApi(["admin-stats"], () => api.admin.stats(), { refreshInterval: 60_000 })
+  const tiles: { label: Copy; value: number | undefined; sub?: string }[] = [
+    { label: { en: "Open reports", km: "របាយការណ៍បើក" }, value: data?.openReports },
+    {
+      label: { en: "New accounts today", km: "គណនីថ្មីថ្ងៃនេះ" },
+      value: data?.newUsersToday,
+      sub: data ? t({ en: `${data.newUsers7d} this week`, km: `${data.newUsers7d} សប្តាហ៍នេះ` }) : undefined,
+    },
+    { label: { en: "Active in 24h", km: "សកម្មក្នុង ២៤ ម៉ោង" }, value: data?.activeUsers24h },
+    { label: { en: "Posts today", km: "ការបង្ហោះថ្ងៃនេះ" }, value: data?.postsToday },
+  ]
+  return (
+    <dl className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-4">
+      {tiles.map((tile, i) => (
+        <div
+          key={i}
+          className="flex h-[76px] flex-col justify-center rounded-[18px] border border-line bg-surface px-4"
+        >
+          <dt lang={locale} className="truncate text-caption text-muted-foreground">
+            {t(tile.label)}
+          </dt>
+          <dd className="flex items-baseline gap-2">
+            {tile.value === undefined ? (
+              <Skeleton className="mt-1 h-6 w-12 rounded-full" />
+            ) : (
+              <span key={tile.value} className="animate-pop text-h3 text-foreground tabular-nums">
+                {fullNumber(tile.value)}
+              </span>
+            )}
+            {tile.sub && (
+              <span lang={locale} className="truncate text-caption text-faint">
+                {tile.sub}
+              </span>
+            )}
+          </dd>
+        </div>
+      ))}
+    </dl>
   )
 }

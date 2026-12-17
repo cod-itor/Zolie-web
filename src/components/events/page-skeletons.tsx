@@ -451,6 +451,11 @@ export function AdminReportsBodySkeleton() {
         </div>
         <Skeleton className="h-11 w-full rounded-full sm:w-[340px]" />
       </div>
+      <div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-4">
+        {range(4).map((i) => (
+          <Skeleton key={i} className="h-[76px] rounded-[18px]" />
+        ))}
+      </div>
       <div className="mt-5 flex flex-wrap items-center justify-between gap-3">
         <div className="flex gap-2 overflow-hidden">
           {[96, 92, 64, 104, 80, 64, 64].map((w, i) => (
@@ -576,10 +581,36 @@ export function AdminShellSkeleton({ children }: { children: React.ReactNode }) 
 }
 
 /** Admin session restore: shell + the page’s body (report queue by default). */
-export function AdminSkeleton({ page = "reports" }: { page?: "reports" | "user" }) {
+export function AdminSkeleton({ page = "reports" }: { page?: "reports" | "user" | "users" | "actions" }) {
   return (
     <AdminShellSkeleton>
-      {page === "user" ? <AdminUserBodySkeleton /> : <AdminReportsBodySkeleton />}
+      {page === "user" ? (
+        <AdminUserBodySkeleton />
+      ) : page === "users" || page === "actions" ? (
+        <AdminListBodySkeleton />
+      ) : (
+        <AdminReportsBodySkeleton />
+      )}
     </AdminShellSkeleton>
+  )
+}
+
+/** Accounts / Actions log body: title + filter row + rows. */
+export function AdminListBodySkeleton() {
+  return (
+    <div className="px-4 pt-5 pb-12 md:px-8 md:pt-7" aria-busy="true">
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <Skeleton className="h-9 w-48 rounded-full" />
+        <Skeleton className="h-11 w-full rounded-full sm:w-[340px]" />
+      </div>
+      <div className="mt-5 flex gap-1.5 overflow-hidden">
+        {[52, 72, 96, 108, 88].map((w, i) => (
+          <Skeleton key={i} className="h-9 shrink-0 rounded-full" style={{ width: w }} />
+        ))}
+      </div>
+      <div className="mt-4">
+        <AdminQueueRowsSkeleton />
+      </div>
+    </div>
   )
 }

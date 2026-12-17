@@ -6,14 +6,17 @@
  */
 import { useState } from "react"
 import { useParams } from "next/navigation"
-import { Hash, Send } from "lucide-react"
+import { Check, Hash, Plus, Send } from "lucide-react"
 
 import { ShareDialog } from "@/components/feed/share-dialog"
+import { useAuthGate } from "@/components/guest/auth-gate"
 import { InlineError, ListFooter, useFirstLoad } from "@/components/shared/data-states"
 import { Button } from "@/components/ui/button"
 import { api } from "@/lib/api"
 import { useApi, useCursorList } from "@/lib/api/hooks"
 import { fullNumber } from "@/lib/format"
+import { optimistic } from "@/lib/api/optimistic"
+import { useMaybeMe } from "@/lib/auth/session"
 import { useLocale } from "@/lib/i18n/locale"
 import type { PostResponse, ReelResponse } from "@/types/api"
 
@@ -50,6 +53,7 @@ export function TagView() {
             )}
           </div>
           <div className="mt-3 flex gap-2">
+            <FollowHashtag tag={tag} />
             <ShareDialog url={`/tag/${encodeURIComponent(tag)}`} title={`#${tag}`}>
               <Button variant="secondary" className="press bg-subtle text-foreground">
                 <Send /> {t({ en: "Share", km: "ចែករំលែក" })}
@@ -105,5 +109,46 @@ function TagClips({ tag }: { tag: string }) {
       <ReelGrid reels={list.items} firstLoad={firstLoad} />
       <ListFooter list={list} skeleton={<GridSkeleton count={4} tall />} />
     </>
+  )
+}
+
+/** Follow / Following for a hashtag (PUT/DELETE /hashtags/{tag}/follow); the state comes from GET /me/hashtags. */
+function FollowHashtag({ tag }: { tag: string }) {
+  const { t, locale } = useLocale()
+  const me = useMaybeMe()
+  const gate = useAuthGate()
+  const followed = useApi(me ? ["me-hashtags"] : null, () => api.me.hashtags())
+  const [local, setLocal] = useState<boolean | null>(null)
+  const following = local ?? !!followed.data?.some((h) => h.tag.toLowerCase() === tag.toLowerCase())
+
+  async function toggle() {
+    if (gate({ action: "follow" })) return
+    const next = !following
+    await optimistic({
+      apply: () => setLocal(next),
+      rollback: () => setLocal(!next),
+      request: () => (next ? api.hashtags.follow(tag) : api.hashtags.unfollow(tag)),
+      onSuccess: (res) => {
+        setLocal(res.following)
+        void followed.mutate()
+      },
+      failMessage: t({ en: "Couldn’t update the hashtag", km: "មិនអាចកែហាសថេកបានទេ" }),
+      locale,
+    })
+  }
+
+  return (
+    <Button
+      onClick={toggle}
+      variant={following ? "secondary" : "default"}
+      aria-pressed={following}
+      disabled={!!me && followed.isLoading}
+      className="press"
+    >
+      {following ? <Check key="on" className="animate-pop" /> : <Plus key="off" />}
+      <span lang={locale}>
+        {following ? t({ en: "Following", km: "កំពុងតាមដាន" }) : t({ en: "Follow", km: "តាមដាន" })}
+      </span>
+    </Button>
   )
 }

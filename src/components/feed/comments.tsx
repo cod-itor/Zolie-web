@@ -9,7 +9,21 @@
 import { CommentsSkeleton } from "./page-skeletons"
 import { useEffect, useRef, useState } from "react"
 import Link from "next/link"
-import { CornerDownRight, Ellipsis, Flag, Heart, Loader2, MessageCircleOff, Send, Trash2, X } from "lucide-react"
+import {
+  CornerDownRight,
+  Ellipsis,
+  EyeOff,
+  Flag,
+  Heart,
+  Loader2,
+  MessageCircleOff,
+  Pencil,
+  Pin,
+  PinOff,
+  Send,
+  Trash2,
+  X,
+} from "lucide-react"
 import { toast } from "sonner"
 import { cn } from "@/lib/utils"
 
@@ -162,6 +176,39 @@ export function CommentsPanel({
     }
   }
 
+  /** Owner pins one top-level comment (shown first) or unpins it. */
+  async function pin(c: CommentResponse, pinned: boolean) {
+    const before = list.items
+    await optimistic({
+      apply: () =>
+        list.update((items) => {
+          const next = items.map((x) => ({ ...x, isPinned: pinned && x.id === c.id }))
+          if (!pinned) return next
+          const target = next.find((x) => x.id === c.id)
+          return target ? [target, ...next.filter((x) => x.id !== c.id)] : next
+        }),
+      rollback: () => list.update(() => before),
+      request: () =>
+        failSlowly<unknown>(() =>
+          pinned
+            ? kind === "post"
+              ? api.posts.pinComment(targetId, c.id)
+              : api.reels.pinComment(targetId, c.id)
+            : kind === "post"
+              ? api.posts.unpinComment(targetId)
+              : api.reels.unpinComment(targetId),
+        ),
+      failMessage: t({ en: "Couldn’t change the pin", km: "មិនអាចប្តូរការខ្ទាស់បានទេ" }),
+      locale,
+    })
+  }
+
+  /** An approved hidden comment joins the list. */
+  function onApproved(c: CommentResponse) {
+    list.update((items) => (items.some((x) => x.id === c.id) ? items : [c, ...items]))
+    onCountChange?.(1)
+  }
+
   function onDeleted(c: CommentResponse) {
     onCountChange?.(-removedByDelete(c))
     if (c.parentId) {
@@ -175,6 +222,7 @@ export function CommentsPanel({
 
   return (
     <div className={cn("flex flex-col gap-4", className)}>
+      {ownsContent && <HiddenComments kind={kind} targetId={targetId} onApproved={onApproved} />}
       {list.isLoading ? (
         <CommentsSkeleton />
       ) : list.error && list.items.length === 0 ? (
@@ -197,6 +245,7 @@ export function CommentsPanel({
               onChange={(next) => list.update((items) => replaceById(items, next))}
               onDeleted={onDeleted}
               onReply={commentsEnabled ? setReplyTo : undefined}
+              onPin={ownsContent ? pin : undefined}
             >
               {(c.replyCount > 0 || (myReplies[c.id]?.length ?? 0) > 0) && (
                 <Replies
@@ -317,7 +366,10 @@ function CommentItem({
   onReply,
   children,
   arrived = false,
+  onPin,
 }: {
+  /** Owner of the post / Clip: pin (true) or unpin (false) this top-level comment */
+  onPin?: (c: CommentResponse, pinned: boolean) => void
   comment: CommentResponse
   nested?: boolean
   ownsContent: boolean
@@ -341,10 +393,29 @@ function CommentItem({
     setLocal(c)
   }
   const pending = local.id.startsWith(PENDING)
+  const [editing, setEditing] = useState(false)
+  const [draft, setDraft] = useState("")
+  const [saving, setSaving] = useState(false)
 
   function set(next: CommentResponse) {
     setLocal(next)
     onChange(next)
+  }
+
+  async function saveEdit() {
+    const text = draft.trim()
+    if (!text || text === local.text) return setEditing(false)
+    setSaving(true)
+    try {
+      set(await api.comments.edit(local.id, text))
+      setEditing(false)
+    } catch (e) {
+      toast.error(t({ en: "Couldn’t save the comment", km: "មិនអាចរក្សាទុកមតិបានទេ" }), {
+        description: errorMessage(e, locale),
+      })
+    } finally {
+      setSaving(false)
+    }
   }
 
   async function like() {
@@ -407,8 +478,62 @@ function CommentItem({
                     {t({ en: "Author", km: "អ្នកបង្ហោះ" })}
                   </span>
                 )}
+                {local.isPinned && (
+                  <span lang={locale} className="inline-flex items-center gap-1 text-label-s text-faint">
+                    <Pin className="size-3" aria-hidden="true" /> {t({ en: "Pinned", km: "បានខ្ទាស់" })}
+                  </span>
+                )}
+                {local.reviewStatus && (
+                  <span lang={locale} className="rounded-full bg-pressed px-2 py-px text-label-s text-muted-foreground">
+                    {t({ en: "Hidden from others", km: "លាក់ពីអ្នកដទៃ" })}
+                  </span>
+                )}
               </p>
-              <RichText text={local.text} className="text-body-m text-foreground" />
+              {editing ? (
+                <form
+                  className="mt-1 flex flex-col gap-2"
+                  onSubmit={(e) => {
+                    e.preventDefault()
+                    void saveEdit()
+                  }}
+                >
+                  <textarea
+                    autoFocus
+                    value={draft}
+                    maxLength={MAX_TEXT}
+                    onChange={(e) => setDraft(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Escape") setEditing(false)
+                      if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                        e.preventDefault()
+                        void saveEdit()
+                      }
+                    }}
+                    lang={/[\u1780-\u17FF]/.test(draft) ? "km" : undefined}
+                    aria-label={t({ en: "Edit comment", km: "កែមតិ" })}
+                    className="field-sizing-content min-h-10 w-full min-w-56 resize-none rounded-[12px] border border-line bg-surface px-3 py-2 text-body-m outline-none focus:border-primary focus:shadow-focus"
+                  />
+                  <span className="flex justify-end gap-2" lang={locale}>
+                    <button
+                      type="button"
+                      onClick={() => setEditing(false)}
+                      className="h-8 rounded-full px-3 text-label-m text-muted-foreground hover:bg-pressed"
+                    >
+                      {t({ en: "Cancel", km: "បោះបង់" })}
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={saving || !draft.trim()}
+                      className="flex h-8 press items-center gap-1.5 rounded-full bg-primary px-3 text-label-m text-white disabled:opacity-50"
+                    >
+                      {saving && <Loader2 className="size-3.5 animate-spin" />}
+                      {t({ en: "Save", km: "រក្សាទុក" })}
+                    </button>
+                  </span>
+                </form>
+              ) : (
+                <RichText text={local.text} className="text-body-m text-foreground" />
+              )}
             </div>
             {!pending && !guest && (
               <DropdownMenu>
@@ -422,6 +547,24 @@ function CommentItem({
                   </button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end" lang={locale}>
+                  {local.isMine && (
+                    <DropdownMenuItem
+                      onSelect={() => {
+                        setDraft(local.text)
+                        setEditing(true)
+                      }}
+                    >
+                      <Pencil /> {t({ en: "Edit", km: "កែ" })}
+                    </DropdownMenuItem>
+                  )}
+                  {onPin && !local.parentId && (
+                    <DropdownMenuItem onSelect={() => onPin(local, !local.isPinned)}>
+                      {local.isPinned ? <PinOff /> : <Pin />}
+                      {local.isPinned
+                        ? t({ en: "Unpin", km: "ដកការខ្ទាស់" })
+                        : t({ en: "Pin to top", km: "ខ្ទាស់នៅខាងលើ" })}
+                    </DropdownMenuItem>
+                  )}
                   {canDelete && (
                     <DropdownMenuItem variant="destructive" onSelect={remove}>
                       <Trash2 /> {t({ en: "Delete", km: "លុប" })}
@@ -442,7 +585,10 @@ function CommentItem({
                 <Loader2 className="size-3 animate-spin" /> {t({ en: "Sending…", km: "កំពុងផ្ញើ…" })}
               </span>
             ) : (
-              <RelativeTime iso={local.createdAt} />
+              <span className="flex items-center gap-1">
+                <RelativeTime iso={local.createdAt} />
+                {local.edited && <span>· {t({ en: "Edited", km: "បានកែ" })}</span>}
+              </span>
             )}
             <button
               type="button"
@@ -482,6 +628,82 @@ function CommentItem({
         />
       )}
     </li>
+  )
+}
+
+/** Owner only: comments held back by hidden words, with Approve. Renders nothing when there are none. */
+function HiddenComments({
+  kind,
+  targetId,
+  onApproved,
+}: {
+  kind: Kind
+  targetId: string
+  onApproved: (c: CommentResponse) => void
+}) {
+  const { t, locale } = useLocale()
+  const [open, setOpen] = useState(false)
+  const [busy, setBusy] = useState<string | null>(null)
+  const list = useCursorList<CommentResponse>(["comments-hidden", kind, targetId], (cursor) =>
+    kind === "post"
+      ? api.posts.hiddenComments(targetId, { cursor, limit: 20 })
+      : api.reels.hiddenComments(targetId, { cursor, limit: 20 }),
+  )
+  if (list.error || list.items.length === 0) return null
+  const count = `${list.items.length}${list.hasMore ? "+" : ""}`
+
+  async function approve(c: CommentResponse) {
+    setBusy(c.id)
+    try {
+      const approved = await api.comments.approve(c.id)
+      list.update((items) => items.filter((x) => x.id !== c.id))
+      onApproved({ ...approved, reviewStatus: null })
+    } catch (e) {
+      toast.error(t({ en: "Couldn’t approve the comment", km: "មិនអាចអនុម័តមតិបានទេ" }), {
+        description: errorMessage(e, locale),
+      })
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  return (
+    <div className="animate-fade-in rounded-[18px] bg-subtle">
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpen((o) => !o)}
+        lang={locale}
+        className="flex h-11 w-full items-center gap-2 rounded-[18px] px-4 text-left text-label-m text-muted-foreground outline-none hover:text-foreground focus-visible:shadow-focus"
+      >
+        <EyeOff className="size-4" aria-hidden="true" />
+        <span className="flex-1">{t({ en: `Hidden comments (${count})`, km: `មតិដែលបានលាក់ (${count})` })}</span>
+        <CornerDownRight className={cn("size-4 transition-transform duration-standard", open && "rotate-90")} />
+      </button>
+      <div className="collapsible" data-collapsed={!open}>
+        <ul className="flex min-h-0 flex-col gap-2 overflow-hidden px-3">
+          {list.items.map((c) => (
+            <li key={c.id} className="flex items-start gap-3 rounded-[14px] bg-surface p-3 first:mt-1 last:mb-3">
+              <UserAvatar src={c.author.avatarUrl} alt="" size={32} />
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-title-s">{c.author.displayName}</p>
+                <RichText text={c.text} className="text-body-m text-foreground" />
+              </div>
+              <button
+                type="button"
+                onClick={() => approve(c)}
+                disabled={busy === c.id}
+                lang={locale}
+                className="flex h-8 shrink-0 press items-center gap-1.5 rounded-full bg-primary px-3 text-label-m text-white disabled:opacity-50"
+              >
+                {busy === c.id && <Loader2 className="size-3.5 animate-spin" />}
+                {t({ en: "Approve", km: "អនុម័ត" })}
+              </button>
+            </li>
+          ))}
+        </ul>
+      </div>
+    </div>
   )
 }
 

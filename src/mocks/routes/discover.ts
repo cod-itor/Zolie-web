@@ -1,6 +1,8 @@
 /** Demo routes. Owner: Agent E — events, dating (Sneh), admin. Real paths (relative to /api/v1), real response shapes. */
 import type {
   AdminReportResponse,
+  AdminUserResponse,
+  AdminUserRowResponse,
   DatingProfileResponse,
   DiscoveryResponse,
   EventResponse,
@@ -12,6 +14,7 @@ import type {
 
 import {
   demoAdminUser,
+  demoAdminUserIds,
   demoAttendees,
   demoCards,
   demoEvents,
@@ -91,6 +94,24 @@ function matchWith(toUserId: string) {
   matches = [m, ...matches]
   return { matched: true, matchId: m.id, conversationId: m.conversationId }
 }
+
+// Admin V9: per-account state so actions stick for the session
+const accounts = new Map<string, AdminUserResponse>()
+function userState(id: string): AdminUserResponse | null {
+  const known = accounts.get(id)
+  if (known) return known
+  const u = demoAdminUser(id)
+  if (u) accounts.set(id, u)
+  return u
+}
+const summaryOf = (id: string) => {
+  const u = userState(id)
+  return u ? { id: u.id, username: u.username, displayName: u.displayName, avatarUrl: avatarOf(u.id) } : null
+}
+const avatarOf = (id: string) =>
+  Object.values(users).find((x) => x.id === id)?.avatarUrl ??
+  demoReports.find((r) => r.targetOwner?.id === id)?.targetOwner?.avatarUrl ??
+  null
 
 export const routes: MockRoute[] = [
   // ── Events ──
@@ -315,8 +336,112 @@ export const routes: MockRoute[] = [
     })
     return next
   }),
+  // ── Admin V9 ──
+  route("GET", "/admin/stats", () => {
+    const open = reports.filter((r) => r.report.status === "open")
+    const byReason: Record<string, number> = {}
+    for (const r of open) byReason[r.report.reason] = (byReason[r.report.reason] ?? 0) + 1
+    return {
+      openReports: open.length,
+      openReportsByReason: byReason,
+      newUsersToday: 12,
+      newUsers7d: 86,
+      activeUsers24h: 1432,
+      postsToday: 318,
+      generatedAt: new Date(DEMO_NOW_MS).toISOString(),
+    }
+  }),
+  route("GET", "/admin/users", ({ query }) => {
+    const q = (query.get("q") ?? "").toLowerCase()
+    const status = query.get("status")
+    const verified = query.get("verified")
+    const rows: AdminUserRowResponse[] = demoAdminUserIds()
+      .filter((id, i, all) => all.indexOf(id) === i)
+      .map((id) => userState(id))
+      .filter((u): u is NonNullable<typeof u> => !!u)
+      .map((u) => ({
+        id: u.id,
+        username: u.username,
+        displayName: u.displayName,
+        email: u.email,
+        avatarUrl: avatarOf(u.id),
+        role: u.role,
+        status: (u.status === "deleted" ? "deactivated" : u.status) as AdminUserRowResponse["status"],
+        verified: u.verified,
+        suspendedUntil: u.suspendedUntil,
+        deleteAfter: u.deleteAfter,
+        followerCount: 120,
+        postCount: 14,
+        lastActiveAt: u.lastActiveAt,
+        createdAt: u.createdAt,
+      }))
+      .filter(
+        (u) =>
+          (!q || [u.username, u.displayName, u.email].some((x) => x?.toLowerCase().includes(q))) &&
+          (!status || (status === "deleting" ? !!u.deleteAfter : u.status === status)) &&
+          (!verified || String(u.verified) === verified),
+      )
+    return paginate(rows, query)
+  }),
+  route("POST", "/admin/users/:id/actions", ({ params, body }) => {
+    const u = userState(params.id) ?? fail(404, "NOT_FOUND", "User not found.")
+    switch (body?.action) {
+      case "suspend":
+        u.status = "suspended"
+        u.suspendedUntil = body.suspendedUntil ?? null
+        break
+      case "unsuspend":
+        if (u.status !== "suspended") fail(422, "RULE_VIOLATION", "This account is not suspended.")
+        u.status = "active"
+        u.suspendedUntil = null
+        break
+      case "verify":
+        u.verified = true
+        u.verifiedAt = new Date(DEMO_NOW_MS).toISOString()
+        break
+      case "unverify":
+        u.verified = false
+        u.verifiedAt = null
+        break
+      case "warn":
+      case "force_logout":
+        break
+      default:
+        fail(
+          400,
+          "VALIDATION_FAILED",
+          "action must be one of: warn, suspend, unsuspend, verify, unverify, force_logout",
+        )
+    }
+    actions.unshift({
+      id: `act-${actions.length + 1}`,
+      action: body.action === "force_logout" ? "force_logout" : `${body.action}_user`,
+      targetType: "user",
+      targetId: u.id,
+      note: body.note ?? null,
+      adminId: users.me.id,
+      createdAt: new Date(DEMO_NOW_MS).toISOString(),
+    })
+    return { ...u, actions: actions.filter((a) => a.targetId === u.id) }
+  }),
+  route("GET", "/admin/actions", ({ query }) =>
+    paginate(
+      actions.map((a) => ({
+        id: a.id,
+        action: a.action,
+        admin: users.me,
+        targetType: a.targetType,
+        targetId: a.targetId,
+        targetUser: summaryOf(a.targetId),
+        reportId: null,
+        note: a.note,
+        createdAt: a.createdAt,
+      })),
+      query,
+    ),
+  ),
   route("GET", "/admin/users/:id", ({ params }) => {
-    const u = demoAdminUser(params.id) ?? fail(404, "NOT_FOUND", "User not found.")
+    const u = userState(params.id) ?? fail(404, "NOT_FOUND", "User not found.")
     return { ...u, actions: actions.filter((a) => a.targetId === params.id) }
   }),
 ]

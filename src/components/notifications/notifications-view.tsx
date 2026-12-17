@@ -52,7 +52,16 @@ import { optimistic } from "@/lib/api/optimistic"
 import { useLocale, type Copy } from "@/lib/i18n/locale"
 import { useRealtime } from "@/lib/realtime/realtime"
 import { cn } from "@/lib/utils"
-import type { NotificationResponse, NotificationType, UnreadCountResponse, UserSummaryResponse } from "@/types/api"
+import type {
+  GroupedNotificationResponse,
+  NotificationResponse,
+  NotificationType,
+  UnreadCountResponse,
+  UserSummaryResponse,
+} from "@/types/api"
+
+/** GET /notifications?grouped=true items (single ones have actorCount 1) */
+type Notif = GroupedNotificationResponse
 
 type Decision = "accepted" | "declined"
 export interface RowActions {
@@ -61,7 +70,7 @@ export interface RowActions {
   pendingRequests: Set<string>
   decided: Record<string, Decision>
   decide: (u: UserSummaryResponse, accept: boolean) => void
-  open: (n: NotificationResponse) => void
+  open: (n: Notif) => void
 }
 
 type Filter = { id: string; label: Copy; types?: NotificationType[] }
@@ -95,35 +104,35 @@ const BADGE: Partial<Record<NotificationType, { icon: typeof Heart; tone: string
 }
 
 /** What the notification says. The API sends only type + actor + target, so the text is built here. */
-function describe(n: NotificationResponse): Copy {
-  const who = n.actor?.displayName ?? "Someone"
+function describe(n: Notif): Copy {
+  const w = whoOf(n)
   switch (n.type) {
     case "follow":
-      return { en: `${who} started following you.`, km: `${who} បានចាប់ផ្តើមតាមដានអ្នក។` }
+      return { en: `${w.en} started following you.`, km: `${w.km} បានចាប់ផ្តើមតាមដានអ្នក។` }
     case "follow_request":
-      return { en: `${who} wants to follow you.`, km: `${who} ចង់តាមដានអ្នក។` }
+      return { en: `${w.en} wants to follow you.`, km: `${w.km} ចង់តាមដានអ្នក។` }
     case "follow_accepted":
-      return { en: `${who} accepted your follow request.`, km: `${who} បានទទួលសំណើតាមដានរបស់អ្នក។` }
+      return { en: `${w.en} accepted your follow request.`, km: `${w.km} បានទទួលសំណើតាមដានរបស់អ្នក។` }
     case "post_like":
-      return { en: `${who} reacted to your post.`, km: `${who} បានប្រតិកម្មលើការបង្ហោះរបស់អ្នក។` }
+      return { en: `${w.en} reacted to your post.`, km: `${w.km} បានប្រតិកម្មលើការបង្ហោះរបស់អ្នក។` }
     case "reel_like":
-      return { en: `${who} liked your clip.`, km: `${who} ចូលចិត្តក្លីបរបស់អ្នក។` }
+      return { en: `${w.en} liked your clip.`, km: `${w.km} ចូលចិត្តក្លីបរបស់អ្នក។` }
     case "comment":
-      return { en: `${who} commented on your post.`, km: `${who} បានបញ្ចេញមតិលើការបង្ហោះរបស់អ្នក។` }
+      return { en: `${w.en} commented on your post.`, km: `${w.km} បានបញ្ចេញមតិលើការបង្ហោះរបស់អ្នក។` }
     case "comment_like":
-      return { en: `${who} liked your comment.`, km: `${who} ចូលចិត្តមតិរបស់អ្នក។` }
+      return { en: `${w.en} liked your comment.`, km: `${w.km} ចូលចិត្តមតិរបស់អ្នក។` }
     case "mention":
-      return { en: `${who} mentioned you.`, km: `${who} បានលើកឈ្មោះអ្នក។` }
+      return { en: `${w.en} mentioned you.`, km: `${w.km} បានលើកឈ្មោះអ្នក។` }
     case "match":
-      return { en: `You and ${who} matched on Sneh.`, km: `អ្នក និង ${who} ត្រូវគ្នានៅស្នេហ៍។` }
+      return { en: `You and ${w.en} matched on Sneh.`, km: `អ្នក និង ${w.km} ត្រូវគ្នានៅស្នេហ៍។` }
     case "dating_intro":
-      return { en: `${who} sent you an intro on Sneh.`, km: `${who} បានផ្ញើការណែនាំខ្លួននៅស្នេហ៍។` }
+      return { en: `${w.en} sent you an intro on Sneh.`, km: `${w.km} បានផ្ញើការណែនាំខ្លួននៅស្នេហ៍។` }
     case "message":
-      return { en: `${who} sent you a message.`, km: `${who} បានផ្ញើសារមកអ្នក។` }
+      return { en: `${w.en} sent you a message.`, km: `${w.km} បានផ្ញើសារមកអ្នក។` }
     case "story_reply":
-      return { en: `${who} replied to your story.`, km: `${who} បានឆ្លើយតបរឿងរបស់អ្នក។` }
+      return { en: `${w.en} replied to your story.`, km: `${w.km} បានឆ្លើយតបរឿងរបស់អ្នក។` }
     case "sticker_response":
-      return { en: `${who} answered your story sticker.`, km: `${who} បានឆ្លើយស្ទីគ័ររបស់អ្នក។` }
+      return { en: `${w.en} answered your story sticker.`, km: `${w.km} បានឆ្លើយស្ទីគ័ររបស់អ្នក។` }
     case "countdown_ended":
       return { en: "A countdown you follow has ended.", km: "ការរាប់ថយក្រោយដែលអ្នកតាមដានបានបញ្ចប់។" }
     case "event_reminder":
@@ -139,7 +148,7 @@ function describe(n: NotificationResponse): Copy {
 }
 
 /** Where tapping the row goes. */
-function hrefFor(n: NotificationResponse): string {
+function hrefFor(n: Notif): string {
   const id = n.targetId
   switch (n.targetType) {
     case "post":
@@ -162,12 +171,53 @@ function hrefFor(n: NotificationResponse): string {
   }
 }
 
-const fetchPage = (cursor: string | null) => api.notifications.list({ cursor, limit: 30 })
+const fetchPage = (cursor: string | null) => api.notifications.listGrouped({ cursor, limit: 30 })
+
+/** Types the server groups (same target within 24 h): likes, reactions, comments */
+const GROUPABLE: NotificationType[] = ["post_like", "reel_like", "comment", "comment_like"]
+const DAY_MS = 86_400_000
+
+/** A live push (single notification) joins its group, or becomes a new item at the top */
+export function mergePush(items: Notif[], n: NotificationResponse): Notif[] {
+  if (items.some((x) => x.id === n.id)) return items
+  const single: Notif = { ...n, actors: n.actor ? [n.actor] : [], actorCount: n.actor ? 1 : 0 }
+  if (!GROUPABLE.includes(n.type) || !n.targetId) return [single, ...items]
+  const i = items.findIndex(
+    (x) => x.type === n.type && x.targetId === n.targetId && Date.parse(n.createdAt) - Date.parse(x.createdAt) < DAY_MS,
+  )
+  if (i === -1) return [single, ...items]
+  const g = items[i]
+  const known = !!n.actor && g.actors.some((a) => a.id === n.actor!.id)
+  const merged: Notif = {
+    ...g,
+    id: n.id, // newest notification id: what POST /notifications/read {upToId} needs
+    actor: n.actor ?? g.actor,
+    actors: n.actor ? [n.actor, ...g.actors.filter((a) => a.id !== n.actor!.id)].slice(0, 3) : g.actors,
+    actorCount: known ? g.actorCount : g.actorCount + 1,
+    read: false,
+    createdAt: n.createdAt,
+  }
+  return [merged, ...items.filter((_, j) => j !== i)]
+}
+
+/** "Dara", "Dara and Sokha", "Dara and 3 others" */
+function whoOf(n: Notif): Copy {
+  const first = n.actor?.displayName ?? n.actors[0]?.displayName ?? "Someone"
+  const count = Math.max(n.actorCount, n.actors.length, 1)
+  if (count === 1) return { en: first, km: first }
+  if (count === 2 && n.actors[1]) {
+    return { en: `${first} and ${n.actors[1].displayName}`, km: `${first} និង ${n.actors[1].displayName}` }
+  }
+  return {
+    en: `${first} and ${count - 1} ${count - 1 === 1 ? "other" : "others"}`,
+    km: `${first} និងអ្នកផ្សេង ${count - 1} នាក់`,
+  }
+}
 /** Same key + fetcher everywhere (view + phone header), so both read one SWR cache. */
 export const useNotificationList = () => useCursorList(keys.notifications, fetchPage)
 
 /** Mark all read: POST /notifications/read {upToId: newest} — optimistic, with rollback. */
-export function useMarkAllRead(list: CursorList<NotificationResponse>) {
+export function useMarkAllRead(list: CursorList<Notif>) {
   const { t, locale } = useLocale()
   const { mutate } = useSWRConfig()
   const unread = list.items.filter((n) => !n.read)
@@ -243,14 +293,14 @@ const livePushed = new Set<string>()
  * live STOMP pushes into the shared list, follow-request accept / decline (optimistic),
  * and "tap marks read" (POST /notifications/read {upToId}).
  */
-export function useNotificationActions(list: CursorList<NotificationResponse>, onNavigate?: () => void) {
+export function useNotificationActions(list: CursorList<Notif>, onNavigate?: () => void) {
   const { t, locale } = useLocale()
   const { mutate } = useSWRConfig()
 
   // Live: a pushed notification goes to the top and the badge count is set from the server's number
   useRealtime("notifications", ({ notification, unreadCount }) => {
     livePushed.add(notification.id)
-    list.update((items) => (items.some((n) => n.id === notification.id) ? items : [notification, ...items]))
+    list.update((items) => mergePush(items, notification))
     void mutate<UnreadCountResponse>(keys.unreadNotifications, { unreadCount }, { revalidate: false })
   })
 
@@ -284,7 +334,7 @@ export function useNotificationActions(list: CursorList<NotificationResponse>, o
   }
 
   /** Tap on an unread row: POST /notifications/read {upToId} marks it and everything older. */
-  function open(n: NotificationResponse) {
+  function open(n: Notif) {
     if (n.read) return
     const upTo = Date.parse(n.createdAt)
     const ids = new Set(list.items.filter((x) => !x.read && Date.parse(x.createdAt) <= upTo).map((x) => x.id))
@@ -429,7 +479,7 @@ function Group({
   actions,
 }: {
   title: string
-  items: NotificationResponse[]
+  items: Notif[]
   offset: number
   firstLoad: boolean
   actions: RowActions
@@ -458,7 +508,7 @@ export function NotificationRow({
   actions,
   compact,
 }: {
-  n: NotificationResponse
+  n: Notif
   style?: React.CSSProperties
   actions: RowActions
   /** Dropdown layout: smaller avatar and text */
@@ -492,7 +542,25 @@ export function NotificationRow({
         aria-label={text}
       />
       <span className="relative shrink-0">
-        <UserAvatar src={n.actor?.avatarUrl} alt="" size={compact ? 40 : 48} />
+        {n.actorCount > 1 && n.actors.length > 1 ? (
+          // Grouped: two stacked faces in the same box as a single avatar
+          <span className="relative block" style={{ width: compact ? 40 : 48, height: compact ? 40 : 48 }}>
+            <UserAvatar
+              src={n.actors[1].avatarUrl}
+              alt=""
+              size={compact ? 28 : 34}
+              className="absolute top-0 right-0"
+            />
+            <UserAvatar
+              src={n.actors[0].avatarUrl}
+              alt=""
+              size={compact ? 28 : 34}
+              className="absolute bottom-0 left-0 rounded-full ring-2 ring-surface"
+            />
+          </span>
+        ) : (
+          <UserAvatar src={n.actor?.avatarUrl} alt="" size={compact ? 40 : 48} />
+        )}
         {badge && (
           <span
             className={cn(
@@ -648,7 +716,7 @@ function FollowRequests({
 }
 
 /** Small preview of the post / clip a notification is about (shared keys.post / keys.reel cache). */
-function TargetThumb({ n }: { n: NotificationResponse }) {
+function TargetThumb({ n }: { n: Notif }) {
   const postId = n.targetType === "post" ? n.targetId : null
   const reelId = n.targetType === "reel" ? n.targetId : null
   const post = useApi(postId ? keys.post(postId) : null, () => api.posts.get(postId!))

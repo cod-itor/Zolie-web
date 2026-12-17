@@ -23,6 +23,8 @@ import { fail, paginate, route, type MockRoute } from "../router"
 let posts: PostResponse[] = createDemoPosts()
 let comments: Record<string, CommentResponse[]> = createDemoComments()
 const hidden = new Set<string>()
+const followedTags = new Set<string>(["ppeats"])
+const savedPlaces = new Set<string>()
 const likedComments = new Set<string>()
 const sounds: SoundResponse[] = [...demoSounds]
 let seq = 1000
@@ -221,7 +223,12 @@ export const routes: MockRoute[] = [
   // ── Comments ───────────────────────────────────────────────────
   route("GET", "/posts/:id/comments", ({ params, query }) => {
     findPost(params.id)
-    return paginate((comments[params.id] ?? []).filter((c) => !c.parentId).sort(byNewest), query)
+    return paginate(
+      (comments[params.id] ?? [])
+        .filter((c) => !c.parentId)
+        .sort((a, b) => Number(!!b.isPinned) - Number(!!a.isPinned) || byNewest(a, b)),
+      query,
+    )
   }),
   route("POST", "/posts/:id/comments", ({ params, body }) => {
     const p = findPost(params.id)
@@ -274,6 +281,25 @@ export const routes: MockRoute[] = [
     likedComments.delete(c.id)
     return { liked: false, reaction: null, likeCount: c.likeCount }
   }),
+  route("PATCH", "/comments/:id", ({ params, body }) => {
+    const c = findComment(params.id)
+    if (!c.isMine) fail(403, "FORBIDDEN", "You can only edit your own comments.")
+    const text = String(body?.text ?? "").trim()
+    if (!text) fail(400, "VALIDATION_FAILED", "text is required.")
+    Object.assign(c, { text, edited: true, editedAt: new Date().toISOString() })
+    return c
+  }),
+  route("PUT", "/posts/:id/pinned-comment", ({ params, body }) => {
+    const p = findPost(params.id)
+    if (!p.isMine) fail(403, "FORBIDDEN", "Only the author can pin comments.")
+    for (const c of comments[p.id] ?? []) c.isPinned = c.id === body?.commentId
+    return findComment(body?.commentId)
+  }),
+  route("DELETE", "/posts/:id/pinned-comment", ({ params }) => {
+    for (const c of comments[findPost(params.id).id] ?? []) c.isPinned = false
+  }),
+  route("GET", "/posts/:id/comments/hidden", () => ({ items: [], nextCursor: null })),
+  route("POST", "/comments/:id/approve", ({ params }) => ({ ...findComment(params.id), reviewStatus: null })),
   route("DELETE", "/comments/:id", ({ params }) => {
     const c = findComment(params.id)
     const pid = postOfComment(c.id)
@@ -351,6 +377,40 @@ export const routes: MockRoute[] = [
     return demoPlaces.filter((p) => !q || p.nameEn.toLowerCase().includes(q) || (p.nameKm ?? "").includes(q))
   }),
   route("GET", "/places/popular", () => demoPlaces.filter((p) => p.popular)),
+  route("GET", "/places/:id", ({ params }) => {
+    const p = demoPlaces.find((x) => x.id === params.id) ?? fail(404, "NOT_FOUND", "Place not found.")
+    return {
+      ...p,
+      latitude: null,
+      longitude: null,
+      postCount: posts.filter((x) => x.place?.id === p.id).length,
+      saveCount: savedPlaces.has(p.id) ? 1 : 0,
+      savedByMe: savedPlaces.has(p.id),
+    }
+  }),
+  route("GET", "/places/:id/posts", ({ params, query }) =>
+    paginate(
+      posts
+        .filter((x) => x.place?.id === params.id && x.visibility === "public")
+        .sort(byNewest)
+        .map(view),
+      query,
+    ),
+  ),
+  route("PUT", "/places/:id/save", ({ params }) => (savedPlaces.add(params.id), { saved: true })),
+  route("DELETE", "/places/:id/save", ({ params }) => (savedPlaces.delete(params.id), { saved: false })),
+  route("GET", "/me/places", () => demoPlaces.filter((p) => savedPlaces.has(p.id))),
+  route(
+    "PUT",
+    "/hashtags/:tag/follow",
+    ({ params }) => (followedTags.add(like(params.tag)), { tag: params.tag, following: true }),
+  ),
+  route(
+    "DELETE",
+    "/hashtags/:tag/follow",
+    ({ params }) => (followedTags.delete(like(params.tag)), { tag: params.tag, following: false }),
+  ),
+  route("GET", "/me/hashtags", () => demoHashtags.filter((h) => followedTags.has(h.tag.toLowerCase()))),
 
   // ── Sounds ─────────────────────────────────────────────────────
   route("GET", "/sounds", ({ query }) => {

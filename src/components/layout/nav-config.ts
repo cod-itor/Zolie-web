@@ -44,13 +44,11 @@ export function navItems(profileHref: string): NavItem[] {
   ]
 }
 
-/**
- * Guests see only what they can open without an account (no links that bounce to the login page).
- * Search joins once the API allows guest search.
- */
+/** Guests see only what they can open without an account (no links that bounce to the login page). */
 export function guestNavItems(): NavItem[] {
   return [
     { label: { en: "Explore", km: "រុករក" }, href: "/guest", icon: Compass, match: ["/post", "/u"] },
+    { label: { en: "Search", km: "ស្វែងរក" }, href: "/search", icon: Search, match: ["/tag", "/place"] },
     { label: { en: "Clips", km: "ក្លីប" }, href: "/clips", icon: SquarePlay, match: ["/sounds"] },
     { label: { en: "Events", km: "ព្រឹត្តិការណ៍" }, href: "/events", icon: Calendar },
   ]

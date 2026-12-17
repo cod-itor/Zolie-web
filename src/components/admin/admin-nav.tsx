@@ -7,17 +7,17 @@
 import { useEffect } from "react"
 import Link from "next/link"
 import { usePathname, useRouter } from "next/navigation"
-import { ArrowLeft, Flag, ShieldCheck, ShieldX } from "lucide-react"
+import { ArrowLeft, Flag, History, ShieldCheck, ShieldX, Users } from "lucide-react"
 
 import { LogoMark } from "@/components/brand/logo"
 import { InlineError } from "@/components/shared/data-states"
 import { AdminSkeleton } from "@/components/events/page-skeletons"
 import { Button } from "@/components/ui/button"
+import { api } from "@/lib/api"
+import { useApi } from "@/lib/api/hooks"
 import { useSession } from "@/lib/auth/session"
 import { useLocale } from "@/lib/i18n/locale"
 import { cn } from "@/lib/utils"
-
-import { useReportQueue } from "./report-queue"
 
 export function AdminShell({ children }: { children: React.ReactNode }) {
   const session = useSession()
@@ -39,7 +39,19 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
   }
   if (status !== "ready" && status !== "suspended") {
     // Session restore: the admin shell + this page’s skeleton (never a blank screen)
-    return <AdminSkeleton page={pathname.startsWith("/admin/users") ? "user" : "reports"} />
+    return (
+      <AdminSkeleton
+        page={
+          /^\/admin\/users\/./.test(pathname)
+            ? "user"
+            : pathname.startsWith("/admin/users")
+              ? "users"
+              : pathname.startsWith("/admin/actions")
+                ? "actions"
+                : "reports"
+        }
+      />
+    )
   }
   if (!session.isAdmin || status === "suspended") return <Forbidden />
 
@@ -129,32 +141,43 @@ function Brand() {
   )
 }
 
-/** Left nav (≥1024px) / top tab row (phones, tablets). Same look as the app sidebar; only screens with endpoints. */
+/** Left nav (≥1024px) / top tab row (phones, tablets): Reports · Accounts · Actions log. Same look as the app sidebar. */
 export function AdminNav({ pathname }: { pathname: string }) {
   const { t, locale } = useLocale()
-  // Same cache as the queue’s “open” tab: the badge is what’s loaded (+ when more pages exist)
-  const open = useReportQueue("open")
-  const count = open.items.length
-  const active = pathname.startsWith("/admin/reports")
-  const cls = cn(
-    "flex h-11 shrink-0 items-center gap-3 rounded-[12px] px-3 text-label-l whitespace-nowrap transition-colors duration-micro outline-none focus-visible:shadow-focus lg:h-10",
-    active ? "bg-brand-soft text-on-soft" : "text-muted-foreground hover:bg-subtle hover:text-foreground",
-  )
-  const link = (
-    <Link href="/admin/reports" aria-current={active ? "page" : undefined} className={cls} lang={locale}>
-      <Flag className="size-[18px] shrink-0" aria-hidden="true" />
-      <span className="flex-1">{t({ en: "Reports", km: "របាយការណ៍" })}</span>
-      {count > 0 && (
-        <span
-          key={count}
-          className="animate-pop rounded-full bg-surface px-2 py-0.5 text-label-s text-foreground tabular-nums shadow-sm"
-        >
-          {count}
-          {open.hasMore ? "+" : ""}
-        </span>
-      )}
-    </Link>
-  )
+  // Open-report count from GET /admin/stats (refreshes every minute while visible)
+  const stats = useApi(["admin-stats"], () => api.admin.stats(), { refreshInterval: 60_000 })
+  const count = stats.data?.openReports ?? 0
+  const items = [
+    { href: "/admin/reports", icon: Flag, label: { en: "Reports", km: "របាយការណ៍" }, badge: count },
+    { href: "/admin/users", icon: Users, label: { en: "Accounts", km: "គណនី" }, badge: 0 },
+    { href: "/admin/actions", icon: History, label: { en: "Actions log", km: "កំណត់ហេតុសកម្មភាព" }, badge: 0 },
+  ]
+  const links = items.map((it) => {
+    const active = pathname.startsWith(it.href)
+    return (
+      <Link
+        key={it.href}
+        href={it.href}
+        aria-current={active ? "page" : undefined}
+        lang={locale}
+        className={cn(
+          "flex h-11 shrink-0 items-center gap-3 rounded-[12px] px-3 text-label-l whitespace-nowrap transition-colors duration-micro outline-none focus-visible:shadow-focus lg:h-10",
+          active ? "bg-brand-soft text-on-soft" : "text-muted-foreground hover:bg-subtle hover:text-foreground",
+        )}
+      >
+        <it.icon className="size-[18px] shrink-0" aria-hidden="true" />
+        <span className="flex-1">{t(it.label)}</span>
+        {it.badge > 0 && (
+          <span
+            key={it.badge}
+            className="animate-pop rounded-full bg-surface px-2 py-0.5 text-label-s text-foreground tabular-nums shadow-sm"
+          >
+            {it.badge}
+          </span>
+        )}
+      </Link>
+    )
+  })
   return (
     <>
       <aside
@@ -164,7 +187,7 @@ export function AdminNav({ pathname }: { pathname: string }) {
         <div className="px-2">
           <Brand />
         </div>
-        <nav className="mt-6 flex flex-col gap-1">{link}</nav>
+        <nav className="mt-6 flex flex-col gap-1">{links}</nav>
       </aside>
 
       <header className="sticky top-9 z-30 border-b border-line bg-surface/95 backdrop-blur-md lg:hidden">
@@ -172,7 +195,7 @@ export function AdminNav({ pathname }: { pathname: string }) {
           <Brand />
         </div>
         <nav aria-label="Trust & Safety" className="scrollbar-none flex gap-1 overflow-x-auto px-3 pb-2">
-          {link}
+          {links}
         </nav>
       </header>
     </>

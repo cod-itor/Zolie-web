@@ -7,7 +7,25 @@
  */
 import { useEffect, useRef, useState } from "react"
 import Link from "next/link"
-import { AlertCircle, Copy, Flag, Heart, Loader2, Pause, Play, RotateCcw, SmilePlus, SquarePlay } from "lucide-react"
+import {
+  AlertCircle,
+  Check,
+  CheckCheck,
+  Copy,
+  Flag,
+  Forward,
+  Heart,
+  Loader2,
+  Pause,
+  Pencil,
+  Play,
+  Reply,
+  RotateCcw,
+  SmilePlus,
+  SquarePlay,
+  Trash2,
+  Undo2,
+} from "lucide-react"
 import { toast } from "sonner"
 
 import { ReportDialog } from "@/components/report/report-flow"
@@ -21,11 +39,20 @@ import { keys } from "@/lib/api/keys"
 import { bubbleTime, duration, hasKhmer } from "@/lib/format"
 import { useLocale } from "@/lib/i18n/locale"
 import { cn } from "@/lib/utils"
-import type { MessageResponse } from "@/types/api"
+import type { LinkPreviewResponse, MessageResponse, ReplyPreviewResponse } from "@/types/api"
 
 import { CHAT_REACTIONS, groupReactions } from "./chat-utils"
 
-export type BubbleStatus = "sending" | "failed" | "sent" | "seen" | null
+export type BubbleStatus = "sending" | "failed" | "sent" | "delivered" | "seen" | null
+
+/** Actions the thread wires in (each appears only when the message allows it) */
+export interface BubbleHandlers {
+  reply?: () => void
+  forward?: () => void
+  edit?: () => void
+  unsend?: () => void
+  deleteForMe?: () => void
+}
 
 export function ChatBubble({
   message,
@@ -35,6 +62,8 @@ export function ChatBubble({
   meId,
   status = null,
   seenLabel,
+  seenBy,
+  handlers,
   progress,
   localUrl,
   onRetry,
@@ -50,6 +79,9 @@ export function ChatBubble({
   status?: BubbleStatus
   /** e.g. "Seen" / "Seen by 3" */
   seenLabel?: string
+  /** Readers shown as tiny avatars next to "Seen" (groups: up to 3) */
+  seenBy?: { id: string; avatarUrl: string | null; name: string }[]
+  handlers?: BubbleHandlers
   /** 0..1 upload progress for an optimistic photo / voice note */
   progress?: number
   /** Local object URL shown before the upload finished */
@@ -65,12 +97,16 @@ export function ChatBubble({
   const km = hasKhmer(text)
   const myReaction = message.reactions.find((r) => r.userId === meId)?.emoji ?? null
   const groups = groupReactions(message, meId)
-  // Fields the server agent is adding (reply / edit / unsend): rendered only when present
-  const extra = message as MessageResponse & MessageExtras
-  const unsent = !!(extra.unsentAt ?? extra.deletedAt)
+  // b909494: reply / forward / edit / unsend / link preview
+  const unsent = !!message.removed
   const canReact = !!onReact && status !== "sending" && status !== "failed" && !unsent
   const [reportOpen, setReportOpen] = useState(false)
   const actions: BubbleAction[] = []
+  const h = unsent ? {} : (handlers ?? {})
+  if (h.reply) actions.push({ key: "reply", icon: Reply, label: t({ en: "Reply", km: "ឆ្លើយតប" }), onSelect: h.reply })
+  if (h.forward) {
+    actions.push({ key: "forward", icon: Forward, label: t({ en: "Forward", km: "បញ្ជូនបន្ត" }), onSelect: h.forward })
+  }
   if (text && !unsent) {
     actions.push({
       key: "copy",
@@ -81,6 +117,25 @@ export function ChatBubble({
           () => toast.success(t({ en: "Copied", km: "បានចម្លង" })),
           () => {},
         ),
+    })
+  }
+  if (h.edit) actions.push({ key: "edit", icon: Pencil, label: t({ en: "Edit", km: "កែ" }), onSelect: h.edit })
+  if (h.unsend) {
+    actions.push({
+      key: "unsend",
+      icon: Undo2,
+      label: t({ en: "Unsend for everyone", km: "ដកសម្រាប់គ្រប់គ្នា" }),
+      danger: true,
+      onSelect: h.unsend,
+    })
+  }
+  if (handlers?.deleteForMe) {
+    actions.push({
+      key: "delete",
+      icon: Trash2,
+      label: t({ en: "Delete for me", km: "លុបសម្រាប់ខ្ញុំ" }),
+      danger: true,
+      onSelect: handlers.deleteForMe,
     })
   }
   if (!mine && !unsent) {
@@ -178,7 +233,12 @@ export function ChatBubble({
         </p>
       )
     default:
-      body = <div className={base}>{textEl}</div>
+      body = (
+        <div className={base}>
+          {textEl}
+          {message.linkPreview && <LinkPreview preview={message.linkPreview} mine={mine} />}
+        </div>
+      )
   }
 
   return (
@@ -191,7 +251,12 @@ export function ChatBubble({
         className,
       )}
     >
-      {extra.replyTo && !unsent && <ReplyQuote reply={extra.replyTo} mine={mine} />}
+      {message.forwarded && !unsent && (
+        <span className="flex items-center gap-1 px-1 text-caption text-faint">
+          <Forward className="size-3" /> {t({ en: "Forwarded", km: "បានបញ្ជូនបន្ត" })}
+        </span>
+      )}
+      {message.replyTo && !unsent && <ReplyQuote reply={message.replyTo} mine={mine} />}
       <ReactPicker enabled={canReact} mine={mine} current={myReaction} onPick={(e) => onReact?.(e)} actions={actions}>
         <div
           className={cn(
@@ -236,7 +301,7 @@ export function ChatBubble({
         <div className={cn("flex min-h-0 overflow-hidden", mine ? "justify-end" : "justify-start")}>
           <span className="flex h-5 items-center gap-1 px-1 text-caption whitespace-nowrap text-faint">
             <time dateTime={message.createdAt}>{bubbleTime(message.createdAt, locale)}</time>
-            {extra.editedAt && !unsent && <span>· {t({ en: "Edited", km: "បានកែ" })}</span>}
+            {message.edited && !unsent && <span>· {t({ en: "Edited", km: "បានកែ" })}</span>}
             {status === "sending" && (
               <span className="flex animate-fade-in items-center gap-1">
                 · <Loader2 className="size-3 animate-spin" /> {t({ en: "Sending…", km: "កំពុងផ្ញើ…" })}
@@ -257,9 +322,35 @@ export function ChatBubble({
               </span>
             )}
             {status === "sent" && !seenLabel && (
-              <span className="animate-fade-in">· {t({ en: "Sent", km: "បានផ្ញើ" })}</span>
+              <span className="flex animate-fade-in items-center" aria-label={t({ en: "Sent", km: "បានផ្ញើ" })}>
+                · <Check className="ml-1 size-3.5" />
+              </span>
             )}
-            {seenLabel && <span className="animate-fade-in font-medium text-brand-text">· {seenLabel}</span>}
+            {status === "delivered" && !seenLabel && (
+              <span className="flex animate-fade-in items-center" aria-label={t({ en: "Delivered", km: "បានទទួល" })}>
+                · <CheckCheck className="ml-1 size-3.5" />
+              </span>
+            )}
+            {seenLabel && (
+              <span className="flex animate-fade-in items-center gap-1 font-medium text-brand-text">
+                ·
+                {seenBy?.length ? (
+                  <span className="flex" aria-label={seenLabel} title={seenBy.map((u) => u.name).join(", ")}>
+                    {seenBy.slice(0, 3).map((u, i) => (
+                      <UserAvatar
+                        key={u.id}
+                        src={u.avatarUrl}
+                        alt=""
+                        size={14}
+                        className={cn("ring-1 ring-surface", i > 0 && "-ml-1")}
+                      />
+                    ))}
+                  </span>
+                ) : (
+                  <CheckCheck className="size-3.5" aria-label={seenLabel} />
+                )}
+              </span>
+            )}
           </span>
         </div>
       </div>
@@ -274,14 +365,6 @@ export function ChatBubble({
   )
 }
 
-/** Server fields coming with reply / edit / unsend (absent today; the UI hides what isn't there) */
-export interface MessageExtras {
-  editedAt?: string | null
-  unsentAt?: string | null
-  deletedAt?: string | null
-  replyTo?: { id: string; text: string | null; sender?: { displayName: string } | null } | null
-}
-
 interface BubbleAction {
   key: string
   icon: typeof Copy
@@ -291,14 +374,14 @@ interface BubbleAction {
 }
 
 /** Quoted message above a reply; tap jumps to the original (rows carry id="msg-<id>") */
-function ReplyQuote({ reply, mine }: { reply: NonNullable<MessageExtras["replyTo"]>; mine: boolean }) {
+function ReplyQuote({ reply, mine }: { reply: ReplyPreviewResponse; mine: boolean }) {
   const { t } = useLocale()
   return (
     <button
       type="button"
       onClick={() => {
         const el = document.getElementById(`msg-${reply.id}`)
-        if (!el) return
+        if (!el || reply.unavailable) return
         el.scrollIntoView({ block: "center", behavior: "smooth" })
         el.animate([{ opacity: 0.4 }, { opacity: 1 }], { duration: 600, easing: "ease-out" })
       }}
@@ -307,10 +390,17 @@ function ReplyQuote({ reply, mine }: { reply: NonNullable<MessageExtras["replyTo
         mine ? "self-end" : "self-start",
       )}
     >
-      <span className="block text-label-s text-foreground">
-        {reply.sender?.displayName ?? t({ en: "Reply", km: "ឆ្លើយតប" })}
+      <span className="block text-label-s text-foreground">{reply.senderName ?? t({ en: "Reply", km: "ឆ្លើយតប" })}</span>
+      <span className={cn("line-clamp-2 break-words", reply.unavailable && "italic")}>
+        {reply.unavailable
+          ? t({ en: "Message unavailable", km: "សារមិនមានទៀតទេ" })
+          : (reply.text ??
+            (reply.type === "image"
+              ? t({ en: "Photo", km: "រូបថត" })
+              : reply.type === "voice"
+                ? t({ en: "Voice message", km: "សារជាសំឡេង" })
+                : t({ en: "Message", km: "សារ" })))}
       </span>
-      <span className="line-clamp-2 break-words">{reply.text ?? t({ en: "Message", km: "សារ" })}</span>
     </button>
   )
 }
@@ -653,5 +743,35 @@ function SharedReel({ id }: { id: string }) {
       thumb={data?.thumbnailUrl}
       caption={data?.caption}
     />
+  )
+}
+
+/** Link preview card (server-generated: title, description, image) */
+function LinkPreview({ preview, mine }: { preview: LinkPreviewResponse; mine: boolean }) {
+  let host = preview.url
+  try {
+    host = new URL(preview.url).hostname.replace(/^www\./, "")
+  } catch {}
+  return (
+    <a
+      href={preview.url}
+      target="_blank"
+      rel="noopener noreferrer nofollow"
+      className={cn(
+        "mx-1.5 mb-1.5 block overflow-hidden rounded-[14px] outline-none focus-visible:shadow-focus",
+        mine ? "bg-white/15 hover:bg-white/20" : "bg-subtle hover:bg-hover",
+      )}
+    >
+      {preview.imageUrl && (
+        <span className="relative block aspect-[1.91/1] w-full bg-subtle">
+          <RemoteImage src={preview.imageUrl} alt="" fill sizes="320px" className="object-cover" />
+        </span>
+      )}
+      <span className="block px-3 py-2">
+        <span className="block truncate text-caption opacity-80">{host}</span>
+        {preview.title && <span className="line-clamp-2 text-label-m">{preview.title}</span>}
+        {preview.description && <span className="line-clamp-2 text-caption opacity-80">{preview.description}</span>}
+      </span>
+    </a>
   )
 }

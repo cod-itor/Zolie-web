@@ -183,7 +183,7 @@ export function SuggestedPanel() {
               <span className="min-w-0 flex-1">
                 <span className="flex items-center gap-1">
                   <span className="truncate text-title-s">{it.user.displayName}</span>
-                  {(it.user.isVerified || it.user.verified) && <VerifiedBadge className="size-3.5" />}
+                  {it.user.verified && <VerifiedBadge className="size-3.5" />}
                 </span>
                 <span className="block truncate text-caption text-muted-foreground">
                   {it.reason === "mutual" && it.mutualName

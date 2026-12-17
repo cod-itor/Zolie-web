@@ -203,6 +203,12 @@ const sticker = (n: number, s: Partial<StickerResponse> & Pick<StickerResponse, 
   answered: false,
   reminderSet: false,
   responseCount: null,
+  options: null,
+  myOption: null,
+  correctOption: null,
+  isCorrect: null,
+  url: null,
+  mentionedUser: null,
   ...s,
 })
 
@@ -217,6 +223,8 @@ const story = (
     text: null,
     textBackground: null,
     sharedPost: null,
+    sharedReel: null,
+    myReaction: null,
     audience: "everyone",
     seen: false,
     isMine: false,
@@ -280,6 +288,6 @@ export function createDemoStories(): StoryResponse[] {
 export const demoStoryViewers = [users.dara, users.malis, users.visal, users.chanthy, users.bopha, users.nary]
 
 export const demoStickerAnswers = [
-  { user: users.dara, text: "Num pang at the corner by Wat Ounalom 🥖", value: null, createdAt: ago(60) },
-  { user: users.malis, text: "The kuy teav stall on St. 178!", value: null, createdAt: ago(90) },
+  { user: users.dara, text: "Num pang at the corner by Wat Ounalom 🥖", value: null, option: null, createdAt: ago(60) },
+  { user: users.malis, text: "The kuy teav stall on St. 178!", value: null, option: null, createdAt: ago(90) },
 ]
