@@ -62,29 +62,44 @@ const FILLERS: { href: string; label: { en: string; km: string }; icon: typeof C
   { href: "/events", label: { en: "Browse events", km: "មើលព្រឹត្តិការណ៍" }, icon: Calendar },
 ]
 
-/** Nothing to explore yet (a brand-new network). */
-function ExploreEmpty() {
+/** "#food" from an interest name in the current language ("Street food" → "#streetfood", Khmer kept as is). */
+export function interestTag(name: string) {
+  return `#${name
+    .trim()
+    .toLowerCase()
+    .replace(/[\s·'’-]+/g, "")}`
+}
+
+/**
+ * Nothing to explore yet (a young network). With an interest chip picked: "post the first #food", which
+ * opens Create with the caption prefilled.
+ */
+function ExploreEmpty({ topic }: { topic: string | null }) {
   const { t, locale } = useLocale()
+  const tag = topic ? interestTag(topic) : null
+  const href = tag ? `/create?caption=${encodeURIComponent(`${tag} `)}` : "/create"
   return (
     <div className="flex animate-fade-in flex-col items-center gap-3 rounded-[24px] border border-line bg-surface px-6 py-10 text-center">
       <span className="flex size-14 items-center justify-center rounded-full bg-brand-soft text-brand-text">
         <ImagePlus className="size-6" />
       </span>
       <p lang={locale} className="text-title-l">
-        {t({ en: "Nothing to explore yet", km: "មិនទាន់មានអ្វីសម្រាប់រុករកទេ" })}
+        {tag
+          ? t({ en: `Nothing here yet — post the first ${tag}`, km: `មិនទាន់មានអ្វីនៅឡើយ — បង្ហោះ ${tag} ដំបូង` })
+          : t({ en: "Nothing here yet — be the first to post", km: "មិនទាន់មានអ្វីនៅឡើយ — ក្លាយជាអ្នកបង្ហោះដំបូង" })}
       </p>
       <p lang={locale} className="max-w-sm text-body-m text-muted-foreground">
         {t({
-          en: "Photos and clips people share publicly show up here. Be one of the first.",
+          en: "Photos and clips people share publicly show up here.",
           km: "រូបថត និងក្លីបដែលមនុស្សចែករំលែកជាសាធារណៈនឹងបង្ហាញនៅទីនេះ។",
         })}
       </p>
       <Link
-        href="/create"
+        href={href}
         lang={locale}
         className="mt-1 inline-flex h-10 press items-center gap-2 rounded-full bg-primary px-[18px] text-label-m text-white outline-none focus-visible:shadow-focus"
       >
-        <ImagePlus className="size-4" /> {t({ en: "Share a post", km: "ចែករំលែកការបង្ហោះ" })}
+        <ImagePlus className="size-4" /> {t({ en: "Create", km: "បង្កើត" })}
       </Link>
     </div>
   )
@@ -130,6 +145,8 @@ export function Explore() {
   // Discovery release: GET /explore (optionally by interest) + /users/suggested. Otherwise the fallback below.
   const discovery = useDiscovery()
   const [interest, setInterest] = useState<number | null>(null)
+  const picked = discovery.interests.find((it) => it.id === interest)
+  const topicName = picked ? (locale === "km" && picked.nameKm) || picked.nameEn : null
   const explore = useCursorList<ExploreItem>(discovery.available ? ["explore", interest] : null, (cursor) =>
     api.explore.feed({ cursor, limit: 24, ...(interest !== null ? { interest } : {}) }),
   )
@@ -312,7 +329,7 @@ export function Explore() {
         <InlineError error={pager.error} onRetry={() => void pager.refresh()} />
       ) : (
         <>
-          {tiles.length === 0 && !pager.hasMore && <ExploreEmpty />}
+          {tiles.length === 0 && !pager.hasMore && <ExploreEmpty topic={topicName} />}
           <ul
             className="grid grid-flow-dense grid-cols-3 gap-1 sm:gap-2"
             aria-label={t({ en: "Posts and clips", km: "ការបង្ហោះ និងក្លីប" })}

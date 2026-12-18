@@ -10,7 +10,7 @@ export const metadata: Metadata = { title: "Hashtag" }
 export default function TagPage() {
   return (
     <>
-      <MobileHeader title="Hashtag" backHref="/search" />
+      <MobileHeader title={{ en: "Hashtag", km: "ហាសថេក" }} backHref="/search" />
       <main className="mx-auto max-w-[920px] px-4 pt-2 pb-12 md:px-8 md:pt-7">
         <Suspense fallback={<TagBodySkeleton />}>
           <TagView />

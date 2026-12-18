@@ -7,9 +7,11 @@ import { cn } from "@/lib/utils"
 import { Logo } from "@/components/brand/logo"
 import { CountBadge } from "@/components/shared/bits"
 import { useMaybeMe } from "@/lib/auth/session"
-import { useLocale } from "@/lib/i18n/locale"
+import { useLocale, type Copy } from "@/lib/i18n/locale"
 
 import { useNavBadges } from "./use-nav-badges"
+
+const isCopy = (v: unknown): v is Copy => !!v && typeof v === "object" && !("$$typeof" in v) && "en" in v && "km" in v
 
 /** Tab navigations skip shared-element morphs (see route-fade.tsx) */
 const TAB = ["tab"]
@@ -65,12 +67,14 @@ export function MobileHeader({
   actions,
   className,
 }: {
-  title: React.ReactNode
+  /** Text, a node, or `{ en, km }` (server pages can pass the copy object; it's translated here) */
+  title: React.ReactNode | Copy
   backHref?: string
   actions?: React.ReactNode
   className?: string
 }) {
   const { t } = useLocale()
+  const heading = isCopy(title) ? t(title) : title
   return (
     <header
       className={cn(
@@ -84,7 +88,7 @@ export function MobileHeader({
           <ArrowLeft className="size-6" />
         </Link>
       )}
-      <h1 className="min-w-0 flex-1 truncate text-h3">{title}</h1>
+      <h1 className="min-w-0 flex-1 truncate text-h3">{heading}</h1>
       {actions && <div className="flex items-center">{actions}</div>}
     </header>
   )

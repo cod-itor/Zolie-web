@@ -112,12 +112,15 @@ interface Upload {
 export function CreatePostForm({
   initialType = "photo",
   initialBackground,
+  initialCaption,
   onDone,
   className,
 }: {
   initialType?: PostType
   /** Start a text post on a background (composer "More → Background") */
   initialBackground?: string
+  /** Prefilled caption, e.g. "#food " from Explore's "post the first #food" */
+  initialCaption?: string
   onDone?: () => void
   className?: string
 }) {
@@ -132,7 +135,7 @@ export function CreatePostForm({
   )
   const [moreOpen, setMoreOpen] = useState(!!initialBackground)
   const [visibility, setVisibility] = useState<Visibility>("public")
-  const [caption, setCaption] = useState("")
+  const [caption, setCaption] = useState(initialCaption ?? "")
   // Plain text by default; a background is opt-in and only for short text
   const [bg, setBg] = useState<string>(initialBackground ?? "none")
   const [style, setStyle] = useState<string>(TEXT_STYLES[0].id)

@@ -16,7 +16,6 @@ import { cn } from "@/lib/utils"
 import { FollowButton } from "@/components/profile/follow-button"
 import { VerifiedBadge } from "@/components/shared/bits"
 import { UserAvatar } from "@/components/shared/user-avatar"
-import { Skeleton } from "@/components/ui/skeleton"
 import { api } from "@/lib/api"
 import { prefetch, useApi } from "@/lib/api/hooks"
 import { keys } from "@/lib/api/keys"
@@ -213,7 +212,8 @@ export function SuggestedRow({ always = false }: { always?: boolean } = {}) {
   if (!me || (!always && me.followingCount >= LOW_FOLLOW)) return null
   if (res.error) return null
   const items = res.data?.items ?? []
-  if (!res.isLoading && items.length === 0) return null
+  // Nothing at all until there are people to show: no heading, no empty box, no gap while loading
+  if (items.length === 0) return null
 
   return (
     <section
@@ -225,57 +225,45 @@ export function SuggestedRow({ always = false }: { always?: boolean } = {}) {
         {t({ en: "Suggested for you", km: "ណែនាំសម្រាប់អ្នក" })}
       </h2>
       <ul className="mt-3 scrollbar-none flex gap-3 overflow-x-auto px-4 pb-1">
-        {res.isLoading
-          ? Array.from({ length: 4 }, (_, i) => (
-              <li
-                key={i}
-                className="flex w-[156px] shrink-0 flex-col items-center gap-2 rounded-[18px] border border-line p-3"
+        {items.map((s, i) => {
+          const u = s.user
+          const verified = !!u.verified
+          return (
+            <li
+              key={u.id}
+              style={{ "--i": i } as React.CSSProperties}
+              className="flex w-[156px] shrink-0 animate-enter flex-col items-center gap-1.5 rounded-[18px] border border-line p-3 text-center stagger"
+            >
+              <Link
+                href={`/u/${u.username}`}
+                onMouseEnter={() => prefetch(keys.profile(u.username), () => api.users.profile(u.username))}
+                className="flex w-full flex-col items-center gap-1.5 rounded-[14px] outline-none focus-visible:shadow-focus"
               >
-                <Skeleton className="size-16 rounded-full" />
-                <Skeleton className="h-3.5 w-24 rounded-full" />
-                <Skeleton className="h-3 w-20 rounded-full" />
-                <Skeleton className="h-8 w-full rounded-full" />
-              </li>
-            ))
-          : items.map((s, i) => {
-              const u = s.user
-              const verified = !!u.verified
-              return (
-                <li
-                  key={u.id}
-                  style={{ "--i": i } as React.CSSProperties}
-                  className="flex w-[156px] shrink-0 animate-enter flex-col items-center gap-1.5 rounded-[18px] border border-line p-3 text-center stagger"
-                >
-                  <Link
-                    href={`/u/${u.username}`}
-                    onMouseEnter={() => prefetch(keys.profile(u.username), () => api.users.profile(u.username))}
-                    className="flex w-full flex-col items-center gap-1.5 rounded-[14px] outline-none focus-visible:shadow-focus"
-                  >
-                    <UserAvatar src={u.avatarUrl} name={u.displayName} alt="" size={64} />
-                    <span className="flex w-full items-center justify-center gap-1">
-                      <span className="truncate text-title-s">{u.displayName}</span>
-                      {verified && <VerifiedBadge />}
-                    </span>
-                    <span lang={locale} className="line-clamp-2 min-h-8 w-full text-caption text-faint">
-                      {suggestionReason(s, t)}
-                    </span>
-                  </Link>
-                  <FollowButton
-                    userId={u.id}
-                    name={u.displayName}
-                    status={status[u.id] ?? u.followStatus ?? "none"}
-                    followsMe={s.reason === "follows_you"}
-                    size="sm"
-                    // Lists use the soft tone; the filled button is reserved for profile headers
-                    tone="soft"
-                    className="w-full"
-                    onChange={(st) => {
-                      setStatus((m) => ({ ...m, [u.id]: st }))
-                    }}
-                  />
-                </li>
-              )
-            })}
+                <UserAvatar src={u.avatarUrl} name={u.displayName} alt="" size={64} />
+                <span className="flex w-full items-center justify-center gap-1">
+                  <span className="truncate text-title-s">{u.displayName}</span>
+                  {verified && <VerifiedBadge />}
+                </span>
+                <span lang={locale} className="line-clamp-2 min-h-8 w-full text-caption text-faint">
+                  {suggestionReason(s, t)}
+                </span>
+              </Link>
+              <FollowButton
+                userId={u.id}
+                name={u.displayName}
+                status={status[u.id] ?? u.followStatus ?? "none"}
+                followsMe={s.reason === "follows_you"}
+                size="sm"
+                // Lists use the soft tone; the filled button is reserved for profile headers
+                tone="soft"
+                className="w-full"
+                onChange={(st) => {
+                  setStatus((m) => ({ ...m, [u.id]: st }))
+                }}
+              />
+            </li>
+          )
+        })}
       </ul>
     </section>
   )

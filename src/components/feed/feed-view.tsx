@@ -10,7 +10,7 @@
  */
 import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
 import Link from "next/link"
-import { ArrowUp, Compass, MapPin, Search, UserPlus } from "lucide-react"
+import { ArrowUp, MapPin, PenSquare, Send, Sparkles, UserPlus } from "lucide-react"
 
 import { EmptyState } from "@/components/shared/bits"
 import { SegmentedTabs } from "@/components/shared/segmented-tabs"
@@ -21,6 +21,7 @@ import { useApi, useCursorList } from "@/lib/api/hooks"
 import { keys } from "@/lib/api/keys"
 import { useMaybeMe } from "@/lib/auth/session"
 import { useLocale, type Copy } from "@/lib/i18n/locale"
+import { inviteFriends } from "@/lib/invite"
 import { useLiveEvents, useRealtime } from "@/lib/realtime/realtime"
 import type { FeedTab, PostResponse } from "@/types/api"
 
@@ -271,17 +272,17 @@ const FeedItem = memo(function FeedItem({
 
 const EMPTY: Record<"for_you" | "following" | "nearby" | "home" | "public", { title: Copy; body: Copy }> = {
   home: {
-    title: { en: "Your feed is quiet for now", km: "ព័ត៌មានរបស់អ្នកនៅស្ងាត់នៅឡើយ" },
+    title: { en: "Be one of the first on Zolie", km: "ក្លាយជាអ្នកដំបូងៗនៅលើ Zolie" },
     body: {
-      en: "Follow a few people or share your first post and this fills up with what’s happening around Cambodia.",
-      km: "តាមដានមនុស្សពីរបីនាក់ ឬចែករំលែកការបង្ហោះដំបូងរបស់អ្នក។",
+      en: "Zolie is just getting started. Share your first post, or invite friends to join you.",
+      km: "Zolie ទើបតែចាប់ផ្តើម។ ចែករំលែកការបង្ហោះដំបូងរបស់អ្នក ឬអញ្ជើញមិត្តភក្តិមកចូលរួម។",
     },
   },
   for_you: {
-    title: { en: "Nothing here yet", km: "មិនទាន់មានអ្វីនៅទីនេះទេ" },
+    title: { en: "Be one of the first on Zolie", km: "ក្លាយជាអ្នកដំបូងៗនៅលើ Zolie" },
     body: {
-      en: "Zolie is just getting started. Follow a few people and share your first post.",
-      km: "Zolie ទើបតែចាប់ផ្តើម។ តាមដានមនុស្សពីរបីនាក់ ហើយចែករំលែកការបង្ហោះដំបូងរបស់អ្នក។",
+      en: "Zolie is just getting started. Share your first post, or invite friends to join you.",
+      km: "Zolie ទើបតែចាប់ផ្តើម។ ចែករំលែកការបង្ហោះដំបូងរបស់អ្នក ឬអញ្ជើញមិត្តភក្តិមកចូលរួម។",
     },
   },
   following: {
@@ -312,29 +313,34 @@ export function FeedEmpty({ mode, tab = null }: { mode: "home" | "public"; tab?:
     <div className="flex flex-col gap-5">
       <div className="animate-fade-in rounded-[24px] border border-line bg-surface">
         <EmptyState
-          icon={tab === "nearby" ? <MapPin /> : <Compass />}
+          icon={tab === "nearby" ? <MapPin /> : tab === "following" ? <UserPlus /> : <Sparkles />}
           title={t(copy.title)}
           description={t(copy.body)}
           action={
             mode === "home" ? (
               <>
+                {/* One filled action per state; Invite is the soft one everywhere */}
                 {tab === "nearby" ? (
                   <Button asChild className="press">
                     <Link href="/settings/profile" lang={locale}>
                       <MapPin /> {t({ en: "Add your city", km: "បន្ថែមទីក្រុងរបស់អ្នក" })}
                     </Link>
                   </Button>
-                ) : (
+                ) : tab === "following" ? (
                   <Button asChild className="press">
                     <Link href="/search?type=users" lang={locale}>
                       <UserPlus /> {t({ en: "Find people", km: "ស្វែងរកមនុស្ស" })}
                     </Link>
                   </Button>
+                ) : (
+                  <Button asChild className="press">
+                    <Link href="/create" lang={locale}>
+                      <PenSquare /> {t({ en: "Create", km: "បង្កើត" })}
+                    </Link>
+                  </Button>
                 )}
-                <Button variant="outline" asChild className="press">
-                  <Link href="/search" lang={locale}>
-                    <Search /> {t({ en: "Explore", km: "រុករក" })}
-                  </Link>
+                <Button variant="secondary" className="press" onClick={() => void inviteFriends(t)} lang={locale}>
+                  <Send /> {t({ en: "Invite friends", km: "អញ្ជើញមិត្តភក្តិ" })}
                 </Button>
               </>
             ) : undefined

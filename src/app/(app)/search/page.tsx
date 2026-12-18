@@ -11,7 +11,7 @@ export const metadata: Metadata = { title: "Search" }
 export default function SearchPage() {
   return (
     <>
-      <MobileHeader title="Search" backHref="/home" />
+      <MobileHeader title={{ en: "Search", km: "ស្វែងរក" }} backHref="/home" />
       <PageWithRail>
         <Suspense
           fallback={
