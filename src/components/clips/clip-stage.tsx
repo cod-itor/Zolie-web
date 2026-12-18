@@ -135,12 +135,25 @@ export const ClipStage = memo(function ClipStage({
 
   useEffect(() => () => clearTimeout(clickTimer.current ?? undefined), [])
 
+  // Progress bar: one transform write per frame while this clip plays (no React state, no layout)
+  useEffect(() => {
+    const v = videoRef.current
+    const bar = barRef.current
+    if (!v || !bar || !active || !playing) return
+    let raf = 0
+    const tick = () => {
+      if (v.duration > 0) bar.style.transform = `scaleX(${v.currentTime / v.duration})`
+      raf = requestAnimationFrame(tick)
+    }
+    raf = requestAnimationFrame(tick)
+    return () => cancelAnimationFrame(raf)
+  }, [active, playing])
+
   function onTimeUpdate(e: React.SyntheticEvent<HTMLVideoElement>) {
     const v = e.currentTarget
     const ms = watchedDelta(lastTime.current, v.currentTime)
     lastTime.current = v.currentTime
     if (ms > 0 && active) views?.add(reel.id, ms)
-    if (barRef.current && v.duration > 0) barRef.current.style.transform = `scaleX(${v.currentTime / v.duration})`
   }
 
   // Single tap = pause/play, double tap = like with a heart burst where you tapped
@@ -166,7 +179,8 @@ export const ClipStage = memo(function ClipStage({
       {!frameReady && !reel.thumbnailUrl && (
         <div className="shimmer absolute inset-0 bg-ink-raised" aria-hidden="true" />
       )}
-      {(near || priority) && reel.thumbnailUrl && (
+      {/* every mounted clip (±2) keeps its poster ready, so nothing decodes mid-swipe */}
+      {reel.thumbnailUrl && (
         <RemoteImage
           src={reel.thumbnailUrl}
           alt=""
@@ -210,7 +224,7 @@ export const ClipStage = memo(function ClipStage({
         className="absolute inset-0 outline-none"
       >
         {active && paused && !playing && ready && (
-          <span className="absolute top-1/2 left-1/2 flex size-16 -translate-x-1/2 -translate-y-1/2 animate-scale-in items-center justify-center rounded-full bg-black/40 backdrop-blur-sm">
+          <span className="absolute top-1/2 left-1/2 flex size-16 -translate-x-1/2 -translate-y-1/2 animate-scale-in items-center justify-center rounded-full bg-black/50">
             <Play className="ml-1 size-7 fill-current" />
           </span>
         )}
@@ -238,14 +252,14 @@ export const ClipStage = memo(function ClipStage({
           onClick={onToggleMute}
           aria-label={muted ? t({ en: "Unmute", km: "បើកសំឡេង" }) : t({ en: "Mute", km: "បិទសំឡេង" })}
           aria-pressed={!muted}
-          className="absolute top-16 right-4 flex size-10 press items-center justify-center rounded-full bg-black/40 backdrop-blur-sm outline-none focus-visible:shadow-focus md:top-4"
+          className="absolute top-16 right-4 flex size-10 press items-center justify-center rounded-full bg-black/50 outline-none focus-visible:shadow-focus md:top-4"
         >
           {muted ? <VolumeX className="size-5" /> : <Volume2 className="size-5" />}
         </button>
       )}
 
       {/* Action rail */}
-      <div className="absolute right-3 bottom-[112px] flex flex-col items-center gap-1 rounded-full border border-white/10 bg-black/25 px-1.5 py-3 backdrop-blur-md md:bottom-5 [&_svg]:drop-shadow-[0_1px_2px_rgba(0,0,0,0.5)]">
+      <div className="absolute right-3 bottom-[112px] flex flex-col items-center gap-1 rounded-full border border-white/10 bg-black/35 px-1.5 py-3 md:bottom-5 [&_svg]:drop-shadow-[0_1px_2px_rgba(0,0,0,0.5)]">
         <RailButton
           label={likeLabel}
           pressed={liked}
@@ -327,7 +341,7 @@ export const ClipStage = memo(function ClipStage({
           {reel.sound && (
             <Link
               href={`/sounds/${reel.sound.id}`}
-              className="inline-flex max-w-full items-center gap-1.5 rounded-full bg-black/30 px-3 py-1 text-label-s backdrop-blur-md outline-none hover:bg-black/45 focus-visible:shadow-focus"
+              className="inline-flex max-w-full items-center gap-1.5 rounded-full bg-black/40 px-3 py-1 text-label-s outline-none hover:bg-black/55 focus-visible:shadow-focus"
             >
               <Music className="size-3.5 shrink-0" aria-hidden="true" />
               <span className="truncate">
@@ -340,7 +354,7 @@ export const ClipStage = memo(function ClipStage({
             <Link
               href={`/place/${reel.place.id}`}
               lang={locale}
-              className="inline-flex max-w-full items-center gap-1.5 rounded-full bg-black/30 px-3 py-1 text-label-s backdrop-blur-md outline-none hover:bg-black/45 focus-visible:shadow-focus"
+              className="inline-flex max-w-full items-center gap-1.5 rounded-full bg-black/40 px-3 py-1 text-label-s outline-none hover:bg-black/55 focus-visible:shadow-focus"
             >
               <span className="truncate">
                 📍 {locale === "km" && reel.place.nameKm ? reel.place.nameKm : reel.place.nameEn}
@@ -429,7 +443,7 @@ function ProcessingOverlay({ failed }: { failed: boolean }) {
   const { t, locale } = useLocale()
   return (
     <div
-      className="absolute inset-0 flex animate-fade-in flex-col items-center justify-center gap-3 bg-[#170b2e]/60 px-8 text-center backdrop-blur-sm"
+      className="absolute inset-0 flex animate-fade-in flex-col items-center justify-center gap-3 bg-[#170b2e]/80 px-8 text-center"
       aria-live="polite"
     >
       {failed ? (

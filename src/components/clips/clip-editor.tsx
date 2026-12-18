@@ -181,27 +181,60 @@ export default function ClipEditor({
           playhead={playhead}
           dark={expanded}
         />
-        <label className="flex flex-col gap-1.5">
-          <span lang={locale} className={cn("text-label-m", expanded ? "text-white/80" : "text-muted-foreground")}>
-            {t({ en: "Cover frame", km: "រូបក្រប" })} · {num(clipLength(edits.coverTimeMs))}
-          </span>
-          <input
-            type="range"
-            min={edits.trimStartMs}
-            max={edits.trimEndMs}
-            step={100}
-            value={edits.coverTimeMs}
-            onChange={(e) => {
-              const next = setCover(edits, Number(e.target.value))
-              onChange(next)
-              previewAt(next.coverTimeMs)
-            }}
-            className="w-full accent-[var(--color-primary)]"
-            aria-valuetext={clipLength(edits.coverTimeMs)}
-          />
-        </label>
+        <CoverScrub
+          key={`${edits.trimStartMs}-${edits.trimEndMs}`}
+          edits={edits}
+          dark={expanded}
+          onPreview={previewAt}
+          onCommit={(ms) => onChange(setCover(edits, ms))}
+        />
       </div>
     </div>
+  )
+}
+
+/** Cover slider: while scrubbing only the label and the preview frame update; the value commits on release. */
+function CoverScrub({
+  edits,
+  dark,
+  onPreview,
+  onCommit,
+}: {
+  edits: ClipEdits
+  dark: boolean
+  onPreview: (ms: number) => void
+  onCommit: (ms: number) => void
+}) {
+  const { t, locale } = useLocale()
+  const label = useRef<HTMLSpanElement>(null)
+  const value = useRef(edits.coverTimeMs)
+  const num = (s: string) => (locale === "km" ? kmDigits(s) : s)
+  const text = (ms: number) => `${t({ en: "Cover frame", km: "រូបក្រប" })} · ${num(clipLength(ms))}`
+  const commit = () => value.current !== edits.coverTimeMs && onCommit(value.current)
+  return (
+    <label className="flex flex-col gap-1.5">
+      <span ref={label} lang={locale} className={cn("text-label-m", dark ? "text-white/80" : "text-muted-foreground")}>
+        {text(edits.coverTimeMs)}
+      </span>
+      <input
+        type="range"
+        min={edits.trimStartMs}
+        max={edits.trimEndMs}
+        step={100}
+        defaultValue={edits.coverTimeMs}
+        onInput={(e) => {
+          const ms = Number(e.currentTarget.value)
+          value.current = ms
+          if (label.current) label.current.textContent = text(ms)
+          onPreview(ms)
+        }}
+        onPointerUp={commit}
+        onKeyUp={commit}
+        onBlur={commit}
+        className="w-full accent-[var(--color-primary)]"
+        aria-valuetext={clipLength(edits.coverTimeMs)}
+      />
+    </label>
   )
 }
 
@@ -226,38 +259,59 @@ function TrimBar({
   const { t, locale } = useLocale()
   const frames = useFrames(src, durationMs)
   const track = useRef<HTMLDivElement>(null)
-  const drag = useRef<{ handle: "start" | "end"; left: number; width: number; x: number; raf: number } | null>(null)
-  const latest = useRef(edits)
-  useEffect(() => {
-    latest.current = edits
-  })
+  const label = useRef<HTMLSpanElement>(null)
+  const drag = useRef<{
+    handle: "start" | "end"
+    left: number
+    width: number
+    x: number
+    raf: number
+    live: ClipEdits
+  } | null>(null)
 
   const pct = (ms: number) => (durationMs > 0 ? (ms / durationMs) * 100 : 0)
+  // Positions are CSS variables (0–100) read by transforms below; a drag only rewrites these three numbers
+  const vars = (e: ClipEdits) =>
+    ({ "--s": pct(e.trimStartMs), "--e": pct(e.trimEndMs), "--c": pct(e.coverTimeMs) }) as React.CSSProperties
+  const rangeText = (e: ClipEdits) =>
+    `${t({ en: "Trim", km: "កាត់" })} · ${clipLength(e.trimStartMs)} – ${clipLength(e.trimEndMs)}`
+
+  function paint(e: ClipEdits) {
+    const el = track.current
+    if (!el) return
+    el.style.setProperty("--s", String(pct(e.trimStartMs)))
+    el.style.setProperty("--e", String(pct(e.trimEndMs)))
+    el.style.setProperty("--c", String(pct(e.coverTimeMs)))
+    if (label.current) label.current.textContent = rangeText(e)
+  }
 
   function down(handle: "start" | "end", e: React.PointerEvent) {
     const rect = track.current?.getBoundingClientRect()
     if (!rect) return
     e.preventDefault()
     ;(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId)
-    drag.current = { handle, left: rect.left, width: rect.width, x: e.clientX, raf: 0 }
+    drag.current = { handle, left: rect.left, width: rect.width, x: e.clientX, raf: 0, live: edits }
   }
   function move(e: React.PointerEvent) {
     const d = drag.current
     if (!d) return
     d.x = e.clientX
     if (d.raf) return
-    // At most one state update per frame while dragging
+    // One paint per frame, no React state until release
     d.raf = requestAnimationFrame(() => {
       d.raf = 0
       const ms = ((d.x - d.left) / d.width) * durationMs
-      const next = moveTrim(latest.current, d.handle, ms, durationMs)
-      onChange(next)
-      onPreview(d.handle === "start" ? next.trimStartMs : next.trimEndMs)
+      d.live = moveTrim(d.live, d.handle, ms, durationMs)
+      paint(d.live)
+      onPreview(d.handle === "start" ? d.live.trimStartMs : d.live.trimEndMs)
     })
   }
   function up() {
-    if (drag.current?.raf) cancelAnimationFrame(drag.current.raf)
+    const d = drag.current
     drag.current = null
+    if (!d) return
+    cancelAnimationFrame(d.raf)
+    if (d.live !== edits) onChange(d.live)
   }
   function key(handle: "start" | "end", e: React.KeyboardEvent) {
     const step = e.shiftKey ? 1000 : 100
@@ -298,10 +352,15 @@ function TrimBar({
         onPointerCancel={up}
         onKeyDown={(e) => key(which, e)}
         className={cn(
-          "absolute inset-y-0 z-10 flex w-4 cursor-ew-resize touch-none items-center justify-center bg-primary outline-none focus-visible:shadow-focus",
-          which === "start" ? "-ml-4 rounded-l-[10px]" : "rounded-r-[10px]",
+          "absolute inset-y-0 left-0 z-10 flex w-4 cursor-ew-resize touch-none items-center justify-center bg-primary outline-none focus-visible:shadow-focus",
+          which === "start" ? "rounded-l-[10px]" : "rounded-r-[10px]",
         )}
-        style={{ left: `${pct(ms)}%` }}
+        style={{
+          transform:
+            which === "start"
+              ? "translate3d(calc(var(--s) * 1cqw - 100%),0,0)"
+              : "translate3d(calc(var(--e) * 1cqw),0,0)",
+        }}
       >
         <span className="h-5 w-0.5 rounded-full bg-white/90" />
       </span>
@@ -310,11 +369,11 @@ function TrimBar({
 
   return (
     <div className="flex flex-col gap-1.5">
-      <span lang={locale} className={cn("text-label-m", dark ? "text-white/80" : "text-muted-foreground")}>
-        {t({ en: "Trim", km: "កាត់" })} · {clipLength(edits.trimStartMs)} – {clipLength(edits.trimEndMs)}
+      <span ref={label} lang={locale} className={cn("text-label-m", dark ? "text-white/80" : "text-muted-foreground")}>
+        {rangeText(edits)}
       </span>
       <div className="px-4">
-        <div ref={track} className="[container-type:inline-size] relative h-14">
+        <div ref={track} className="[container-type:inline-size] relative h-14" style={vars(edits)}>
           <div className="absolute inset-0 flex overflow-hidden rounded-[10px] bg-subtle">
             {frames.map((url, i) =>
               url ? (
@@ -325,23 +384,25 @@ function TrimBar({
               ),
             )}
           </div>
-          {/* dim the parts that are cut */}
+          {/* dim the parts that are cut, frame the kept range (transforms of full-width layers) */}
+          <div className="pointer-events-none absolute inset-0 overflow-hidden rounded-[10px]">
+            <span
+              className="absolute inset-0 origin-left bg-black/55"
+              style={{ transform: "scaleX(calc(var(--s) / 100))" }}
+            />
+            <span
+              className="absolute inset-0 origin-right bg-black/55"
+              style={{ transform: "scaleX(calc((100 - var(--e)) / 100))" }}
+            />
+          </div>
           <span
-            className="pointer-events-none absolute inset-y-0 left-0 rounded-l-[10px] bg-black/55"
-            style={{ width: `${pct(edits.trimStartMs)}%` }}
-          />
-          <span
-            className="pointer-events-none absolute inset-y-0 right-0 rounded-r-[10px] bg-black/55"
-            style={{ width: `${100 - pct(edits.trimEndMs)}%` }}
-          />
-          <span
-            className="pointer-events-none absolute inset-y-0 border-y-[3px] border-primary"
-            style={{ left: `${pct(edits.trimStartMs)}%`, right: `${100 - pct(edits.trimEndMs)}%` }}
+            className="pointer-events-none absolute inset-0 origin-left border-y-[3px] border-primary"
+            style={{ transform: "translate3d(calc(var(--s) * 1cqw),0,0) scaleX(calc((var(--e) - var(--s)) / 100))" }}
           />
           {/* cover marker + playhead (transform only) */}
           <span
-            className="pointer-events-none absolute -top-1.5 size-3 -translate-x-1/2 rotate-45 rounded-[2px] bg-sun"
-            style={{ left: `${pct(edits.coverTimeMs)}%` }}
+            className="pointer-events-none absolute -top-1.5 left-0 size-3 rounded-[2px] bg-sun"
+            style={{ transform: "translate3d(calc(var(--c) * 1cqw - 50%),0,0) rotate(45deg)" }}
           />
           <span ref={playhead} className="pointer-events-none absolute inset-y-0 left-0 w-0.5 bg-white shadow" />
           {handle("start")}

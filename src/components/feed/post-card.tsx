@@ -60,6 +60,7 @@ import { DEFAULT_REACTION, REACTIONS } from "@/lib/reactions"
 import type { PostResponse, ReactionEmoji } from "@/types/api"
 
 import { EditPostDialog } from "./edit-post-dialog"
+import { animateOut, EXIT_MS } from "./exit-motion"
 import { forgetNewPost } from "./feed-cache"
 import { LikersDialog } from "./likers-dialog"
 import { PollView } from "./poll"
@@ -79,7 +80,6 @@ import { ReactionPicker } from "./reaction-picker"
 import { ShareDialog } from "./share-dialog"
 import { VISIBILITY_ICON } from "./visibility-picker"
 
-const COLLAPSE_MS = 240
 const LONG_CAPTION = 280
 
 export const PostCard = memo(function PostCard({
@@ -122,7 +122,7 @@ export const PostCard = memo(function PostCard({
   }, [p])
 
   const [hidden, setHidden] = useState(false)
-  const [removing, setRemoving] = useState(false)
+  const root = useRef<HTMLDivElement>(null)
   const [pickerOpen, setPickerOpen] = useState(false)
   const [burst, setBurst] = useState(0)
   const [likersOpen, setLikersOpen] = useState(false)
@@ -272,9 +272,10 @@ export const PostCard = memo(function PostCard({
 
   function removed() {
     forgetNewPost(p.id)
-    setRemoving(true)
+    if (root.current) root.current.style.pointerEvents = "none"
+    animateOut(root.current, EXIT_MS)
     void mutate(keys.post(p.id), undefined, { revalidate: false })
-    setTimeout(() => onRemoved?.(), COLLAPSE_MS)
+    setTimeout(() => onRemoved?.(), EXIT_MS)
   }
 
   // ── Picker hover / long-press ────────────────────────────────────
@@ -293,8 +294,8 @@ export const PostCard = memo(function PostCard({
   const placeName = p.place ? (locale === "km" && p.place.nameKm) || p.place.nameEn : null
 
   return (
-    <div className={cn("collapsible", className)} data-collapsed={removing}>
-      <div className="min-h-0 overflow-hidden">
+    <div ref={root} className={className}>
+      <div>
         {hidden ? (
           <div className="flex animate-fade-in items-center gap-3 rounded-[24px] border border-line bg-surface p-4">
             <EyeOff className="size-5 shrink-0 text-muted-foreground" />

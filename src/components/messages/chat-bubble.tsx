@@ -5,7 +5,7 @@
  * shared post / clip, system). Pops in when it appears; reactions + statuses below it.
  * Kept exported as ChatBubble (the landing page uses it).
  */
-import { useEffect, useRef, useState } from "react"
+import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react"
 import Link from "next/link"
 import {
   AlertCircle,
@@ -31,7 +31,7 @@ import { toast } from "sonner"
 import { ReportDialog } from "@/components/report/report-flow"
 import { RemoteImage } from "@/components/shared/remote-image"
 import { UserAvatar } from "@/components/shared/user-avatar"
-import { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
+import { Popover, PopoverAnchor, PopoverContent } from "@/components/ui/popover"
 import { Skeleton } from "@/components/ui/skeleton"
 import { api } from "@/lib/api"
 import { useApi } from "@/lib/api/hooks"
@@ -292,13 +292,10 @@ export function ChatBubble({
         </div>
       )}
 
-      {/* Status line: always mounted with a fixed height, so sending → sent → seen only cross-fades,
-          and when a newer bubble joins the run the line collapses (height) instead of jumping */}
-      <div
-        className="collapsible w-full"
-        data-collapsed={!(showMeta || status === "failed" || status === "sending" || !!seenLabel)}
-      >
-        <div className={cn("flex min-h-0 overflow-hidden", mine ? "justify-end" : "justify-start")}>
+      {/* Status line: fixed height, so sending → sent → delivered → seen only cross-fades inside it.
+          No height animation (that re-lays out the whole list every frame on phones). */}
+      {(showMeta || status === "failed" || status === "sending" || !!seenLabel) && (
+        <div className={cn("flex w-full", mine ? "justify-end" : "justify-start")}>
           <span className="flex h-5 items-center gap-1 px-1 text-caption whitespace-nowrap text-faint">
             <time dateTime={message.createdAt}>{bubbleTime(message.createdAt, locale)}</time>
             {message.edited && !unsent && <span>· {t({ en: "Edited", km: "បានកែ" })}</span>}
@@ -354,7 +351,7 @@ export function ChatBubble({
             )}
           </span>
         </div>
-      </div>
+      )}
       {reportOpen && (
         <ReportDialog
           target={{ type: "message", id: message.id, label: message.sender?.displayName }}
@@ -406,9 +403,89 @@ function ReplyQuote({ reply, mine }: { reply: ReplyPreviewResponse; mine: boolea
   )
 }
 
+/** One menu request: where to anchor it and what it offers */
+interface MenuRequest {
+  anchor: HTMLElement
+  mine: boolean
+  current: string | null
+  onPick: (emoji: string | null) => void
+  actions: BubbleAction[]
+}
+
+const BubbleMenuContext = createContext<((r: MenuRequest) => void) | null>(null)
+
 /**
- * Reaction picker anchored to the bubble row. Mouse / keyboard: a smiley button that appears on
- * hover or focus (hover-capable devices only). Touch: long-press the bubble (no always-visible button).
+ * ONE reaction + action menu per thread (not one Radix popover per bubble: each popper anchor
+ * re-renders its bubble on mount, which made opening a chat and sending visibly slower).
+ * Bubbles only register a button + long-press; the host anchors the popover to that bubble.
+ */
+export function BubbleMenuHost({ children }: { children: React.ReactNode }) {
+  const { t } = useLocale()
+  const [req, setReq] = useState<MenuRequest | null>(null)
+  const anchorRef = useRef<HTMLElement | null>(null)
+  const open = useCallback((r: MenuRequest) => {
+    anchorRef.current = r.anchor
+    setReq(r)
+  }, [])
+  const close = () => setReq(null)
+  return (
+    <BubbleMenuContext value={open}>
+      {children}
+      <Popover open={!!req} onOpenChange={(o) => !o && close()}>
+        <PopoverAnchor virtualRef={anchorRef as React.RefObject<HTMLElement>} />
+        {req && (
+          <PopoverContent side="top" align={req.mine ? "end" : "start"} className="w-auto rounded-[22px] p-1">
+            <div className="flex gap-0.5" role="group" aria-label={t({ en: "Reactions", km: "ប្រតិកម្ម" })}>
+              {CHAT_REACTIONS.map((e, i) => (
+                <button
+                  key={e}
+                  type="button"
+                  aria-pressed={req.current === e}
+                  onClick={() => {
+                    req.onPick(req.current === e ? null : e)
+                    close()
+                  }}
+                  style={{ "--i": i } as React.CSSProperties}
+                  className={cn(
+                    "flex size-10 press animate-scale-in items-center justify-center rounded-full text-[22px] outline-none stagger hover:bg-subtle focus-visible:shadow-focus",
+                    req.current === e && "bg-brand-soft",
+                  )}
+                >
+                  {e}
+                </button>
+              ))}
+            </div>
+            {req.actions.length > 0 && (
+              <div className="mt-1 flex flex-col border-t border-line pt-1" role="menu">
+                {req.actions.map((a) => (
+                  <button
+                    key={a.key}
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      close()
+                      a.onSelect()
+                    }}
+                    className={cn(
+                      "flex h-10 items-center gap-2.5 rounded-[14px] px-3 text-label-m outline-none hover:bg-subtle focus-visible:shadow-focus max-md:h-11",
+                      a.danger && "text-danger",
+                    )}
+                  >
+                    <a.icon className="size-4" /> {a.label}
+                  </button>
+                ))}
+              </div>
+            )}
+          </PopoverContent>
+        )}
+      </Popover>
+    </BubbleMenuContext>
+  )
+}
+
+/**
+ * The bubble side of the menu: a hover / focus button (hover-capable devices) and long-press on touch.
+ * Without a BubbleMenuHost (e.g. the landing page) nothing opens.
  */
 function ReactPicker({
   enabled,
@@ -426,94 +503,50 @@ function ReactPicker({
   children: React.ReactNode
 }) {
   const { t } = useLocale()
-  const [open, setOpen] = useState(false)
+  const openMenu = useContext(BubbleMenuContext)
+  const rowRef = useRef<HTMLDivElement>(null)
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const cancel = () => clearTimeout(timer.current)
-  const longPress: React.HTMLAttributes<HTMLDivElement> = enabled
+  const show = () => {
+    if (rowRef.current && openMenu) openMenu({ anchor: rowRef.current, mine, current, onPick, actions })
+  }
+  const active = enabled && !!openMenu
+  const longPress: React.HTMLAttributes<HTMLDivElement> = active
     ? {
         onPointerDown: (e) => {
           if (e.pointerType !== "touch") return
           cancel()
           timer.current = setTimeout(() => {
             navigator.vibrate?.(10)
-            setOpen(true)
+            show()
           }, 450)
         },
         onPointerUp: cancel,
         onPointerMove: cancel,
         onPointerCancel: cancel,
         onContextMenu: (e) => {
-          // long-press on touch opens our picker instead of the system menu
+          // long-press on touch opens our menu instead of the system one
           if (window.matchMedia("(hover: none)").matches) e.preventDefault()
         },
       }
     : {}
-  const row = (
-    <div className={cn("relative flex max-w-full items-center gap-1", mine && "flex-row-reverse")}>
+  return (
+    <div ref={rowRef} className={cn("relative flex max-w-full items-center gap-1", mine && "flex-row-reverse")}>
       <div className="min-w-0 select-none [-webkit-touch-callout:none] md:select-auto" {...longPress}>
         {children}
       </div>
-      {enabled && (
-        <PopoverTrigger asChild>
-          <button
-            type="button"
-            aria-label={t({ en: "React and more", km: "ប្រតិកម្ម និងច្រើនទៀត" })}
-            className="flex size-8 shrink-0 items-center justify-center rounded-full text-muted-foreground opacity-0 transition-opacity duration-micro outline-none group-hover/bubble:opacity-100 hover:bg-subtle focus-visible:opacity-100 focus-visible:shadow-focus aria-expanded:opacity-100 [@media(hover:none)]:hidden"
-          >
-            <SmilePlus className="size-4" />
-          </button>
-        </PopoverTrigger>
+      {active && (
+        <button
+          type="button"
+          onClick={show}
+          aria-haspopup="menu"
+          aria-label={t({ en: "React and more", km: "ប្រតិកម្ម និងច្រើនទៀត" })}
+          className="flex size-8 shrink-0 items-center justify-center rounded-full text-muted-foreground opacity-0 transition-opacity duration-micro outline-none group-hover/bubble:opacity-100 hover:bg-subtle focus-visible:opacity-100 focus-visible:shadow-focus [@media(hover:none)]:hidden"
+        >
+          <SmilePlus className="size-4" />
+        </button>
       )}
     </div>
-  )
-  if (!enabled) return row
-  return (
-    <Popover open={open} onOpenChange={setOpen}>
-      <PopoverAnchor asChild>{row}</PopoverAnchor>
-      <PopoverContent side="top" align={mine ? "end" : "start"} className="w-auto rounded-[22px] p-1">
-        <div className="flex gap-0.5" role="group" aria-label={t({ en: "Reactions", km: "ប្រតិកម្ម" })}>
-          {CHAT_REACTIONS.map((e, i) => (
-            <button
-              key={e}
-              type="button"
-              aria-pressed={current === e}
-              onClick={() => {
-                onPick(current === e ? null : e)
-                setOpen(false)
-              }}
-              style={{ "--i": i } as React.CSSProperties}
-              className={cn(
-                "flex size-10 press animate-scale-in items-center justify-center rounded-full text-[22px] outline-none stagger hover:scale-110 hover:bg-subtle focus-visible:shadow-focus",
-                current === e && "bg-brand-soft",
-              )}
-            >
-              {e}
-            </button>
-          ))}
-        </div>
-        {actions.length > 0 && (
-          <div className="mt-1 flex flex-col border-t border-line pt-1" role="menu">
-            {actions.map((a) => (
-              <button
-                key={a.key}
-                type="button"
-                role="menuitem"
-                onClick={() => {
-                  setOpen(false)
-                  a.onSelect()
-                }}
-                className={cn(
-                  "flex h-10 items-center gap-2.5 rounded-[14px] px-3 text-label-m outline-none hover:bg-subtle focus-visible:shadow-focus max-md:h-11",
-                  a.danger && "text-danger",
-                )}
-              >
-                <a.icon className="size-4" /> {a.label}
-              </button>
-            ))}
-          </div>
-        )}
-      </PopoverContent>
-    </Popover>
   )
 }
 

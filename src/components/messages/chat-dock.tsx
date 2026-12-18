@@ -28,6 +28,7 @@ import { cn } from "@/lib/utils"
 
 import { findConversation } from "./chat-live"
 import { isGone, Store, useStore } from "./chat-store"
+import { BubbleMenuHost } from "./chat-bubble"
 import { ChatSWR } from "./chat-swr"
 import { conversationTitle } from "./chat-utils"
 import { ConversationAvatar } from "./conversation-list"
@@ -128,7 +129,9 @@ export function ChatDock() {
           className="pointer-events-auto flex h-[455px] w-[328px] animate-slide-up flex-col overflow-hidden rounded-t-[16px] border border-b-0 border-line bg-surface shadow-[0_12px_40px_-12px_rgb(13_6_32/0.35)]"
         >
           <ChatSWR>
-            <Thread id={w.id} dock={{ onClose: () => close(w.id), onMinimize: () => minimize(w.id) }} />
+            <BubbleMenuHost>
+              <Thread id={w.id} dock={{ onClose: () => close(w.id), onMinimize: () => minimize(w.id) }} />
+            </BubbleMenuHost>
           </ChatSWR>
         </div>
       ))}

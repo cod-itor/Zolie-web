@@ -202,7 +202,7 @@ export function AdminNav({ pathname }: { pathname: string }) {
         <nav className="mt-6 flex flex-col gap-1">{links}</nav>
       </aside>
 
-      <header className="sticky top-9 z-30 border-b border-line bg-surface/95 backdrop-blur-md lg:hidden">
+      <header className="sticky top-9 z-30 border-b border-line bg-surface lg:hidden">
         <div className="flex h-14 items-center px-4">
           <Brand />
         </div>

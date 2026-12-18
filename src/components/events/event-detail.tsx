@@ -6,7 +6,7 @@
  * (GET /events/{id}/attendees, only when showGuestList or I host it), optimistic RSVP,
  * share, report the host, and edit / cancel for my own events.
  */
-import { useState, ViewTransition } from "react"
+import { lazy, startTransition, Suspense, useEffect, useState, ViewTransition } from "react"
 import Link from "next/link"
 import { useParams, useRouter } from "next/navigation"
 import { useSWRConfig } from "swr"
@@ -14,7 +14,6 @@ import { Calendar, CalendarX, Flag, Lock, MapPin, Pencil, Send, Trash2, Users } 
 import { toast } from "sonner"
 
 import { ShareDialog } from "@/components/feed/share-dialog"
-import { ReportDialog } from "@/components/report/report-flow"
 import { EmptyState } from "@/components/shared/bits"
 import { InlineError, ListFooter } from "@/components/shared/data-states"
 import { SegmentedTabs } from "@/components/shared/segmented-tabs"
@@ -54,6 +53,22 @@ import {
 import { EventDetailBodySkeleton, PersonRowSkeleton } from "./page-skeletons"
 import { useRsvp } from "./use-rsvp"
 import { useEventsLive } from "./use-events-live"
+
+// The report flow is only needed once someone taps the flag: load its code then, not with the page
+const ReportDialog = lazy(() => import("@/components/report/report-flow").then((m) => ({ default: m.ReportDialog })))
+
+/**
+ * true one frame after the first paint, as a non-urgent update. Below-the-fold parts (guest list) mount
+ * then, so opening an event (and its cover morph) only pays for what’s on screen.
+ */
+function useAfterFirstPaint() {
+  const [ready, setReady] = useState(false)
+  useEffect(() => {
+    const id = requestAnimationFrame(() => startTransition(() => setReady(true)))
+    return () => cancelAnimationFrame(id)
+  }, [])
+  return ready
+}
 
 export function EventDetail() {
   const { id } = useParams<{ id: string }>()
@@ -95,6 +110,7 @@ function Detail({ event, onExpired }: { event: EventResponse; onExpired: () => v
   const place = placeName(event.place, locale)
   const mapQuery = [event.venueName, event.place?.nameEn, "Cambodia"].filter(Boolean).join(", ")
   const canSeeGuests = !isGuest && (event.showGuestList || event.isMine)
+  const later = useAfterFirstPaint()
 
   return (
     <>
@@ -169,7 +185,7 @@ function Detail({ event, onExpired }: { event: EventResponse; onExpired: () => v
               href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(mapQuery)}`}
               target="_blank"
               rel="noreferrer"
-              className="group relative block h-[180px] overflow-hidden rounded-[24px] bg-subtle outline-none focus-visible:shadow-focus"
+              className="group relative block h-[180px] overflow-hidden rounded-[24px] bg-subtle outline-none [contain-intrinsic-size:auto_180px] [content-visibility:auto] focus-visible:shadow-focus"
             >
               <svg viewBox="0 0 400 200" className="size-full" preserveAspectRatio="none" aria-hidden="true">
                 <g stroke="var(--zo-bg-surface)" strokeWidth="8">
@@ -182,14 +198,18 @@ function Detail({ event, onExpired }: { event: EventResponse; onExpired: () => v
               </span>
               <span
                 lang={locale}
-                className="absolute bottom-3 left-3 rounded-full bg-surface/90 px-3 py-1 text-label-s backdrop-blur-sm"
+                className="absolute bottom-3 left-3 rounded-full bg-surface px-3 py-1 text-label-s shadow-sm"
               >
                 {t({ en: "Open in Maps", km: "បើកក្នុងផែនទី" })}
               </span>
             </a>
           )}
 
-          {canSeeGuests && <GuestList event={event} />}
+          {canSeeGuests && later && (
+            <div className="[contain-intrinsic-size:auto_160px] [content-visibility:auto]">
+              <GuestList event={event} />
+            </div>
+          )}
         </div>
         <RsvpPanel event={event} />
       </div>
@@ -217,6 +237,8 @@ function RsvpPanel({ event }: { event: EventResponse }) {
   const { t, locale } = useLocale()
   const { rsvp, set } = useRsvp(event)
   const [reportOpen, setReportOpen] = useState(false)
+  // Mounted on the first tap, then kept so the close animation still plays
+  const [reportUsed, setReportUsed] = useState(false)
   const friends = event.friendsGoing
   return (
     <>
@@ -276,23 +298,30 @@ function RsvpPanel({ event }: { event: EventResponse }) {
                 variant="ghost"
                 size="icon"
                 aria-label={t({ en: "Report this event", km: "រាយការណ៍ព្រឹត្តិការណ៍នេះ" })}
-                onClick={() => setReportOpen(true)}
+                onClick={() => {
+                  setReportUsed(true)
+                  setReportOpen(true)
+                }}
               >
                 <Flag />
               </Button>
               {/* Reports have no "event" target: the host account is reported, with the event as context */}
-              <ReportDialog
-                open={reportOpen}
-                onOpenChange={setReportOpen}
-                target={{ type: "user", id: event.host.id, label: event.title }}
-              />
+              {reportUsed && (
+                <Suspense fallback={null}>
+                  <ReportDialog
+                    open={reportOpen}
+                    onOpenChange={setReportOpen}
+                    target={{ type: "user", id: event.host.id, label: event.title }}
+                  />
+                </Suspense>
+              )}
             </>
           )}
         </div>
         {event.isMine && <HostActions event={event} />}
       </aside>
       {/* Phones / tablets: sticky RSVP bar (above the floating bottom nav) */}
-      <div className="fixed inset-x-0 bottom-0 z-40 border-t border-line bg-surface/95 px-4 pt-3 pb-[max(12px,env(safe-area-inset-bottom))] backdrop-blur-md md:bottom-0 lg:hidden">
+      <div className="fixed inset-x-0 bottom-0 z-40 border-t border-line bg-surface px-4 pt-3 pb-[max(12px,env(safe-area-inset-bottom))] md:bottom-0 lg:hidden">
         <p lang={locale} className="mb-2 text-caption text-faint">
           {t(countsLine(event))}
         </p>

@@ -6,8 +6,9 @@
  * own content), report, and an optimistic composer with reply mode. Sending shows the comment
  * right away in a "sending" state; failures roll back and give the text back.
  */
+import { animateOut, EXIT_MS } from "./exit-motion"
 import { CommentsSkeleton } from "./page-skeletons"
-import { useEffect, useRef, useState } from "react"
+import { memo, useCallback, useEffect, useRef, useState } from "react"
 import Link from "next/link"
 import {
   CornerDownRight,
@@ -220,6 +221,18 @@ export function CommentsPanel({
     }
   }
 
+  // Stable row callbacks (latest handlers via a ref) so memoized rows skip re-rendering when one comment changes
+  const handlers = useRef({ update: list.update, onDeleted, pin })
+  useEffect(() => {
+    handlers.current = { update: list.update, onDeleted, pin }
+  })
+  const onRowChange = useCallback(
+    (next: CommentResponse) => handlers.current.update((items) => replaceById(items, next)),
+    [],
+  )
+  const onRowDeleted = useCallback((c: CommentResponse) => handlers.current.onDeleted(c), [])
+  const onRowPin = useCallback((c: CommentResponse, pinned: boolean) => void handlers.current.pin(c, pinned), [])
+
   return (
     <div className={cn("flex flex-col gap-4", className)}>
       {ownsContent && <HiddenComments kind={kind} targetId={targetId} onApproved={onApproved} />}
@@ -242,10 +255,10 @@ export function CommentsPanel({
               arrived={arrived.has(c.id)}
               ownsContent={ownsContent}
               style={staggerStyle(i, firstLoad)}
-              onChange={(next) => list.update((items) => replaceById(items, next))}
-              onDeleted={onDeleted}
+              onChange={onRowChange}
+              onDeleted={onRowDeleted}
               onReply={commentsEnabled ? setReplyTo : undefined}
-              onPin={ownsContent ? pin : undefined}
+              onPin={ownsContent ? onRowPin : undefined}
             >
               {(c.replyCount > 0 || (myReplies[c.id]?.length ?? 0) > 0) && (
                 <Replies
@@ -356,7 +369,9 @@ function Replies({
   )
 }
 
-function CommentItem({
+const CommentItem = memo(CommentItemImpl)
+
+function CommentItemImpl({
   comment: c,
   nested = false,
   ownsContent,
@@ -384,7 +399,7 @@ function CommentItem({
   const { t, locale } = useLocale()
   const gate = useAuthGate()
   const guest = useIsGuest()
-  const [removing, setRemoving] = useState(false)
+  const row = useRef<HTMLLIElement>(null)
   const [reportOpen, setReportOpen] = useState(false)
   const [local, setLocal] = useState(c)
   const [prev, setPrev] = useState(c)
@@ -433,12 +448,13 @@ function CommentItem({
   }
 
   async function remove() {
-    setRemoving(true)
+    // fade out right away (optimistic); a failure brings the row back
+    const exit = animateOut(row.current, EXIT_MS)
     try {
       await api.comments.remove(local.id)
-      setTimeout(() => onDeleted(local), 240)
+      setTimeout(() => onDeleted(local), exit ? Math.max(0, EXIT_MS - Number(exit.currentTime ?? 0)) : 0)
     } catch (e) {
-      setRemoving(false)
+      exit?.cancel()
       toast.error(t({ en: "Couldn’t delete the comment", km: "មិនអាចលុបមតិបានទេ" }), {
         description: errorMessage(e, locale),
       })
@@ -448,11 +464,11 @@ function CommentItem({
   const canDelete = !pending && canDeleteComment(local, ownsContent)
   return (
     <li
+      ref={row}
       style={style}
-      className={cn("collapsible", style && "animate-enter stagger", (pending || arrived) && "animate-bubble-in")}
-      data-collapsed={removing}
+      className={cn(style && "animate-enter stagger", (pending || arrived) && "animate-bubble-in")}
     >
-      <div className={cn("flex min-h-0 gap-3 overflow-hidden", nested && "ml-1")}>
+      <div className={cn("flex gap-3", nested && "ml-1")}>
         <Link
           href={`/u/${local.author.username}`}
           className="shrink-0 rounded-full outline-none focus-visible:shadow-focus"
@@ -680,8 +696,9 @@ function HiddenComments({
         <span className="flex-1">{t({ en: `Hidden comments (${count})`, km: `មតិដែលបានលាក់ (${count})` })}</span>
         <CornerDownRight className={cn("size-4 transition-transform duration-standard", open && "rotate-90")} />
       </button>
-      <div className="collapsible" data-collapsed={!open}>
-        <ul className="flex min-h-0 flex-col gap-2 overflow-hidden px-3">
+      {/* shown with a fade-in, no height animation */}
+      <div hidden={!open} className="animate-enter">
+        <ul className="flex flex-col gap-2 px-3">
           {list.items.map((c) => (
             <li key={c.id} className="flex items-start gap-3 rounded-[14px] bg-surface p-3 first:mt-1 last:mb-3">
               <UserAvatar src={c.author.avatarUrl} name={c.author.displayName} alt="" size={32} />

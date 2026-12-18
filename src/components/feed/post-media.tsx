@@ -107,6 +107,8 @@ export function Carousel({
   const { t } = useLocale()
   const [index, setIndex] = useState(0)
   const track = useRef<HTMLDivElement>(null)
+  const scrollFrame = useRef(0)
+  useEffect(() => () => cancelAnimationFrame(scrollFrame.current), [])
   const go = (i: number) => {
     const el = track.current
     const next = Math.min(items.length - 1, Math.max(0, i))
@@ -128,8 +130,13 @@ export function Carousel({
         <div
           ref={track}
           onScroll={(e) => {
+            // One read per frame at most (scroll fires faster than frames on some devices)
             const el = e.currentTarget
-            setIndex(Math.round(el.scrollLeft / Math.max(1, el.clientWidth)))
+            if (scrollFrame.current) return
+            scrollFrame.current = requestAnimationFrame(() => {
+              scrollFrame.current = 0
+              setIndex(Math.round(el.scrollLeft / Math.max(1, el.clientWidth)))
+            })
           }}
           className="scrollbar-none flex h-full snap-x snap-mandatory overflow-x-auto overscroll-x-contain"
         >
@@ -151,7 +158,7 @@ export function Carousel({
             </div>
           ))}
         </div>
-        <span className="pointer-events-none absolute top-3 right-3 rounded-full bg-black/55 px-2.5 py-1 text-label-s text-white tabular-nums backdrop-blur-sm">
+        <span className="pointer-events-none absolute top-3 right-3 rounded-full bg-black/65 px-2.5 py-1 text-label-s text-white tabular-nums">
           {index + 1}/{items.length}
         </span>
         {index > 0 && (
@@ -159,7 +166,7 @@ export function Carousel({
             type="button"
             aria-label={t({ en: "Previous", km: "មុន" })}
             onClick={() => go(index - 1)}
-            className="absolute top-1/2 left-3 flex size-9 -translate-y-1/2 press animate-fade-in items-center justify-center rounded-full bg-white/85 text-ink shadow-sm backdrop-blur-sm outline-none focus-visible:shadow-focus"
+            className="absolute top-1/2 left-3 flex size-9 -translate-y-1/2 press animate-fade-in items-center justify-center rounded-full bg-white/95 text-ink shadow-sm outline-none focus-visible:shadow-focus"
           >
             <ChevronLeft className="size-5" />
           </button>
@@ -169,19 +176,20 @@ export function Carousel({
             type="button"
             aria-label={t({ en: "Next", km: "បន្ទាប់" })}
             onClick={() => go(index + 1)}
-            className="absolute top-1/2 right-3 flex size-9 -translate-y-1/2 press animate-fade-in items-center justify-center rounded-full bg-white/85 text-ink shadow-sm backdrop-blur-sm outline-none focus-visible:shadow-focus"
+            className="absolute top-1/2 right-3 flex size-9 -translate-y-1/2 press animate-fade-in items-center justify-center rounded-full bg-white/95 text-ink shadow-sm outline-none focus-visible:shadow-focus"
           >
             <ChevronRight className="size-5" />
           </button>
         )}
       </div>
-      <div className="flex items-center gap-1.5" aria-hidden="true">
+      {/* Active dot stretches with a transform (no width animation → no layout per frame) */}
+      <div className="flex items-center gap-2.5" aria-hidden="true">
         {items.map((m, i) => (
           <span
             key={m.id}
             className={cn(
-              "h-1.5 rounded-full transition-[width,background-color] duration-standard ease-enter",
-              i === index ? "w-4 bg-primary" : "w-1.5 bg-line-default",
+              "size-1.5 rounded-full transition-[scale,background-color] duration-standard ease-enter",
+              i === index ? "scale-x-200 bg-primary" : "bg-line-default",
             )}
           />
         ))}
@@ -261,7 +269,7 @@ export function PostVideo({
           >
             <span
               className={cn(
-                "flex size-14 items-center justify-center rounded-full bg-black/45 text-white backdrop-blur-sm transition-[opacity,transform] duration-standard ease-enter",
+                "flex size-14 items-center justify-center rounded-full bg-black/55 text-white transition-[opacity,transform] duration-standard ease-enter",
                 visible && !paused ? "scale-90 opacity-0" : "scale-100 opacity-100",
               )}
             >

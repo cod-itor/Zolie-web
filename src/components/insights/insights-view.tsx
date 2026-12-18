@@ -16,7 +16,7 @@ import { BarChart3, Eye, MapPin, UserPlus, Users } from "lucide-react"
 import { InsightsBodySkeleton } from "@/components/profile/page-skeletons"
 import { accountKeys } from "@/components/profile/profile-utils"
 import { EmptyState } from "@/components/shared/bits"
-import { InlineError, staggerStyle, useFirstLoad } from "@/components/shared/data-states"
+import { InlineError, staggerStyle } from "@/components/shared/data-states"
 import { SegmentedTabs } from "@/components/shared/segmented-tabs"
 import { Skeleton } from "@/components/ui/skeleton"
 import { api } from "@/lib/api"
@@ -26,6 +26,7 @@ import { compactNumber, fullNumber } from "@/lib/format"
 import { useLocale, type Copy } from "@/lib/i18n/locale"
 import { cn } from "@/lib/utils"
 import type { DailyInsightResponse, InsightsResponse, PostType } from "@/types/api"
+import { useEntrance } from "@/components/profile/use-entrance"
 
 const ReachChart = dynamic(() => import("./reach-chart").then((m) => m.ReachChart), {
   ssr: false,
@@ -100,7 +101,7 @@ export function InsightsView() {
   const { data, error, isLoading, isValidating, mutate } = useApi(accountKeys.insights(range), () =>
     api.me.insights(range),
   )
-  const firstLoad = useFirstLoad(!!data)
+  const firstLoad = useEntrance(!!data, !!data)
   const stale = !!data && data.days !== range && isValidating
   const m = METRICS.find((x) => x.id === chartMetric)!
 
@@ -198,95 +199,107 @@ export function InsightsView() {
             <ReachChart data={chartData} title={t(m.title)} unit={t(m.unit)} controls={controls} />
           ) : null}
 
-          <div className="grid gap-4 lg:grid-cols-[1fr_288px]">
-            <section
-              aria-labelledby="top-posts"
-              className="min-w-0 rounded-[24px] border border-line bg-surface p-4 md:p-5"
-            >
-              <h2 id="top-posts" className="mb-3 text-title-l text-foreground">
-                {t({ en: "Top posts", km: "ការបង្ហោះល្អបំផុត" })}
-              </h2>
-              {data.topPosts.length === 0 ? (
-                <EmptyState
-                  className="py-6"
-                  icon={<BarChart3 />}
-                  title={t({ en: "No posts in this range", km: "គ្មានការបង្ហោះក្នុងចន្លោះនេះ" })}
-                  description={t({ en: "Post something and check back.", km: "បង្ហោះអ្វីមួយ ហើយពិនិត្យម្តងទៀត។" })}
-                />
-              ) : (
-                <ol className="-mx-2 flex flex-col">
-                  {data.topPosts.map((p, i) => (
-                    <li
-                      key={p.postId}
-                      className={firstLoad ? "animate-enter stagger" : undefined}
-                      style={staggerStyle(i, firstLoad)}
-                    >
-                      <Link
-                        href={`/post/${p.postId}`}
-                        onMouseEnter={() => prefetch(keys.post(p.postId), () => api.posts.get(p.postId))}
-                        onFocus={() => prefetch(keys.post(p.postId), () => api.posts.get(p.postId))}
-                        className="flex items-center gap-3 rounded-[14px] p-2 transition-colors duration-micro outline-none hover:bg-subtle focus-visible:shadow-focus"
-                      >
-                        <span className="flex size-10 shrink-0 items-center justify-center rounded-[10px] bg-brand-soft text-label-m text-on-soft tabular-nums">
-                          {i + 1}
-                        </span>
-                        <div className="min-w-0 flex-1">
-                          <p className="truncate text-title-s text-foreground">
-                            {p.caption?.trim() || t(TYPE[p.type])}
-                          </p>
-                          <p className="truncate text-caption text-muted-foreground">
-                            {t(TYPE[p.type])} · {compactNumber(p.likeCount)} {t({ en: "reactions", km: "ប្រតិកម្ម" })} ·{" "}
-                            {fullNumber(p.commentCount)} {t({ en: "comments", km: "មតិ" })}
-                          </p>
-                        </div>
-                        <div className="shrink-0 text-right">
-                          <p className="text-title-s text-foreground tabular-nums">{fullNumber(p.reach)}</p>
-                          <p className="text-caption text-faint">{t({ en: "reached", km: "បានឈានដល់" })}</p>
-                        </div>
-                      </Link>
-                    </li>
-                  ))}
-                </ol>
-              )}
-            </section>
-
-            <section
-              aria-labelledby="viewer-places"
-              className="min-w-0 rounded-[24px] border border-line bg-surface p-4 md:p-5"
-            >
-              <h2 id="viewer-places" className="mb-3 text-title-l text-foreground">
-                {t({ en: "Where viewers are", km: "អ្នកមើលនៅឯណា" })}
-              </h2>
-              {data.audience.length === 0 ? (
-                <p className="flex items-center gap-2 py-6 text-body-s text-muted-foreground">
-                  <MapPin className="size-4" aria-hidden="true" />
-                  {t({ en: "Not enough viewers yet.", km: "មិនទាន់មានអ្នកមើលគ្រប់គ្រាន់។" })}
-                </p>
-              ) : (
-                <ul className="flex flex-col gap-3">
-                  {audienceShares(data.audience).map((l) => (
-                    <li key={l.city}>
-                      <div className="flex items-center justify-between gap-2 text-body-m text-foreground">
-                        <span className="truncate">{l.city}</span>
-                        <span className="tabular-nums">{l.percent}%</span>
-                      </div>
-                      <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-subtle" aria-hidden="true">
-                        <div
-                          className="h-full origin-left rounded-full bg-brand transition-transform duration-large ease-enter"
-                          style={{ transform: `scaleX(${l.percent / 100})` }}
-                        />
-                      </div>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </section>
-          </div>
+          <TopAndAudience topPosts={data.topPosts} audience={data.audience} firstLoad={firstLoad} />
         </div>
       ) : null}
     </div>
   )
 }
+
+/** Top posts + viewer places — memoized: metric / range-tab taps don't re-render these lists. */
+const TopAndAudience = memo(function TopAndAudience({
+  topPosts,
+  audience,
+  firstLoad,
+}: {
+  topPosts: InsightsResponse["topPosts"]
+  audience: InsightsResponse["audience"]
+  firstLoad: boolean
+}) {
+  const { t } = useLocale()
+  const data = { topPosts, audience }
+  return (
+    <div className="grid gap-4 lg:grid-cols-[1fr_288px]">
+      <section aria-labelledby="top-posts" className="min-w-0 rounded-[24px] border border-line bg-surface p-4 md:p-5">
+        <h2 id="top-posts" className="mb-3 text-title-l text-foreground">
+          {t({ en: "Top posts", km: "ការបង្ហោះល្អបំផុត" })}
+        </h2>
+        {data.topPosts.length === 0 ? (
+          <EmptyState
+            className="py-6"
+            icon={<BarChart3 />}
+            title={t({ en: "No posts in this range", km: "គ្មានការបង្ហោះក្នុងចន្លោះនេះ" })}
+            description={t({ en: "Post something and check back.", km: "បង្ហោះអ្វីមួយ ហើយពិនិត្យម្តងទៀត។" })}
+          />
+        ) : (
+          <ol className="-mx-2 flex flex-col">
+            {data.topPosts.map((p, i) => (
+              <li
+                key={p.postId}
+                className={firstLoad ? "animate-enter stagger" : undefined}
+                style={staggerStyle(i, firstLoad)}
+              >
+                <Link
+                  href={`/post/${p.postId}`}
+                  onMouseEnter={() => prefetch(keys.post(p.postId), () => api.posts.get(p.postId))}
+                  onFocus={() => prefetch(keys.post(p.postId), () => api.posts.get(p.postId))}
+                  className="flex items-center gap-3 rounded-[14px] p-2 transition-colors duration-micro outline-none hover:bg-subtle focus-visible:shadow-focus"
+                >
+                  <span className="flex size-10 shrink-0 items-center justify-center rounded-[10px] bg-brand-soft text-label-m text-on-soft tabular-nums">
+                    {i + 1}
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-title-s text-foreground">{p.caption?.trim() || t(TYPE[p.type])}</p>
+                    <p className="truncate text-caption text-muted-foreground">
+                      {t(TYPE[p.type])} · {compactNumber(p.likeCount)} {t({ en: "reactions", km: "ប្រតិកម្ម" })} ·{" "}
+                      {fullNumber(p.commentCount)} {t({ en: "comments", km: "មតិ" })}
+                    </p>
+                  </div>
+                  <div className="shrink-0 text-right">
+                    <p className="text-title-s text-foreground tabular-nums">{fullNumber(p.reach)}</p>
+                    <p className="text-caption text-faint">{t({ en: "reached", km: "បានឈានដល់" })}</p>
+                  </div>
+                </Link>
+              </li>
+            ))}
+          </ol>
+        )}
+      </section>
+
+      <section
+        aria-labelledby="viewer-places"
+        className="min-w-0 rounded-[24px] border border-line bg-surface p-4 md:p-5"
+      >
+        <h2 id="viewer-places" className="mb-3 text-title-l text-foreground">
+          {t({ en: "Where viewers are", km: "អ្នកមើលនៅឯណា" })}
+        </h2>
+        {data.audience.length === 0 ? (
+          <p className="flex items-center gap-2 py-6 text-body-s text-muted-foreground">
+            <MapPin className="size-4" aria-hidden="true" />
+            {t({ en: "Not enough viewers yet.", km: "មិនទាន់មានអ្នកមើលគ្រប់គ្រាន់។" })}
+          </p>
+        ) : (
+          <ul className="flex flex-col gap-3">
+            {audienceShares(data.audience).map((l) => (
+              <li key={l.city}>
+                <div className="flex items-center justify-between gap-2 text-body-m text-foreground">
+                  <span className="truncate">{l.city}</span>
+                  <span className="tabular-nums">{l.percent}%</span>
+                </div>
+                <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-subtle" aria-hidden="true">
+                  <div
+                    className="h-full origin-left rounded-full bg-brand transition-transform duration-large ease-enter"
+                    style={{ transform: `scaleX(${l.percent / 100})` }}
+                  />
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+    </div>
+  )
+})
 
 const Sparkline = memo(function Sparkline({ values, className }: { values: number[]; className?: string }) {
   if (values.length < 2) return null

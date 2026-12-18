@@ -49,6 +49,9 @@ import {
 
 type EditorModule = typeof import("./story-editor")
 
+/** Wall clock for event handlers (kept out of render) */
+const nowMs = () => Date.now()
+
 const PHOTO_ID = "story-photo"
 // Crop / filters / adjust — A's shared editor, loaded only when opened
 const PhotoEditor = dynamic(() => import("@/components/media-editor/photo-editor").then((m) => m.PhotoEditor), {
@@ -206,23 +209,61 @@ export function CreateStory() {
   const updateSticker = (type: StickerType, patch: Partial<StickerDraft>) =>
     setStickers((all) => all.map((s) => (s.type === type ? { ...s, ...patch } : s)))
 
-  // Drag a sticker on the preview; positions are 0–1 like the API
-  const drag = useRef<{ type: StickerType; id: number } | null>(null)
+  // Drag a sticker on the preview; positions are 0–1 like the API. While dragging only the element's
+  // transform moves (one write per frame); x / y are committed to state once, on release.
+  const STICKER_BASE = "translate(-50%,-50%) scale(0.72)"
+  const drag = useRef<{
+    type: StickerType
+    id: number
+    el: HTMLElement
+    x0: number
+    y0: number
+    dx: number
+    dy: number
+    w: number
+    h: number
+    raf: number
+  } | null>(null)
   function onStickerPointerDown(e: React.PointerEvent, type: StickerType) {
     e.preventDefault()
-    ;(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId)
-    drag.current = { type, id: e.pointerId }
+    const el = e.currentTarget as HTMLElement
+    el.setPointerCapture(e.pointerId)
+    const box = stage.current?.getBoundingClientRect()
+    if (!box) return
+    drag.current = {
+      type,
+      id: e.pointerId,
+      el,
+      x0: e.clientX,
+      y0: e.clientY,
+      dx: 0,
+      dy: 0,
+      w: box.width,
+      h: box.height,
+      raf: 0,
+    }
   }
   function onStickerPointerMove(e: React.PointerEvent) {
     const d = drag.current
-    const box = stage.current?.getBoundingClientRect()
-    if (!d || d.id !== e.pointerId || !box) return
-    updateSticker(d.type, {
-      x: clampUnit((e.clientX - box.left) / box.width),
-      y: clampUnit((e.clientY - box.top) / box.height),
+    if (!d || d.id !== e.pointerId) return
+    d.dx = e.clientX - d.x0
+    d.dy = e.clientY - d.y0
+    if (d.raf) return
+    d.raf = requestAnimationFrame(() => {
+      d.raf = 0
+      d.el.style.transform = `translate3d(${d.dx}px,${d.dy}px,0) ${STICKER_BASE}`
     })
   }
-  const endDrag = () => (drag.current = null)
+  function endDrag() {
+    const d = drag.current
+    drag.current = null
+    if (!d) return
+    cancelAnimationFrame(d.raf)
+    d.el.style.transform = STICKER_BASE
+    const s0 = stickers.find((x) => x.type === d.type)
+    if (!s0 || (d.dx === 0 && d.dy === 0)) return
+    updateSticker(d.type, { x: clampUnit(s0.x + d.dx / d.w), y: clampUnit(s0.y + d.dy / d.h) })
+  }
 
   const isPhoto = !!file && kindOf(file) === "image"
   const uploading = mode === "media" && !!file && !isPhoto && !mediaId && !uploadError
@@ -243,7 +284,7 @@ export function CreateStory() {
         const up = await uploadMedia(baked, "story", { onProgress: setProgress })
         storyMediaId = up.mediaId
       }
-      const sentAt = Date.now()
+      const sentAt = nowMs()
       await api.stories.create(
         {
           ...(mode === "media"

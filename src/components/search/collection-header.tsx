@@ -129,9 +129,7 @@ export function PostTile({
 }
 
 const Badge = ({ icon }: { icon: React.ReactNode }) => (
-  <span className="flex size-6 items-center justify-center rounded-full bg-black/55 text-white backdrop-blur-sm">
-    {icon}
-  </span>
+  <span className="flex size-6 items-center justify-center rounded-full bg-black/65 text-white">{icon}</span>
 )
 
 export function PostGrid({ posts, firstLoad }: { posts: PostResponse[]; firstLoad: boolean }) {

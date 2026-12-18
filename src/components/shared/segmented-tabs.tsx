@@ -1,7 +1,8 @@
 "use client"
 
 /**
- * Tab row with a sliding indicator (transform-only, 220ms ease-out; instant under reduced motion).
+ * Tab row with a sliding indicator (220ms ease-out; instant under reduced motion). Tab boxes are measured
+ * once and cached, so a switch does no layout read; the underline moves with transform only.
  *
  *   <SegmentedTabs
  *     ariaLabel="Feed"
@@ -46,20 +47,28 @@ export function SegmentedTabs<T extends string>({
   stretch?: boolean
 }) {
   const listRef = useRef<HTMLDivElement>(null)
-  const [box, setBox] = useState<{ x: number; w: number } | null>(null)
+  // Every tab's box, measured once (and again when the row or a label resizes) — switching tabs only reads
+  // this cache, so the click frame does no layout read.
+  const [boxes, setBoxes] = useState<Record<string, { x: number; w: number }>>({})
+  const idsKey = items.map((i) => i.id).join("|")
 
   useLayoutEffect(() => {
     const list = listRef.current
     if (!list) return
     const measure = () => {
-      const el = list.querySelector<HTMLElement>(`[data-tab-id="${CSS.escape(value)}"]`)
-      if (el) setBox({ x: el.offsetLeft, w: el.offsetWidth })
+      const next: Record<string, { x: number; w: number }> = {}
+      list.querySelectorAll<HTMLElement>("[data-tab-id]").forEach((el) => {
+        next[el.dataset.tabId!] = { x: el.offsetLeft, w: el.offsetWidth }
+      })
+      setBoxes(next)
     }
     measure()
     const ro = new ResizeObserver(measure)
     ro.observe(list)
+    list.querySelectorAll<HTMLElement>("[data-tab-id]").forEach((el) => ro.observe(el))
     return () => ro.disconnect()
-  }, [value, items.length])
+  }, [idsKey])
+  const box = boxes[value] ?? null
 
   const move = (from: number, delta: number | "first" | "last") => {
     const i = delta === "first" ? 0 : delta === "last" ? items.length - 1 : (from + delta + items.length) % items.length
@@ -83,10 +92,18 @@ export function SegmentedTabs<T extends string>({
         <span
           aria-hidden="true"
           className={cn(
-            "absolute left-0 -z-10 transition-[transform,width] duration-standard ease-enter",
-            variant === "pill" ? "top-0 h-9 rounded-full bg-primary" : "-bottom-px h-0.5 rounded-full bg-primary",
+            "absolute left-0 -z-10 duration-standard ease-enter",
+            // pill: the rounded ends must not squash, so it sizes by width (one absolutely placed box — cheap);
+            // underline: a 2px bar, so it slides AND stretches with transform only (composited)
+            variant === "pill"
+              ? "top-0 h-9 rounded-full bg-primary transition-[transform,width]"
+              : "-bottom-px h-0.5 w-[100px] origin-left rounded-full bg-primary transition-transform",
           )}
-          style={{ width: box.w, transform: `translateX(${box.x}px)` }}
+          style={
+            variant === "pill"
+              ? { width: box.w, transform: `translateX(${box.x}px)` }
+              : { transform: `translateX(${box.x}px) scaleX(${box.w / 100})` }
+          }
         />
       )}
       {items.map((it, i) => {

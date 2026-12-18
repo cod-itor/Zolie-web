@@ -186,7 +186,7 @@ export function SnehCard({
 
 function Chip({ icon: Icon, children }: { icon: typeof Heart; children: React.ReactNode }) {
   return (
-    <li className="flex items-center gap-1.5 rounded-full border border-white/15 bg-black/35 px-2.5 py-1 text-label-s backdrop-blur-sm">
+    <li className="flex items-center gap-1.5 rounded-full border border-white/15 bg-black/45 px-2.5 py-1 text-label-s">
       <Icon className="size-3.5" /> {children}
     </li>
   )

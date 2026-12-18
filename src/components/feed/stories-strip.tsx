@@ -5,7 +5,7 @@
  * ring with a + to add more), then unseen rings, then seen. Hover / focus prefetches that person's
  * stories so the viewer opens instantly, and the avatar morphs into the viewer (<ViewTransition>).
  */
-import { ViewTransition } from "react"
+import { useEffect, useMemo, ViewTransition } from "react"
 import Link from "next/link"
 import { unstable_serialize, useSWRConfig } from "swr"
 import { Plus } from "lucide-react"
@@ -91,16 +91,40 @@ export function useStoryLiveUpdates(onRemoved?: (e: { storyId: string; authorId:
 
 export const prefetchStories = (userId: string) => prefetch(keys.userStories(userId), () => api.users.stories(userId))
 
+/** Whether this person's strip had friend rings last time (null = unknown). Avoids a skeleton that then disappears. */
+const ringsMemoKey = (uid: string) => `zolie-has-rings:${uid}`
+function readHadRings(uid: string): boolean | null {
+  try {
+    const v = localStorage.getItem(ringsMemoKey(uid))
+    return v === "1" ? true : v === "0" ? false : null
+  } catch {
+    return null
+  }
+}
+
 export function StoriesStrip({ className }: { className?: string }) {
   const { t, locale } = useLocale()
   const { rings, me, isLoading, error } = useStoryRings()
   useStoryLiveUpdates()
+  const others = me ? (rings?.filter((r) => r.user.id !== me.id) ?? []) : []
+  const hasOthers = rings ? others.length > 0 : null
+  // Remember for next time whether there was anything to show
+  useEffect(() => {
+    if (!me || hasOthers === null) return
+    try {
+      localStorage.setItem(ringsMemoKey(me.id), hasOthers ? "1" : "0")
+    } catch {}
+  }, [me, hasOthers])
+  // Read per person (client only; `me` is null during SSR and hydration)
+  const meId = me?.id
+  const hadRings = useMemo(() => (meId ? readHadRings(meId) : null), [meId])
   if (!me) return null
 
   const mine = rings?.find((r) => r.user.id === me.id)
-  const others = rings?.filter((r) => r.user.id !== me.id) ?? []
   // Only "Your story" (no friend stories): hide the strip — "Add story" lives in the Create menu
   if (rings && others.length === 0) return null
+  // Known empty last time: no skeleton box (so the feed doesn't jump up); rings appearing later just insert it
+  if (!rings && hadRings === false) return null
 
   return (
     <nav

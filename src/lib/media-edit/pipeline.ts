@@ -130,9 +130,14 @@ export function drawGeometry(
   const { w: ow, h: oh } = orientedSize(sw, sh, edits.rotate)
   const c = cropPixels(edits.crop, ow, oh)
   const scale = Math.min(1, maxSide / Math.max(c.w, c.h))
-  canvas.width = Math.max(1, Math.round(c.w * scale))
-  canvas.height = Math.max(1, Math.round(c.h * scale))
-  const ctx = canvas.getContext("2d") as Ctx
+  const w = Math.max(1, Math.round(c.w * scale))
+  const h = Math.max(1, Math.round(c.h * scale))
+  // Re-assigning a size reallocates the backing store even when it's unchanged: only resize when it changes
+  if (canvas.width !== w) canvas.width = w
+  if (canvas.height !== h) canvas.height = h
+  // Software-backed: the pixel pass reads the canvas back (getImageData) on every preview frame, and a GPU
+  // canvas would stall on each readback. (Context options only apply on the first getContext call.)
+  const ctx = canvas.getContext("2d", { willReadFrequently: true }) as Ctx
   ctx.imageSmoothingEnabled = true
   ctx.imageSmoothingQuality = "high"
   ctx.setTransform(1, 0, 0, 1, 0, 0)

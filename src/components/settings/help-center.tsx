@@ -8,7 +8,7 @@ import { ChevronDown, Flag, LifeBuoy, ShieldCheck } from "lucide-react"
 
 import { accountKeys } from "@/components/profile/profile-utils"
 import { REPORT_REASONS } from "@/components/report/report-flow"
-import { InlineError, ListFooter, staggerStyle, useFirstLoad } from "@/components/shared/data-states"
+import { InlineError, ListFooter, staggerStyle } from "@/components/shared/data-states"
 import { RelativeTime } from "@/components/shared/relative-time"
 import { Skeleton } from "@/components/ui/skeleton"
 import { api } from "@/lib/api"
@@ -18,6 +18,7 @@ import { cn } from "@/lib/utils"
 import type { HelpArticleResponse, HelpTopic, ReportStatus, ReportTargetType } from "@/types/api"
 
 import { LinkRow, SettingsCard, SettingsPage } from "./settings-ui"
+import { useEntrance } from "@/components/profile/use-entrance"
 
 const TOPICS: { id: HelpTopic | "all"; label: Copy }[] = [
   { id: "all", label: { en: "Popular", km: "ពេញនិយម" } },
@@ -179,7 +180,7 @@ export function HelpCenter() {
 function MyReports() {
   const { t, locale } = useLocale()
   const list = useCursorList(accountKeys.myReports, (cursor) => api.me.reports({ cursor, limit: 20 }))
-  const firstLoad = useFirstLoad(!list.isLoading && list.items.length > 0)
+  const firstLoad = useEntrance(!list.isLoading && list.items.length > 0, list.items.length > 0)
   return (
     <SettingsCard
       id="reports"

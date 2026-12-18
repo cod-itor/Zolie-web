@@ -86,10 +86,11 @@ export function PollView({ post, onChange }: { post: PostResponse; onChange: (po
                   <span
                     aria-hidden="true"
                     className={cn(
-                      "absolute inset-y-0 left-0 origin-left rounded-[12px] transition-[width] duration-large ease-enter",
+                      // full-width bar scaled from the left: the fill animates on the compositor, not via width
+                      "absolute inset-0 origin-left transition-transform duration-large ease-enter",
                       mine ? "bg-brand-soft-hover" : "bg-pressed",
                     )}
-                    style={{ width: `${o.percent}%` }}
+                    style={{ transform: `scaleX(${Math.max(0, Math.min(100, o.percent)) / 100})` }}
                   />
                 )}
                 <span className="relative flex min-w-0 flex-1 items-center gap-3">

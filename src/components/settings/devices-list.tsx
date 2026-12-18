@@ -9,7 +9,7 @@ import { Laptop, Smartphone, Tablet } from "lucide-react"
 
 import { accountKeys } from "@/components/profile/profile-utils"
 import { EmptyState } from "@/components/shared/bits"
-import { InlineError, staggerStyle, useFirstLoad } from "@/components/shared/data-states"
+import { InlineError, staggerStyle } from "@/components/shared/data-states"
 import { RelativeTime } from "@/components/shared/relative-time"
 import { Skeleton } from "@/components/ui/skeleton"
 import { api } from "@/lib/api"
@@ -20,13 +20,14 @@ import { cn } from "@/lib/utils"
 import { RevokeSessions } from "./security-form"
 import { SettingsCard, SettingsPage } from "./settings-ui"
 import { deviceKind } from "./settings-utils"
+import { useEntrance } from "@/components/profile/use-entrance"
 
 const ICON = { phone: Smartphone, tablet: Tablet, computer: Laptop }
 
 export function DevicesList() {
   const { t, locale } = useLocale()
   const { data, error, isLoading, mutate } = useApi(accountKeys.devices, () => api.me.devices())
-  const firstLoad = useFirstLoad(!isLoading && !!data?.length)
+  const firstLoad = useEntrance(!isLoading && !!data?.length, !!data?.length)
   return (
     <SettingsPage title={{ en: "Devices", km: "ឧបករណ៍" }}>
       <SettingsCard

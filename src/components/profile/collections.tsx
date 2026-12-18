@@ -15,7 +15,7 @@ import { ArrowLeft, Bookmark, Ellipsis, FolderOpen, Loader2, Pencil, Plus, Trash
 
 import { MobileHeader } from "@/components/layout/mobile-header"
 import { EmptyState } from "@/components/shared/bits"
-import { InlineError, ListFooter, staggerStyle, useFirstLoad } from "@/components/shared/data-states"
+import { InlineError, ListFooter, staggerStyle } from "@/components/shared/data-states"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from "@/components/ui/dialog"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
@@ -31,6 +31,7 @@ import type { CollectionResponse } from "@/types/api"
 import { CollectionSkeleton, TileGridSkeleton, TileRowSkeleton } from "./page-skeletons"
 import { PostTile, ReelTile } from "./profile-grid"
 import { SavedGrid } from "./saved-grid"
+import { useEntrance } from "./use-entrance"
 import {
   accountKeys,
   bumpCollection,
@@ -52,7 +53,7 @@ export function CollectionsGrid({ username }: { username: string }) {
   const { t, locale } = useLocale()
   const [newOpen, setNewOpen] = useState(false)
   const { data, error, isLoading, mutate } = useApi(accountKeys.collections, () => api.collections.list())
-  const firstLoad = useFirstLoad(!isLoading && !!data?.length)
+  const firstLoad = useEntrance(!isLoading && !!data?.length, !!data?.length)
 
   if (isLoading && !data)
     return (
@@ -247,7 +248,7 @@ export function CollectionDetail({ id, username }: { id: string; username: strin
   )
   const collection = collections.data?.find((c) => c.id === id)
   const entries = collectionEntries(list.items)
-  const firstLoad = useFirstLoad(!list.isLoading && entries.length > 0)
+  const firstLoad = useEntrance(!list.isLoading && entries.length > 0, entries.length > 0)
   const back = `/u/${me?.username ?? username}/collections`
 
   const patchList = (fn: (l: CollectionResponse[]) => CollectionResponse[]) =>
@@ -313,7 +314,7 @@ export function CollectionDetail({ id, username }: { id: string; username: strin
             )}
           </div>
           {collection && (
-            <DropdownMenu>
+            <DropdownMenu modal={false}>
               <DropdownMenuTrigger asChild>
                 <Button
                   variant="ghost"
@@ -325,10 +326,13 @@ export function CollectionDetail({ id, username }: { id: string; username: strin
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end" lang={locale}>
-                <DropdownMenuItem onSelect={() => setRenameOpen(true)}>
+                <DropdownMenuItem onSelect={() => requestAnimationFrame(() => setRenameOpen(true))}>
                   <Pencil /> {t({ en: "Rename", km: "ប្តូរឈ្មោះ" })}
                 </DropdownMenuItem>
-                <DropdownMenuItem className="text-danger focus:text-danger" onSelect={() => setConfirmDelete(true)}>
+                <DropdownMenuItem
+                  className="text-danger focus:text-danger"
+                  onSelect={() => requestAnimationFrame(() => setConfirmDelete(true))}
+                >
                   <Trash2 /> {t({ en: "Delete collection", km: "លុបបណ្តុំ" })}
                 </DropdownMenuItem>
               </DropdownMenuContent>

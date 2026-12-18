@@ -5,7 +5,7 @@
  * morphs from the feed) and its comments side by side on wide screens.
  */
 import { AuthorRowSkeleton, PostDetailBodySkeleton } from "./page-skeletons"
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import { useParams, useRouter } from "next/navigation"
 import Link from "next/link"
 import { FileQuestion } from "lucide-react"
@@ -35,7 +35,19 @@ export function PostDetail() {
   const { t, locale } = useLocale()
   const { mutate } = useSWRConfig()
   const me = useMaybeMe()
-  const { data: post, error, mutate: refresh } = useApi(keys.post(id), () => api.posts.get(id))
+  // A cached copy (feed card / prefetch) paints at once and the media morph runs on it; the background refresh
+  // waits until the morph is done so a re-render can't land mid-transition (live stats arrive via realtime anyway)
+  const {
+    data: post,
+    error,
+    mutate: refresh,
+  } = useApi(keys.post(id), () => api.posts.get(id), {
+    revalidateIfStale: false,
+  })
+  useEffect(() => {
+    const later = setTimeout(() => void refresh(), 450)
+    return () => clearTimeout(later)
+  }, [id, refresh])
   const author = post?.author.username
   const profile = useApi(post && me && !post.isMine ? keys.profile(author!) : null, () => api.users.profile(author!))
 

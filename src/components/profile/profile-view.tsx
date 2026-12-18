@@ -42,10 +42,11 @@ import {
 import { ShareDialog } from "@/components/feed/share-dialog"
 import { StoryHighlightsRow } from "@/components/stories/story-highlights"
 import { useAuthGate } from "@/components/guest/auth-gate"
+import { useMediaQuery } from "@/hooks/use-media-query"
 import { MobileHeader } from "@/components/layout/mobile-header"
 import { ReportDialog } from "@/components/report/report-flow"
 import { EmptyState, VerifiedBadge } from "@/components/shared/bits"
-import { InlineError, ListFooter, staggerStyle, useFirstLoad } from "@/components/shared/data-states"
+import { InlineError, ListFooter, staggerStyle } from "@/components/shared/data-states"
 import { RemoteImage } from "@/components/shared/remote-image"
 import { AvatarStack, UserAvatar } from "@/components/shared/user-avatar"
 import { Button } from "@/components/ui/button"
@@ -75,6 +76,11 @@ import { ProfileSkeleton, TileRowSkeleton } from "./page-skeletons"
 import { GridSkeleton, PostTile, ReelTile } from "./profile-grid"
 import { accountKeys, firstName, mergePinned, mutualLine, placeName, websiteHref, websiteLabel } from "./profile-utils"
 import { SavedGrid } from "./saved-grid"
+import { useEntrance } from "./use-entrance"
+
+/** Open a sheet on the next frame, after the dropdown's close has painted (never both in one frame). */
+const nextFrame = (fn: () => void) =>
+  typeof requestAnimationFrame === "function" ? requestAnimationFrame(() => fn()) : fn()
 
 export type ProfileTab = "posts" | "clips" | "saved" | "collections"
 
@@ -95,6 +101,7 @@ export function ProfileShell({ username, children }: { username: string; childre
   const pathname = usePathname()
   const tab = tabFromPath(pathname)
   const { data: profile, error, isLoading, mutate } = useProfile(username)
+  const desktop = useMediaQuery("(min-width: 768px)")
   useWarmTabs(profile)
   useProfileLive(profile)
 
@@ -102,7 +109,7 @@ export function ProfileShell({ username, children }: { username: string; childre
     <MobileHeader
       title={profile?.username ?? username}
       backHref="/home"
-      actions={profile && <ProfileMenu profile={profile} onChanged={() => void mutate()} compact />}
+      actions={profile && !desktop && <ProfileMenu profile={profile} onChanged={() => void mutate()} compact />}
     />
   )
 
@@ -252,6 +259,7 @@ export function ProfileHeader({
   tab: ProfileTab
   onChanged: () => void
 }) {
+  const desktop = useMediaQuery("(min-width: 768px)")
   const { t, locale } = useLocale()
   const { mutate } = useSWRConfig()
   const base = `/u/${profile.username}`
@@ -287,7 +295,7 @@ export function ProfileHeader({
 
   return (
     <>
-      <div className="relative aspect-[3/1] animate-fade-in overflow-hidden rounded-[24px] bg-brand-soft md:aspect-[834/240] md:rounded-[28px]">
+      <div className="relative aspect-[3/1] overflow-hidden rounded-[24px] bg-brand-soft md:aspect-[834/240] md:rounded-[28px]">
         {!profile.coverUrl && <DefaultCover />}
         {profile.coverUrl && (
           <RemoteImage
@@ -355,9 +363,12 @@ export function ProfileHeader({
               </p>
             )}
           </div>
-          <div className="hidden items-center gap-2 pb-2 md:flex">
-            <ProfileActions profile={profile} onChanged={onChanged} />
-          </div>
+          {/* Only the visible copy of the actions mounts (phone vs desktop), not both */}
+          {desktop && (
+            <div className="hidden items-center gap-2 pb-2 md:flex">
+              <ProfileActions profile={profile} onChanged={onChanged} />
+            </div>
+          )}
         </div>
 
         <ul className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-body-s text-muted-foreground">
@@ -424,9 +435,11 @@ export function ProfileHeader({
         {/* Story highlights (B's row; renders nothing until the highlights API exists) */}
         {visible && <StoryHighlightsRow userId={profile.id} isMe={profile.isMe} />}
 
-        <div className="mt-4 flex gap-2 md:hidden">
-          <ProfileActions profile={profile} onChanged={onChanged} mobile />
-        </div>
+        {!desktop && (
+          <div className="mt-4 flex gap-2 md:hidden">
+            <ProfileActions profile={profile} onChanged={onChanged} mobile />
+          </div>
+        )}
 
         {visible && profile.favoritePlaces.length > 0 && (
           <section aria-labelledby="places-h" className="mt-6">
@@ -478,7 +491,8 @@ function ProfileTabs({
   const router = useRouter()
   const navRef = useRef<HTMLElement>(null)
   const [pending, setPending] = useState<ProfileTab | null>(null)
-  const [box, setBox] = useState<{ x: number; w: number } | null>(null)
+  // Every tab's box, measured once (mount / resize / language) — switching tabs reads nothing from layout
+  const [boxes, setBoxes] = useState<Record<string, { x: number; w: number }>>({})
   // The route caught up → drop the optimistic value (adjusting state during render)
   const [seen, setSeen] = useState(tab)
   if (seen !== tab) {
@@ -486,23 +500,29 @@ function ProfileTabs({
     setPending(null)
   }
   const active = pending ?? tab
+  const box = boxes[active]
+  const ids = items.map((x) => x.id).join(",")
+  const hrefs = items.map((x) => x.href).join(" ")
 
   useLayoutEffect(() => {
     const nav = navRef.current
     if (!nav) return
     const measure = () => {
-      const el = nav.querySelector<HTMLElement>(`[data-tab="${active}"]`)
-      if (el) setBox({ x: el.offsetLeft, w: el.offsetWidth })
+      const next: Record<string, { x: number; w: number }> = {}
+      nav.querySelectorAll<HTMLElement>("[data-tab]").forEach((el) => {
+        next[el.dataset.tab!] = { x: el.offsetLeft, w: el.offsetWidth }
+      })
+      setBoxes(next)
     }
     measure()
     const ro = new ResizeObserver(measure)
     ro.observe(nav)
     return () => ro.disconnect()
-  }, [active, locale])
+  }, [ids, locale])
 
   useEffect(() => {
-    for (const x of items) router.prefetch(x.href)
-  }, [items, router])
+    for (const href of hrefs.split(" ")) router.prefetch(href)
+  }, [hrefs, router])
 
   return (
     <nav
@@ -601,9 +621,11 @@ function ProfileActions({
             <Send />
           </Button>
         </ShareDialog>
-        <span className="max-md:hidden">
-          <OwnMenu />
-        </span>
+        {!mobile && (
+          <span className="max-md:hidden">
+            <OwnMenu />
+          </span>
+        )}
       </>
     )
 
@@ -642,9 +664,11 @@ function ProfileActions({
       >
         {opening ? <Loader2 className="animate-spin" /> : <MessageSquareText />} {t({ en: "Message", km: "ផ្ញើសារ" })}
       </Button>
-      <span className="max-md:hidden">
-        <ProfileMenu profile={profile} onChanged={onChanged} />
-      </span>
+      {!mobile && (
+        <span className="max-md:hidden">
+          <ProfileMenu profile={profile} onChanged={onChanged} />
+        </span>
+      )}
     </>
   )
 }
@@ -656,7 +680,7 @@ function OwnMenu({ compact }: { compact?: boolean }) {
   const router = useRouter()
   const { signOut } = useSession()
   return (
-    <DropdownMenu>
+    <DropdownMenu modal={false}>
       <DropdownMenuTrigger asChild>
         <Button
           variant="ghost"
@@ -760,6 +784,7 @@ function ProfileMenu({
   return (
     <>
       <DropdownMenu
+        modal={false}
         open={menuOpen}
         onOpenChange={(o) => {
           setMenuOpen(o)
@@ -789,13 +814,13 @@ function ProfileMenu({
           {/* Mute posts · Mute stories · Restrict · Block · Report */}
           {!profile.isBlockedByMe && (
             <>
-              <DropdownMenuItem onSelect={() => setMuteOpen(true)}>
+              <DropdownMenuItem onSelect={() => nextFrame(() => setMuteOpen(true))}>
                 <VolumeX />{" "}
                 {relation.mute
                   ? t({ en: "Muted · Edit", km: "បានបិទសំឡេង · កែ" })
                   : t({ en: "Mute posts & stories", km: "បិទការបង្ហោះ និងរឿង" })}
               </DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => setRestrictOpen(true)}>
+              <DropdownMenuItem onSelect={() => nextFrame(() => setRestrictOpen(true))}>
                 <ShieldMinus />{" "}
                 {relation.restricted ? t({ en: "Unrestrict", km: "ឈប់កំហិត" }) : t({ en: "Restrict", km: "កំហិត" })}
               </DropdownMenuItem>
@@ -807,7 +832,10 @@ function ProfileMenu({
               ? t({ en: `Unblock ${name}`, km: `ឈប់បិទបាំង ${name}` })
               : t({ en: `Block ${name}`, km: `បិទបាំង ${name}` })}
           </DropdownMenuItem>
-          <DropdownMenuItem onSelect={() => setReportOpen(true)} className="text-danger focus:text-danger">
+          <DropdownMenuItem
+            onSelect={() => nextFrame(() => setReportOpen(true))}
+            className="text-danger focus:text-danger"
+          >
             <Flag /> {t({ en: "Report", km: "រាយការណ៍" })}
           </DropdownMenuItem>
         </DropdownMenuContent>
@@ -914,7 +942,7 @@ const PostsTab = memo(function PostsTab({ userId, isMe }: { userId: string; isMe
   const list = useCursorList(keys.userPosts(userId), (cursor) => api.users.posts(userId, { cursor, limit: 24 }))
   const loading = list.isLoading || (pinned.isLoading && !pinned.data)
   const items = mergePinned(pinned.data ?? [], list.items)
-  const firstLoad = useFirstLoad(!loading && items.length > 0)
+  const firstLoad = useEntrance(!loading && items.length > 0, items.length > 0)
 
   if (loading) return <GridSkeleton />
   if (list.error && items.length === 0)
@@ -970,7 +998,7 @@ const PostsTab = memo(function PostsTab({ userId, isMe }: { userId: string; isMe
 const ClipsTab = memo(function ClipsTab({ userId, isMe }: { userId: string; isMe?: boolean }) {
   const { t } = useLocale()
   const list = useCursorList(keys.userReels(userId), (cursor) => api.users.reels(userId, { cursor, limit: 24 }))
-  const firstLoad = useFirstLoad(!list.isLoading && list.items.length > 0)
+  const firstLoad = useEntrance(!list.isLoading && list.items.length > 0, list.items.length > 0)
   if (list.isLoading) return <GridSkeleton tall count={6} />
   if (list.error && list.items.length === 0)
     return <InlineError className="mt-4" error={list.error} onRetry={() => void list.refresh()} />

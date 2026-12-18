@@ -9,7 +9,7 @@
  *   • bakeStory — draws photo (cover-cropped to 9:16, ≤ 1920 px, EXIF orientation applied, EXIF dropped)
  *     + pen strokes + text into a canvas and returns a JPEG File (< 10 MB) for the normal upload.
  */
-import { useEffect, useRef } from "react"
+import { startTransition, useEffect, useRef } from "react"
 import { Pen, RotateCw, Trash2, Type, Undo2 } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
@@ -39,11 +39,18 @@ export type PenStyle = { color: string; size: number }
 
 type Gesture = {
   id: string
+  el: HTMLElement
   pointers: Map<number, { x: number; y: number }>
   start: { x: number; y: number; ox: number; oy: number }
   pinch?: { dist: number; angle: number; size: number; rotation: number }
+  /** committed values when the gesture began (the element's left / top / font size) */
+  orig: { x: number; y: number; size: number; rotation: number }
+  /** live values during the gesture (only the transform shows them; state is set on release) */
+  live: { x: number; y: number; size: number; rotation: number }
   raf: number
 }
+
+const overlayBase = (rotation: number) => `translate(-50%,-50%) rotate(${rotation}deg)`
 
 export function OverlayLayer({
   overlays,
@@ -97,6 +104,8 @@ export function OverlayLayer({
 
   // ── pen ──
   const raf = useRef(0)
+  /** How many points of the current stroke are already on the canvas (only new segments are drawn) */
+  const drawnUpTo = useRef(0)
   function penDown(e: React.PointerEvent<HTMLCanvasElement>) {
     if (tool !== "pen") return
     e.preventDefault()
@@ -104,6 +113,7 @@ export function OverlayLayer({
     const r = e.currentTarget.getBoundingClientRect()
     rect.current = { left: r.left, top: r.top, width: r.width, height: r.height }
     current.current = { color: pen.color, size: pen.size, points: [pointOf(e)] }
+    drawnUpTo.current = 0
     scheduleDraw()
   }
   function pointOf(e: React.PointerEvent): [number, number] {
@@ -122,7 +132,10 @@ export function OverlayLayer({
       const c = canvasRef.current
       const s = current.current
       const ctx = c?.getContext("2d")
-      if (c && s && ctx) drawStroke(ctx, s, c.width, c.height)
+      if (!c || !s || !ctx) return
+      const from = Math.max(0, drawnUpTo.current - 1)
+      drawStroke(ctx, { ...s, points: s.points.slice(from) }, c.width, c.height)
+      drawnUpTo.current = s.points.length
     })
   }
   function penUp() {
@@ -146,24 +159,41 @@ export function OverlayLayer({
     onSelect(o.id)
     const root = rootRef.current?.getBoundingClientRect()
     if (root) rect.current = { left: root.left, top: root.top, width: root.width, height: root.height }
+    const committed = { x: o.x, y: o.y, size: o.size, rotation: o.rotation }
     const g: Gesture =
       gesture.current?.id === o.id
         ? gesture.current
-        : { id: o.id, pointers: new Map(), start: { x: e.clientX, y: e.clientY, ox: o.x, oy: o.y }, raf: 0 }
+        : {
+            id: o.id,
+            el: e.currentTarget,
+            pointers: new Map(),
+            start: { x: e.clientX, y: e.clientY, ox: o.x, oy: o.y },
+            orig: committed,
+            live: { ...committed },
+            raf: 0,
+          }
     g.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY })
     if (g.pointers.size === 2) {
       const [a, b] = [...g.pointers.values()]
       g.pinch = {
         dist: Math.hypot(b.x - a.x, b.y - a.y),
         angle: Math.atan2(b.y - a.y, b.x - a.x),
-        size: o.size,
-        rotation: o.rotation,
+        size: g.live.size,
+        rotation: g.live.rotation,
       }
     } else {
-      g.start = { x: e.clientX, y: e.clientY, ox: o.x, oy: o.y }
+      g.start = { x: e.clientX, y: e.clientY, ox: g.live.x, oy: g.live.y }
       g.pinch = undefined
     }
     gesture.current = g
+  }
+  /** One transform write per frame: offset from the committed spot, live rotation, scale vs committed size. */
+  function paintGesture(g: Gesture) {
+    const r = rect.current
+    const dx = (g.live.x - g.orig.x) * r.width
+    const dy = (g.live.y - g.orig.y) * r.height
+    const k = g.live.size / g.orig.size
+    g.el.style.transform = `translate3d(${dx}px,${dy}px,0) ${overlayBase(g.live.rotation)} scale(${k})`
   }
   function textMove(e: React.PointerEvent<HTMLDivElement>) {
     const g = gesture.current
@@ -176,13 +206,14 @@ export function OverlayLayer({
       if (g.pinch && g.pointers.size >= 2) {
         const [a, b] = [...g.pointers.values()]
         const next = pinch(g.pinch, { dist: Math.hypot(b.x - a.x, b.y - a.y), angle: Math.atan2(b.y - a.y, b.x - a.x) })
-        onOverlays((all) => all.map((o) => (o.id === g.id ? { ...o, ...next } : o)))
+        g.live.size = next.size
+        g.live.rotation = next.rotation
       } else {
         const p = [...g.pointers.values()][0]
-        const x = clampUnit(g.start.ox + (p.x - g.start.x) / r.width)
-        const y = clampUnit(g.start.oy + (p.y - g.start.y) / r.height)
-        onOverlays((all) => all.map((o) => (o.id === g.id ? { ...o, x, y } : o)))
+        g.live.x = clampUnit(g.start.ox + (p.x - g.start.x) / r.width)
+        g.live.y = clampUnit(g.start.oy + (p.y - g.start.y) / r.height)
       }
+      paintGesture(g)
     })
   }
   function textUp(e: React.PointerEvent<HTMLDivElement>) {
@@ -192,13 +223,17 @@ export function OverlayLayer({
     if (g.pointers.size === 1) {
       // continue as a drag with the remaining finger
       const p = [...g.pointers.values()][0]
-      const o = overlaysRef.current.find((x) => x.id === g.id)
-      if (o) g.start = { x: p.x, y: p.y, ox: o.x, oy: o.y }
+      g.start = { x: p.x, y: p.y, ox: g.live.x, oy: g.live.y }
       g.pinch = undefined
     }
     if (g.pointers.size === 0) {
       cancelAnimationFrame(g.raf)
       gesture.current = null
+      const { live, orig } = g
+      // Commit once: back to the plain transform, the new left / top / font size come from state
+      g.el.style.transform = overlayBase(live.rotation)
+      if (live.x !== orig.x || live.y !== orig.y || live.size !== orig.size || live.rotation !== orig.rotation)
+        onOverlays((all) => all.map((o) => (o.id === g.id ? { ...o, ...live } : o)))
     }
   }
   function textKey(e: React.KeyboardEvent, o: TextOverlay) {
@@ -265,7 +300,7 @@ export function OverlayLayer({
             style={{
               left: `${o.x * 100}%`,
               top: `${o.y * 100}%`,
-              transform: `translate(-50%,-50%) rotate(${o.rotation}deg)`,
+              transform: overlayBase(o.rotation),
               fontSize: `calc(${o.size} * 100cqw)`,
               fontFamily: f.family,
               fontWeight: f.weight,
@@ -336,9 +371,10 @@ export function OverlayToolbar({
 
   function addText() {
     const id = newClientId()
+    // The overlay shows right away; selecting it mounts the text toolbar (fonts, colours) in a transition
     onOverlays((all) => [...all, newTextOverlay(id, all.length)])
     onTool("move")
-    onSelect(id)
+    startTransition(() => onSelect(id))
   }
 
   const swatches = (value: string, onPick: (c: string) => void, label: string) => (

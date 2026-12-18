@@ -1,6 +1,6 @@
 "use client"
 
-import { memo, useId, useState } from "react"
+import { memo, useId, useRef, useState } from "react"
 
 import { Button } from "@/components/ui/button"
 import { compactNumber, dayLabel, fullNumber, shortDate } from "@/lib/format"
@@ -55,10 +55,17 @@ export const ReachChart = memo(function ReachChart({
   const last = data[n - 1]
   const current = active !== null ? data[active] : null
 
+  // The plot's box is read once per pointer session (enter/down), never per move → no forced layout per frame
+  const rectRef = useRef<{ left: number; width: number } | null>(null)
   function pick(clientX: number, el: HTMLElement) {
-    const rect = el.getBoundingClientRect()
-    const i = Math.round(((clientX - rect.left) / rect.width) * (n - 1))
-    setActive(Math.min(n - 1, Math.max(0, i)))
+    if (!rectRef.current) {
+      const r = el.getBoundingClientRect()
+      rectRef.current = { left: r.left, width: r.width }
+    }
+    const { left, width } = rectRef.current
+    const i = Math.min(n - 1, Math.max(0, Math.round(((clientX - left) / (width || 1)) * (n - 1))))
+    // Only a new day re-renders (same index → no state change)
+    setActive((prev) => (prev === i ? prev : i))
   }
 
   return (
@@ -141,9 +148,16 @@ export const ReachChart = memo(function ReachChart({
             aria-valuenow={active ?? n - 1}
             aria-valuetext={`${dayLabel(data[active ?? n - 1].date, locale)}: ${fullNumber(data[active ?? n - 1].value)} ${unit}`}
             className="relative cursor-crosshair touch-pan-y rounded-[6px] outline-none focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ring/50"
+            onPointerEnter={() => (rectRef.current = null)}
             onPointerMove={(e) => pick(e.clientX, e.currentTarget)}
-            onPointerDown={(e) => pick(e.clientX, e.currentTarget)}
-            onPointerLeave={() => setActive(null)}
+            onPointerDown={(e) => {
+              rectRef.current = null
+              pick(e.clientX, e.currentTarget)
+            }}
+            onPointerLeave={() => {
+              rectRef.current = null
+              setActive(null)
+            }}
             onFocus={() => setActive(n - 1)}
             onBlur={() => setActive(null)}
             onKeyDown={(e) => {
@@ -166,7 +180,7 @@ export const ReachChart = memo(function ReachChart({
               />
             ))}
             <svg
-              key={title}
+              key={`${title}-${n}`}
               viewBox="0 0 100 100"
               preserveAspectRatio="none"
               className="absolute inset-0 size-full animate-fade-in overflow-visible"

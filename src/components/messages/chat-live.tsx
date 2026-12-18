@@ -222,7 +222,8 @@ export function markConversationRead(
   const before = findConversation(ctx.cache, conversationId)
   // Only an actual >0 → 0 change touches the badge, and only locally (no refetch)
   if (before && before.unreadCount > 0 && !before.isRequest) bumpNavBadge(ctx, -1)
-  patchConversation(ctx, conversationId, (c) => ({ ...c, unreadCount: 0 }))
+  // Already 0 (the open thread never counts up): skip the cache write — it re-rendered every list
+  if (!before || before.unreadCount > 0) patchConversation(ctx, conversationId, (c) => ({ ...c, unreadCount: 0 }))
   if (!publish(`/app/conversations/${conversationId}/read`, { lastReadMessageId })) {
     void api.conversations.markRead(conversationId, lastReadMessageId).catch(() => {})
   }

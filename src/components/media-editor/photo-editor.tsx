@@ -135,7 +135,12 @@ export function PhotoEditor({
   const item = items[safeIndex] ?? null
   const image = item ? isImage(item) : false
   const fallback = useMemo<PhotoEdits>(() => ({ ...DEFAULT_EDITS, aspect: lockAspect ?? "original" }), [lockAspect])
-  const e: PhotoEdits = (item && edits[item.id]) || fallback
+  // Committed edits live in the parent; a continuous gesture (drag, pinch, wheel, slider) edits a local draft and
+  // commits once when it ends, so the parent (e.g. the whole create form) doesn't re-render on every pointer move.
+  const [draft, setDraft] = useState<{ id: string; edits: PhotoEdits } | null>(null)
+  const committed: PhotoEdits = (item && edits[item.id]) || fallback
+  const e: PhotoEdits = item && draft?.id === item.id ? draft.edits : committed
+  const live = !!draft
   const preview = usePreviewSource(item && image ? item.file : null)
   const src = preview?.src ?? null
   const oriented = src ? orientedSize(src.width, src.height, e.rotate) : null
@@ -143,14 +148,28 @@ export function PhotoEditor({
   const set = useCallback(
     (next: PhotoEdits, commit = true) => {
       if (!item) return
-      if (commit) push(item.id, edits[item.id] ?? fallback)
+      if (!commit) {
+        // Continuous: local draft only (the gesture's end commits it)
+        setDraft({ id: item.id, edits: next })
+        return
+      }
+      push(item.id, edits[item.id] ?? fallback)
+      setDraft(null)
       onEditsChange({ ...edits, [item.id]: next })
     },
     [item, edits, onEditsChange, fallback, push],
   )
 
-  /** Start of a continuous change (drag, slider): remember the state once for Undo. */
-  const checkpoint = useCallback(() => item && push(item.id, e), [item, e, push])
+  /** End of a continuous change: hand the draft to the parent once. */
+  const commitDraft = useCallback(() => {
+    setDraft((d) => {
+      if (d) onEditsChange({ ...edits, [d.id]: d.edits })
+      return null
+    })
+  }, [edits, onEditsChange])
+
+  /** Start of a continuous change (drag, slider): remember the committed state once for Undo. */
+  const checkpoint = useCallback(() => item && push(item.id, committed), [item, committed, push])
 
   const canUndo = !!item && (history[item.id]?.length ?? 0) > 0
   function undo() {
@@ -284,6 +303,8 @@ export function PhotoEditor({
                     cy={view.cy}
                     onStart={checkpoint}
                     onView={(z, x, y) => setView(z, x, y)}
+                    onEnd={commitDraft}
+                    live={live}
                     label={e.altText || t({ en: "Photo preview", km: "មើលរូបជាមុន" })}
                   />
                 ) : (
@@ -361,6 +382,7 @@ export function PhotoEditor({
                           value={Math.round(view.zoom * 100)}
                           display={`${view.zoom.toFixed(1)}×`}
                           onStart={checkpoint}
+                          onEnd={commitDraft}
                           onChange={(v) => setView(v / 100, view.cx, view.cy)}
                         />
                         <p lang={locale} className="text-caption text-white/55">
@@ -375,7 +397,7 @@ export function PhotoEditor({
                             <FilterThumb
                               key={f.id}
                               src={src}
-                              edits={e}
+                              edits={committed}
                               filter={f.id}
                               label={locale === "km" ? f.km : f.en}
                               active={e.filter === f.id}
@@ -390,6 +412,7 @@ export function PhotoEditor({
                             max={100}
                             value={e.filterStrength}
                             onStart={checkpoint}
+                            onEnd={commitDraft}
                             onChange={(v) => set({ ...e, filterStrength: v }, false)}
                           />
                         )}
@@ -417,6 +440,7 @@ export function PhotoEditor({
                             max={100}
                             value={e.adjust[a.id]}
                             onStart={checkpoint}
+                            onEnd={commitDraft}
                             onChange={(v) => set({ ...e, adjust: { ...e.adjust, [a.id]: v } }, false)}
                             onReset={() => set({ ...e, adjust: { ...e.adjust, [a.id]: DEFAULT_ADJUSTMENTS[a.id] } })}
                           />
@@ -436,7 +460,9 @@ export function PhotoEditor({
                           maxLength={300}
                           rows={3}
                           onFocus={checkpoint}
-                          onChange={(ev) => set({ ...e, altText: ev.target.value }, false)}
+                          onChange={(ev) =>
+                            item && onEditsChange({ ...edits, [item.id]: { ...e, altText: ev.target.value } })
+                          }
                           className="resize-none rounded-[14px] border border-white/15 bg-white/5 px-3 py-2 text-body-m outline-none placeholder:text-white/40 focus:border-primary focus:shadow-focus"
                           placeholder={t({ en: "e.g. Sunrise over Angkor Wat", km: "ឧ. ថ្ងៃរះលើអង្គរវត្ត" })}
                         />
@@ -469,6 +495,8 @@ function Stage({
   cy,
   onStart,
   onView,
+  onEnd,
+  live,
   label,
 }: {
   src: PreviewSource
@@ -479,6 +507,10 @@ function Stage({
   cy: number
   onStart: () => void
   onView: (zoom: number, cx: number, cy: number) => void
+  /** The gesture ended (pointer up, key up, wheel idle): commit */
+  onEnd: () => void
+  /** A gesture is in progress: render a smaller preview (full size again when it ends) */
+  live: boolean
   label: string
 }) {
   const canvas = useRef<HTMLCanvasElement>(null)
@@ -497,12 +529,16 @@ function Stage({
       const b = box.current
       if (!c || !b) return
       const dpr = Math.min(2, window.devicePixelRatio || 1)
-      const maxSide = Math.min(1280, Math.max(b.clientWidth, b.clientHeight) * dpr)
+      // While dragging or sliding, a ≤ 480 px preview keeps every frame well under budget (the pixel pass is
+      // per-pixel JS); the full-size render follows as soon as the gesture ends.
+      const maxSide = Math.min(live ? 480 : 1280, Math.max(b.clientWidth, b.clientHeight) * dpr)
       const { edits: ed, src: s } = latest.current
       renderToCanvas(c, s.bitmap, s.width, s.height, ed, maxSide)
     })
     return () => cancelAnimationFrame(frame.current)
-  }, [edits, src])
+  }, [edits, src, live])
+  const wheelIdle = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  useEffect(() => () => clearTimeout(wheelIdle.current), [])
 
   // Pan / pinch / wheel / keyboard while cropping
   const pointers = useRef(new Map<number, { x: number; y: number }>())
@@ -540,8 +576,9 @@ function Stage({
     onView(z, x - dx, y - dy)
   }
   function onPointerUp(ev: React.PointerEvent) {
-    pointers.current.delete(ev.pointerId)
+    const had = pointers.current.delete(ev.pointerId)
     if (pointers.current.size < 2) startPinch.current = null
+    if (had && pointers.current.size === 0) onEnd()
   }
 
   return (
@@ -559,8 +596,15 @@ function Stage({
       onWheel={(ev) => {
         if (!cropping) return
         const { zoom: z, cx: x, cy: y } = current.current
+        if (!wheelIdle.current) onStart()
         onView(Math.min(4, Math.max(1, z * (ev.deltaY < 0 ? 1.08 : 1 / 1.08))), x, y)
+        clearTimeout(wheelIdle.current)
+        wheelIdle.current = setTimeout(() => {
+          wheelIdle.current = undefined
+          onEnd()
+        }, 180)
       }}
+      onKeyUp={(ev) => cropping && /^(Arrow|\+|=|-)/.test(ev.key) && onEnd()}
       tabIndex={cropping ? 0 : -1}
       role={cropping ? "application" : undefined}
       aria-label={cropping ? label : undefined}
@@ -907,6 +951,7 @@ function Slider({
   value,
   display,
   onStart,
+  onEnd,
   onChange,
   onReset,
 }: {
@@ -916,6 +961,8 @@ function Slider({
   value: number
   display?: string
   onStart: () => void
+  /** The drag / key press ended: commit */
+  onEnd?: () => void
   onChange: (v: number) => void
   onReset?: () => void
 }) {
@@ -947,7 +994,11 @@ function Slider({
         step={1}
         value={value}
         onPointerDown={onStart}
+        onPointerUp={onEnd}
+        onPointerCancel={onEnd}
         onKeyDown={(ev) => ev.key.startsWith("Arrow") && !ev.repeat && onStart()}
+        onKeyUp={(ev) => ev.key.startsWith("Arrow") && onEnd?.()}
+        onBlur={onEnd}
         onChange={(ev) => onChange(Number(ev.target.value))}
         className="h-6 w-full cursor-pointer accent-[var(--color-primary)]"
       />

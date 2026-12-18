@@ -5,7 +5,7 @@
  * search (?q=), notes row, new chat / new group. Rows glide to the top when a live message
  * arrives (ChatLive patches the SWR cache), and hovering a row prefetches the thread.
  */
-import { useDeferredValue, useEffect, useState } from "react"
+import { memo, useDeferredValue, useEffect, useState } from "react"
 import { unstable_serialize as serialize, useSWRConfig, type Cache } from "swr"
 import Link from "next/link"
 import { BellOff, Heart, MessageSquareText, Pencil, Pin, Search, StickyNote, Users, X } from "lucide-react"
@@ -303,7 +303,8 @@ export function ConversationAvatar({ c, size = 48 }: { c: ConversationResponse; 
   )
 }
 
-function ConversationRow({ c, active }: { c: ConversationResponse; active: boolean }) {
+/** Memoized: a live message re-renders only the row that changed (rows keep their object identity) */
+const ConversationRow = memo(function ConversationRow({ c, active }: { c: ConversationResponse; active: boolean }) {
   const { t } = useLocale()
   const me = useMaybeMe()
   const typing = useTyping(c.id)
@@ -365,7 +366,7 @@ function ConversationRow({ c, active }: { c: ConversationResponse; active: boole
       </span>
     </Link>
   )
-}
+})
 
 export function TypingDots({ small }: { small?: boolean }) {
   return (

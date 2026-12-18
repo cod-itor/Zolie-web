@@ -9,7 +9,7 @@ import { Bookmark, FolderPlus } from "lucide-react"
 
 import { EmptyState } from "@/components/shared/bits"
 import { SegmentedTabs } from "@/components/shared/segmented-tabs"
-import { InlineError, ListFooter, staggerStyle, useFirstLoad } from "@/components/shared/data-states"
+import { InlineError, ListFooter, staggerStyle } from "@/components/shared/data-states"
 import { Button } from "@/components/ui/button"
 import { api } from "@/lib/api"
 import { useCursorList } from "@/lib/api/hooks"
@@ -20,6 +20,7 @@ import { SaveToCollectionDialog } from "./collection-picker"
 import { TileRowSkeleton } from "./page-skeletons"
 import { GridSkeleton, PostTile, ReelTile } from "./profile-grid"
 import { accountKeys } from "./profile-utils"
+import { useEntrance } from "./use-entrance"
 
 export function SavedGrid() {
   const { t, locale } = useLocale()
@@ -35,7 +36,7 @@ export function SavedGrid() {
       api.me.saved("reel", { cursor, limit: 24 }) as Promise<{ items: ReelResponse[]; nextCursor: string | null }>,
   )
   const list = type === "post" ? posts : reels
-  const firstLoad = useFirstLoad(!list.isLoading && list.items.length > 0)
+  const firstLoad = useEntrance(!list.isLoading && list.items.length > 0, list.items.length > 0)
 
   return (
     <>

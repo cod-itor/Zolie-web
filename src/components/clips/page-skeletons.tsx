@@ -221,7 +221,11 @@ export function StoryRingSkeleton() {
 /** The rings strip with nothing cached ("Your story" + 6 rings). */
 export function StoriesStripSkeleton({ className, count = 7 }: { className?: string; count?: number }) {
   return (
-    <div className={cn("-mx-4 scrollbar-none overflow-x-hidden px-4", className)} aria-busy="true">
+    // Hidden from the first paint when the boot script knows this device's strip is empty (<html data-rings="0">)
+    <div
+      className={cn("-mx-4 scrollbar-none overflow-x-hidden px-4 [html[data-rings='0']_&]:hidden", className)}
+      aria-busy="true"
+    >
       <ul className="flex gap-2 py-1">
         {Array.from({ length: count }, (_, i) => (
           <li key={i}>

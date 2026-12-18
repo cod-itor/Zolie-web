@@ -11,7 +11,7 @@
  *   (keys.profile) so the profile header, counts and other buttons agree without a refetch.
  * - Guests get the join prompt (useAuthGate).
  */
-import { useRef, useState } from "react"
+import { startTransition, useEffect, useRef, useState } from "react"
 import { useSWRConfig } from "swr"
 import { toast } from "sonner"
 import { Check, Clock, UserPlus } from "lucide-react"
@@ -72,7 +72,11 @@ export function FollowButton({
   const { t, locale } = useLocale()
   const gate = useAuthGate()
   const { mutate } = useSWRConfig()
-  const { refreshMe } = useSession()
+  const { me, setMe } = useSession()
+  const meRef = useRef(me)
+  useEffect(() => {
+    meRef.current = me
+  }, [me])
   const [state, setState] = useState<FollowStatus>(status)
   const busy = useRef(false)
 
@@ -83,7 +87,6 @@ export function FollowButton({
     setState(status)
   }
 
-  /** Patch every cached profile of this user (keys.profile = ["profile", username]). */
   /**
    * Patch every cached profile of this user — after the next paint, so the button's own morph is the
    * only work in the tap's frame (the profile header + counts re-render a frame later).
@@ -118,8 +121,17 @@ export function FollowButton({
         setState(res.followStatus)
         patchProfiles(res.followStatus)
         onChange?.(res.followStatus)
-        // followingCount moved on: anything reading /me (Home's Welcome card) updates, wherever the follow happened
-        void refreshMe()
+        // followingCount moved on: anything reading /me (Home's Welcome card) updates, wherever the follow happened.
+        // Patched locally (no /me round-trip) after the morph has painted, as a transition: the session context
+        // re-renders the whole app, so it must never run in the tap's frame.
+        const d = followerDelta(before, res.followStatus)
+        if (d)
+          afterPaint(() =>
+            startTransition(() => {
+              const cur = meRef.current
+              if (cur) setMe({ ...cur, followingCount: Math.max(0, cur.followingCount + d) })
+            }),
+          )
         if (res.followStatus === "requested" && before === "none") {
           toast(t({ en: `Follow request sent to ${name}`, km: `បានផ្ញើសំណើតាមដានទៅ ${name}` }))
         }

@@ -143,7 +143,10 @@ export const EventCard = memo(function EventCard({
     <article
       style={style}
       className={cn(
-        "flex flex-col gap-3 rounded-[24px] border border-line bg-surface p-2 pb-3 transition-shadow duration-standard hover:shadow-md",
+        "relative flex flex-col gap-3 rounded-[24px] border border-line bg-surface p-2 pb-3",
+        // Hover lift: transform only; the shadow sits on a pseudo-element that fades in (no shadow repaint per frame)
+        interactive &&
+          "transition-transform duration-standard ease-enter after:pointer-events-none after:absolute after:inset-0 after:rounded-[24px] after:opacity-0 after:shadow-md after:transition-opacity after:duration-standard hover:-translate-y-0.5 hover:after:opacity-100 motion-reduce:hover:translate-y-0",
         className,
       )}
     >
@@ -170,7 +173,7 @@ export const EventCard = memo(function EventCard({
             </span>
             <span
               lang={locale}
-              className="absolute top-2.5 right-2.5 rounded-full bg-black/55 px-2.5 py-1 text-label-s text-white backdrop-blur-sm"
+              className="absolute top-2.5 right-2.5 rounded-full bg-black/60 px-2.5 py-1 text-label-s text-white"
             >
               {t(cat.label)}
             </span>

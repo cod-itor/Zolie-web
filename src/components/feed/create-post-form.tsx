@@ -389,7 +389,6 @@ export function CreatePostForm({
   const captionBlock = (
     <div
       className={cn(
-        "transition-[background,padding] duration-standard",
         poster && "flex min-h-[220px] items-center justify-center rounded-lg px-6 py-8",
         poster && textBackground(bg).className,
       )}
@@ -686,8 +685,9 @@ export function CreatePostForm({
             aria-hidden="true"
           />
         </button>
-        <div className="collapsible" data-collapsed={!moreOpen}>
-          <div className="flex min-h-0 flex-col gap-4 overflow-hidden">
+        {/* stays mounted (keeps its fields); shown with a fade-in, no height animation */}
+        <div hidden={!moreOpen} className="animate-enter">
+          <div className="flex flex-col gap-4">
             {type === "text" && (
               <div className="flex flex-col gap-2 pt-2">
                 <span lang={locale} className="text-label-m">

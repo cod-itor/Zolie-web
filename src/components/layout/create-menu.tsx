@@ -1,6 +1,8 @@
 "use client"
 
+import { useEffect, useState } from "react"
 import Link from "next/link"
+import { useRouter } from "next/navigation"
 import { Calendar, ChevronRight, Image as ImageIcon, SquarePlay, Star } from "lucide-react"
 import { cn } from "@/lib/utils"
 
@@ -48,8 +50,17 @@ const OPTIONS = [
 /** The "Create" chooser (Figma: Create menu). Wraps whatever trigger you pass. */
 export function CreateMenu({ children }: { children: React.ReactNode }) {
   const { t, locale } = useLocale()
+  const router = useRouter()
+  const [open, setOpen] = useState(false)
+  // The four destinations are prefetched once the sheet has finished sliding in, not in the open
+  // animation's frames (Link's own viewport prefetch would start four route fetches right at mount).
+  useEffect(() => {
+    if (!open) return
+    const id = window.setTimeout(() => OPTIONS.forEach((o) => router.prefetch(o.href)), 360)
+    return () => window.clearTimeout(id)
+  }, [open, router])
   return (
-    <Dialog>
+    <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger asChild>{children}</DialogTrigger>
       <DialogContent size="sm" lang={locale} className="gap-2">
         <DialogHeader>
@@ -61,6 +72,8 @@ export function CreateMenu({ children }: { children: React.ReactNode }) {
             <li key={o.href}>
               <Link
                 href={o.href}
+                prefetch={false}
+                onClick={() => setOpen(false)}
                 className="group flex items-center gap-3.5 rounded-[18px] p-3 transition-colors outline-none hover:bg-subtle focus-visible:bg-subtle focus-visible:shadow-focus"
               >
                 <span

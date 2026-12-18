@@ -76,7 +76,15 @@ export function ListFooter({
   }
   if (skeleton && (list.hasMore || list.isLoadingMore)) {
     return (
-      <div ref={ref} className={className} aria-busy="true" aria-label={t({ en: "Loading more", km: "កំពុងផ្ទុក" })}>
+      // content-visibility: auto → while this placeholder is off-screen (the person is reading the top of the
+      // list) the browser skips rendering it, so its shimmer animations don't run on every frame. The box
+      // keeps its last size, so the load-more observer (1200px early) still fires on time.
+      <div
+        ref={ref}
+        className={cn("[contain-intrinsic-size:auto_320px] [content-visibility:auto]", className)}
+        aria-busy="true"
+        aria-label={t({ en: "Loading more", km: "កំពុងផ្ទុក" })}
+      >
         {skeleton}
       </div>
     )

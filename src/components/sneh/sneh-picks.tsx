@@ -29,6 +29,7 @@ import { IntroDialog, LocationPrompt, MatchDialog, type IntroOutcome } from "./s
 
 const FLING_MS = 300
 const SWIPE_PX = 110
+const SPRING = "transform var(--motion-large) var(--ease-spring)"
 
 const subscribeMotion = (cb: () => void) => {
   const mq = window.matchMedia("(prefers-reduced-motion: reduce)")
@@ -340,7 +341,8 @@ const SwipeCard = memo(function SwipeCard({
     if (!d) return
     if (d.frame) cancelAnimationFrame(d.frame)
     const node = el.current
-    if (node) node.style.transition = ""
+    // Restore the spring (the drag switched transitions off); the fling sets its own via the style prop
+    if (node) node.style.transition = SPRING
     if (decide && d.dx > SWIPE_PX) return onLike(card)
     if (decide && d.dx < -SWIPE_PX) return onPass(card)
     // Spring back
@@ -358,7 +360,7 @@ const SwipeCard = memo(function SwipeCard({
           : `transform ${FLING_MS}ms var(--ease-exit), opacity ${FLING_MS}ms var(--ease-exit)`,
       }
     : isTop
-      ? { transition: "transform var(--motion-large) var(--ease-spring)" }
+      ? { transition: SPRING }
       : {
           transform: "translate3d(0,14px,0) scale(0.95)",
           opacity: 0.6,
@@ -369,7 +371,9 @@ const SwipeCard = memo(function SwipeCard({
     <div
       ref={el}
       className={cn(
-        "relative w-full will-change-transform [grid-area:1/1]",
+        // Only the top card gets its own layer (it’s the one that moves under the finger)
+        "relative w-full [grid-area:1/1]",
+        isTop && "will-change-transform",
         isTop ? "z-10 touch-pan-y" : "pointer-events-none z-0",
         isTop && !leaving && "cursor-grab active:cursor-grabbing",
       )}
@@ -420,7 +424,7 @@ const SwipeCard = memo(function SwipeCard({
           <span
             ref={likeStamp}
             aria-hidden="true"
-            className="pointer-events-none absolute top-8 left-6 -rotate-12 rounded-[12px] border-4 border-success px-3 py-1 text-[28px] font-extrabold text-success"
+            className="pointer-events-none absolute top-8 left-6 -rotate-12 rounded-[12px] border-4 border-success px-3 py-1 text-[28px] font-extrabold text-success transition-opacity duration-micro"
             style={{ opacity: leaving === 1 ? 1 : 0 }}
           >
             <Heart className="inline size-6 fill-current" /> {t({ en: "LIKE", km: "ចូលចិត្ត" })}
@@ -428,7 +432,7 @@ const SwipeCard = memo(function SwipeCard({
           <span
             ref={passStamp}
             aria-hidden="true"
-            className="pointer-events-none absolute top-8 right-6 rotate-12 rounded-[12px] border-4 border-white bg-black/30 px-3 py-1 text-[28px] font-extrabold text-white"
+            className="pointer-events-none absolute top-8 right-6 rotate-12 rounded-[12px] border-4 border-white bg-black/30 px-3 py-1 text-[28px] font-extrabold text-white transition-opacity duration-micro"
             style={{ opacity: leaving === -1 ? 1 : 0 }}
           >
             <X className="inline size-6" /> {t({ en: "PASS", km: "រំលង" })}

@@ -9,7 +9,7 @@
  *   • like / save / share optimistic, comments via CommentsPanel, report, delete own clip
  *   • watch time batched to POST /reels/views
  */
-import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react"
+import { useCallback, useDeferredValue, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react"
 import Link from "next/link"
 import { useSearchParams } from "next/navigation"
 import { useSWRConfig } from "swr"
@@ -86,12 +86,10 @@ export function ClipsFeed() {
   const scroller = useRef<HTMLDivElement>(null)
   const asideRef = useRef<HTMLElement>(null)
 
-  const [commentsId, setCommentsId] = useState<string | null>(null)
+  const commentsSheet = useRef<{ open: (id: string) => void } | null>(null)
   const [reportFor, setReportFor] = useState<ReelResponse | null>(null)
   const [collectFor, setCollectFor] = useState<ReelResponse | null>(null)
   const [deleteFor, setDeleteFor] = useState<ReelResponse | null>(null)
-  const commentsReel = commentsId ? (items.find((r) => r.id === commentsId) ?? null) : null
-  const deferredCommentsId = useDeferredValue(commentsId)
 
   // Deep link to a clip that doesn't exist (deleted, private): say so once, keep the feed
   const deepMissing = !!deepId && hasCode(deep.error, "NOT_FOUND", "FORBIDDEN")
@@ -192,7 +190,7 @@ export function ClipsFeed() {
           asideRef.current.querySelector<HTMLElement>("textarea, input")?.focus()
           return
         }
-        setCommentsId(reel.id)
+        commentsSheet.current?.open(reel.id)
       },
       collect: (reel) => {
         if (gate({ action: "save" })) return
@@ -464,52 +462,15 @@ export function ClipsFeed() {
           <Link
             href="/clips/upload"
             aria-label={t({ en: "New clip", km: "ក្លីបថ្មី" })}
-            className="pointer-events-auto absolute right-4 flex size-10 items-center justify-center rounded-full bg-black/30 text-white backdrop-blur-sm"
+            className="pointer-events-auto absolute right-4 flex size-10 items-center justify-center rounded-full bg-black/40 text-white"
           >
             <Plus className="size-5" />
           </Link>
         )}
       </div>
 
-      {/* Comments on phones + tablets */}
-      <Sheet open={!!commentsReel} onOpenChange={(o) => !o && setCommentsId(null)}>
-        <SheetContent
-          side="bottom"
-          className="mx-auto flex h-[78dvh] max-w-[560px] flex-col gap-0 rounded-t-[28px] p-0"
-        >
-          <SheetTitle lang={locale} className="px-6 pt-5 pb-1 text-title-l">
-            {t({ en: "Comments", km: "មតិ" })}
-            {commentsReel ? ` · ${compactNumber(commentsReel.commentCount)}` : ""}
-          </SheetTitle>
-          <SheetDescription className="sr-only">
-            {t({ en: "Comments on this clip", km: "មតិលើក្លីបនេះ" })}
-          </SheetDescription>
-          {commentsReel && deferredCommentsId !== commentsReel.id && (
-            // The sheet paints first; the comments list mounts in a deferred render right after
-            <div className="flex flex-col gap-4 px-6 pt-2" aria-busy="true">
-              {Array.from({ length: 3 }, (_, i) => (
-                <div key={i} className="flex items-center gap-3">
-                  <Skeleton className="size-9 rounded-full" />
-                  <Skeleton className="h-10 flex-1 rounded-[16px]" />
-                </div>
-              ))}
-            </div>
-          )}
-          {commentsReel && deferredCommentsId === commentsReel.id && (
-            <div className="min-h-0 flex-1 animate-fade-in overflow-y-auto px-4 pb-4">
-              <CommentsPanel
-                kind="reel"
-                targetId={commentsReel.id}
-                commentsEnabled={commentsReel.commentsEnabled}
-                ownsContent={commentsReel.isMine}
-                onCountChange={(d) =>
-                  patch(commentsReel.id, (r) => ({ ...r, commentCount: Math.max(0, r.commentCount + d) }))
-                }
-              />
-            </div>
-          )}
-        </SheetContent>
-      </Sheet>
+      {/* Comments on phones + tablets: own state, so opening / closing it doesn't re-render the feed */}
+      <CommentsSheet ref={commentsSheet} items={items} patch={patch} />
 
       {collectFor && (
         <SaveToCollectionDialog
@@ -635,7 +596,7 @@ function ClipAside({
         <h2 lang={locale} className="mb-2 text-title-l">
           {t({ en: "Comments", km: "មតិ" })} · {compactNumber(reel.commentCount)}
         </h2>
-        <div className="max-h-[min(520px,calc(100dvh-420px))] min-h-[240px] overflow-y-auto">
+        <div className="h-[clamp(240px,calc(100dvh-420px),520px)] overflow-y-auto">
           <CommentsPanel
             kind="reel"
             targetId={reel.id}
@@ -694,4 +655,60 @@ function useSettled<T>(value: T, ms: number): T {
     return () => clearTimeout(id)
   }, [value, ms])
   return settled
+}
+
+/** Comments for a clip in a bottom sheet (phones + tablets). The sheet paints first with a skeleton;
+ *  CommentsPanel mounts in a deferred render right after, and unmounts after the close animation. */
+function CommentsSheet({
+  ref,
+  items,
+  patch,
+}: {
+  ref: React.Ref<{ open: (id: string) => void }>
+  items: ReelResponse[]
+  patch: (id: string, fn: (r: ReelResponse) => ReelResponse) => void
+}) {
+  const { t, locale } = useLocale()
+  const [id, setId] = useState<string | null>(null)
+  const [open, setOpen] = useState(false)
+  useImperativeHandle(ref, () => ({
+    open: (next: string) => {
+      setId(next)
+      setOpen(true)
+    },
+  }))
+  const reel = id ? (items.find((r) => r.id === id) ?? null) : null
+  const deferredOpen = useDeferredValue(open)
+  return (
+    <Sheet open={open && !!reel} onOpenChange={setOpen}>
+      <SheetContent side="bottom" className="mx-auto flex h-[78dvh] max-w-[560px] flex-col gap-0 rounded-t-[28px] p-0">
+        <SheetTitle lang={locale} className="px-6 pt-5 pb-1 text-title-l">
+          {t({ en: "Comments", km: "មតិ" })}
+          {reel ? ` · ${compactNumber(reel.commentCount)}` : ""}
+        </SheetTitle>
+        <SheetDescription className="sr-only">{t({ en: "Comments on this clip", km: "មតិលើក្លីបនេះ" })}</SheetDescription>
+        {reel && !deferredOpen && (
+          <div className="flex flex-col gap-4 px-6 pt-2" aria-busy="true">
+            {Array.from({ length: 3 }, (_, i) => (
+              <div key={i} className="flex items-center gap-3">
+                <Skeleton className="size-9 rounded-full" />
+                <Skeleton className="h-10 flex-1 rounded-[16px]" />
+              </div>
+            ))}
+          </div>
+        )}
+        {reel && deferredOpen && (
+          <div className="min-h-0 flex-1 animate-fade-in overflow-y-auto px-4 pb-4">
+            <CommentsPanel
+              kind="reel"
+              targetId={reel.id}
+              commentsEnabled={reel.commentsEnabled}
+              ownsContent={reel.isMine}
+              onCountChange={(d) => patch(reel.id, (r) => ({ ...r, commentCount: Math.max(0, r.commentCount + d) }))}
+            />
+          </div>
+        )}
+      </SheetContent>
+    </Sheet>
+  )
 }

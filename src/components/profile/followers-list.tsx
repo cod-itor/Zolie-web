@@ -17,7 +17,7 @@ import { Search, Users } from "lucide-react"
 
 import { EmptyState, VerifiedBadge } from "@/components/shared/bits"
 import { SegmentedTabs } from "@/components/shared/segmented-tabs"
-import { InlineError, ListFooter, staggerStyle, useFirstLoad } from "@/components/shared/data-states"
+import { InlineError, ListFooter, staggerStyle } from "@/components/shared/data-states"
 import { UserAvatar } from "@/components/shared/user-avatar"
 import { Button } from "@/components/ui/button"
 import { api } from "@/lib/api"
@@ -33,6 +33,7 @@ import { isVerified } from "./account-features"
 import { FollowButton } from "./follow-button"
 import { FollowersCardSkeleton, PeopleRowsSkeleton, PersonRowSkeleton } from "./page-skeletons"
 import { filterPeople, firstName } from "./profile-utils"
+import { useEntrance } from "./use-entrance"
 
 type Tab = "followers" | "following"
 
@@ -121,7 +122,7 @@ function People({ profile, tab, q }: { profile: ProfileResponse; tab: Tab; q: st
       : api.users.following(profile.id, { cursor, limit: 30 }),
   )
   const [leaving, setLeaving] = useState<string[]>([])
-  const firstLoad = useFirstLoad(!list.isLoading && list.items.length > 0)
+  const firstLoad = useEntrance(!list.isLoading && list.items.length > 0, list.items.length > 0)
   const shown = filterPeople(list.items, q)
 
   const patchCount = (field: "followerCount" | "followingCount", d: number) =>

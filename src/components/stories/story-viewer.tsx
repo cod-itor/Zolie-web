@@ -90,6 +90,8 @@ export function StoryViewer({
   const me = useMe()
   const { mutate } = useSWRConfig()
   const { rings } = useStoryRings()
+  /** The 9:16 stage (swipe feedback + person slide-in are transforms on it) */
+  const stageRef = useRef<HTMLElement>(null)
 
   // Highlight mode: one highlight's stories, no ring navigation, no "seen" tracking
   const hlKey = highlightId ? highlightKey(highlightId) : null
@@ -148,11 +150,21 @@ export function StoryViewer({
   }, [router])
 
   const showPerson = useCallback(
-    (r: StoryRingResponse | null, at: number) => {
+    (r: StoryRingResponse | null, at: number, dir: 1 | -1 = at < 0 ? -1 : 1) => {
       if (!r) return close()
       setUsername(r.user.username)
       setPos({ user: r.user.username, i: at })
       window.history.replaceState(null, "", `/stories/${encodeURIComponent(r.user.username)}`)
+      // Next person slides in from the side it came from (transform + opacity, interruptible)
+      const el = stageRef.current
+      if (el && !window.matchMedia("(prefers-reduced-motion: reduce)").matches)
+        el.animate(
+          [
+            { transform: `translate3d(${dir * 48}px,0,0)`, opacity: 0.4 },
+            { transform: "none", opacity: 1 },
+          ],
+          { duration: 260, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" },
+        )
     },
     [close],
   )
@@ -254,18 +266,92 @@ export function StoryViewer({
     return () => window.removeEventListener("keydown", onKey)
   }, [next, prev, close])
 
-  // ── tap / hold on the media ──
+  // ── tap / hold / swipe on the media ──
+  // Tap left third = previous, elsewhere = next; hold = pause; drag sideways = previous / next person;
+  // drag down = close. During a drag only the stage's transform changes (one write per frame).
   const holdTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const didHold = useRef(false)
-  function onPointerDown() {
+  const drag = useRef<{
+    x0: number
+    y0: number
+    dx: number
+    dy: number
+    w: number
+    axis: "x" | "down" | null
+    raf: number
+  } | null>(null)
+  const reduceMotion = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches
+
+  const paint = () => {
+    const d = drag.current
+    const el = stageRef.current
+    if (!d || !el) return
+    d.raf = 0
+    if (d.axis === "x") el.style.transform = `translate3d(${d.dx}px,0,0)`
+    else if (d.axis === "down")
+      el.style.transform = `translate3d(0,${Math.max(0, d.dy)}px,0) scale(${1 - Math.min(0.12, d.dy / 2500)})`
+  }
+  /** Spring the stage back from where the finger left it. */
+  function settle(from: string | null) {
+    const el = stageRef.current
+    if (!el) return
+    el.style.transform = ""
+    if (from && !reduceMotion())
+      el.animate([{ transform: from }, { transform: "none" }], {
+        duration: 220,
+        easing: "cubic-bezier(0.2, 0.8, 0.2, 1)",
+      })
+  }
+
+  function onPointerDown(e: React.PointerEvent<HTMLDivElement>) {
     didHold.current = false
+    e.currentTarget.setPointerCapture(e.pointerId)
+    drag.current = {
+      x0: e.clientX,
+      y0: e.clientY,
+      dx: 0,
+      dy: 0,
+      w: e.currentTarget.getBoundingClientRect().width,
+      axis: null,
+      raf: 0,
+    }
     holdTimer.current = setTimeout(() => {
       didHold.current = true
       setHeld(true)
     }, HOLD_MS)
   }
+  function onPointerMove(e: React.PointerEvent<HTMLDivElement>) {
+    const d = drag.current
+    if (!d) return
+    d.dx = e.clientX - d.x0
+    d.dy = e.clientY - d.y0
+    if (!d.axis && Math.hypot(d.dx, d.dy) > 12) {
+      clearTimeout(holdTimer.current ?? undefined)
+      d.axis = Math.abs(d.dx) > Math.abs(d.dy) ? "x" : d.dy > 0 ? "down" : null
+      if (d.axis) setHeld(true) // pause while dragging
+    }
+    if (d.axis && !d.raf) d.raf = requestAnimationFrame(paint)
+  }
   function onPointerUp(e: React.PointerEvent<HTMLDivElement>) {
     clearTimeout(holdTimer.current ?? undefined)
+    const d = drag.current
+    drag.current = null
+    if (d?.raf) cancelAnimationFrame(d.raf)
+    if (d?.axis === "x") {
+      setHeld(false)
+      const target = Math.abs(d.dx) > d.w * 0.2 ? (d.dx < 0 ? nextRing : prevRing) : null
+      if (target) {
+        if (stageRef.current) stageRef.current.style.transform = ""
+        showPerson(target, 0, d.dx < 0 ? 1 : -1)
+      } else settle(stageRef.current?.style.transform || null)
+      return
+    }
+    if (d?.axis === "down") {
+      if (d.dy > 120) return close()
+      setHeld(false)
+      settle(stageRef.current?.style.transform || null)
+      return
+    }
     if (didHold.current) {
       setHeld(false)
       return
@@ -276,6 +362,10 @@ export function StoryViewer({
   }
   function onPointerCancel() {
     clearTimeout(holdTimer.current ?? undefined)
+    const d = drag.current
+    drag.current = null
+    if (d?.raf) cancelAnimationFrame(d.raf)
+    if (d?.axis) settle(stageRef.current?.style.transform || null)
     setHeld(false)
   }
 
@@ -378,7 +468,11 @@ export function StoryViewer({
       </button>
 
       <div className="flex items-center gap-8 lg:gap-10">
-        <SidePerson ring={prevRing} label={t({ en: "Previous", km: "មុន" })} onClick={() => showPerson(prevRing, 0)} />
+        <SidePerson
+          ring={prevRing}
+          label={t({ en: "Previous", km: "មុន" })}
+          onClick={() => showPerson(prevRing, 0, -1)}
+        />
         <button
           type="button"
           onClick={prev}
@@ -390,6 +484,7 @@ export function StoryViewer({
         </button>
 
         <section
+          ref={stageRef}
           aria-roledescription={t({ en: "story", km: "រឿង" })}
           aria-label={person ? `${person.username} · ${list ? `${index + 1} / ${list.length}` : ""}` : undefined}
           className="relative h-dvh w-screen overflow-hidden bg-black select-none md:aspect-[9/16] md:h-[min(800px,calc(100dvh-80px))] md:w-auto md:rounded-[28px]"
@@ -437,11 +532,11 @@ export function StoryViewer({
           {story && (
             <div
               role="presentation"
-              className="absolute inset-x-0 top-20 bottom-20 touch-manipulation"
+              className="absolute inset-x-0 top-20 bottom-20 touch-none"
               onPointerDown={onPointerDown}
+              onPointerMove={onPointerMove}
               onPointerUp={onPointerUp}
               onPointerCancel={onPointerCancel}
-              onPointerLeave={() => held && onPointerCancel()}
               onContextMenu={(e) => e.preventDefault()}
             />
           )}
@@ -577,7 +672,7 @@ export function StoryViewer({
                 <button
                   type="button"
                   onClick={() => setSheet("viewers")}
-                  className="flex h-11 press items-center gap-2 rounded-full bg-white/15 px-4 text-label-m backdrop-blur-md outline-none focus-visible:shadow-focus"
+                  className="flex h-11 press items-center gap-2 rounded-full bg-black/35 px-4 text-label-m outline-none focus-visible:shadow-focus"
                 >
                   <Eye className="size-5" aria-hidden="true" />
                   {t({
@@ -672,6 +767,20 @@ function StoryMedia({
     else void v.play().catch(() => {})
   }, [paused])
 
+  // Video progress: one transform write per frame while playing (no React state)
+  useEffect(() => {
+    const v = videoRef.current
+    const bar = document.getElementById("story-video-bar")
+    if (!v || !bar || paused) return
+    let raf = 0
+    const tick = () => {
+      if (v.duration > 0) bar.style.transform = `scaleX(${v.currentTime / v.duration})`
+      raf = requestAnimationFrame(tick)
+    }
+    raf = requestAnimationFrame(tick)
+    return () => cancelAnimationFrame(raf)
+  }, [paused, story.id])
+
   if (kind === "image") {
     return (
       <RemoteImage
@@ -697,11 +806,6 @@ function StoryMedia({
         preload="auto"
         onEnded={onEnded}
         onError={onExpired}
-        onTimeUpdate={(e) => {
-          const v = e.currentTarget
-          const bar = document.getElementById(`story-video-bar`)
-          if (bar && v.duration > 0) bar.style.transform = `scaleX(${v.currentTime / v.duration})`
-        }}
         className="absolute inset-0 size-full object-cover"
       />
     )
@@ -832,7 +936,7 @@ function ReplyBar({
         <p
           role="status"
           lang={locale}
-          className="pointer-events-none absolute -top-10 left-1 animate-fade-in rounded-full bg-black/55 px-3 py-1.5 text-label-s backdrop-blur-md"
+          className="pointer-events-none absolute -top-10 left-1 animate-fade-in rounded-full bg-black/65 px-3 py-1.5 text-label-s"
         >
           {t({
             en: `Sent to ${story.author.username} · in Messages`,

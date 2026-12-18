@@ -10,6 +10,7 @@
  */
 import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
 import Link from "next/link"
+import { cn } from "@/lib/utils"
 import { ArrowUp, MapPin, PenSquare, Send, Sparkles, UserPlus } from "lucide-react"
 
 import { EmptyState } from "@/components/shared/bits"
@@ -97,11 +98,13 @@ function storeTab(userId: string, tab: FeedTab) {
 export function HomeFeed({ mode }: { mode: "home" | "public" }) {
   const { t, locale } = useLocale()
   const me = useMaybeMe()
-  // Tabs only when the discovery release answers; until then today's feed is "For you" with no tab bar
+  // Tabs need the discovery release. While that check is still in flight, assume it's there (production) so the
+  // tab bar and the tab's first page start at once: no 56 px jump when it answers, no wasted untabbed request.
+  // Only a backend without discovery drops back to the plain feed with no tab bar.
   const discovery = useDiscovery()
   const stored = useStoredTab(me?.id)
   const tab: FeedTab | null =
-    mode === "home" && discovery.available
+    mode === "home" && (discovery.available || discovery.checking)
       ? (stored ?? ((me?.followingCount ?? 0) < LOW_FOLLOW ? "for_you" : "following"))
       : null
   const key = tab ? ([...keys.feedHome, tab] as const) : mode === "home" ? keys.feedHome : keys.feedPublic
@@ -264,7 +267,15 @@ const FeedItem = memo(function FeedItem({
 }) {
   const onRemoved = useCallback(() => onRemove(post.id), [onRemove, post.id])
   return (
-    <div style={staggerStyle(index, firstLoad)} className={firstLoad ? "animate-enter stagger" : undefined}>
+    // content-visibility: off-screen cards skip layout + paint (long feeds stay smooth); the remembered intrinsic
+    // size keeps the scroll height (and back-navigation restore) stable once a card has rendered
+    <div
+      style={staggerStyle(index, firstLoad)}
+      className={cn(
+        "[contain-intrinsic-size:auto_640px] [content-visibility:auto]",
+        firstLoad && "animate-enter stagger",
+      )}
+    >
       <PostCard post={post} priority={index === 0} onChange={onChange} onRemoved={onRemoved} />
     </div>
   )

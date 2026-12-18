@@ -243,7 +243,8 @@ export function Thread({ id, dock }: { id: string; dock?: DockControls }) {
         el.scrollTop = el.scrollHeight
       }
     } else if (p.oldest && oldest !== p.oldest && newest === p.newest) {
-      el.scrollTop += el.scrollHeight - p.height // older history above: keep the reader's place
+      // Older history above: keep the reader's place (same frame as the insert — no visible jump)
+      el.scrollTop += el.scrollHeight - p.height
     } else if (newest !== p.newest && atBottom.current) {
       el.scrollTop = el.scrollHeight // pinned: the new bubble slides in on its own (transform only)
     } else if (newest !== p.newest && newestRow?.m.senderId === me.id) {
@@ -614,19 +615,21 @@ export function Thread({ id, dock }: { id: string; dock?: DockControls }) {
           >
             <div ref={content}>
               {/* Older history: bubble skeletons above the first message (the scroll anchoring keeps the place) */}
-              <div ref={topRef} className="min-h-6">
-                {list.hasMore && !list.isLoading && (
-                  <div className="pb-3" aria-label={t({ en: "Loading earlier messages", km: "កំពុងផ្ទុកសារមុនៗ" })}>
-                    <ThreadBubblesSkeleton count={3} />
-                  </div>
-                )}
-              </div>
+              {/* Infinite-scroll sentinel: constant height, so nothing above the list ever changes size */}
+              <div ref={topRef} className="h-6" />
               {list.isLoading ? (
                 <ThreadBubblesSkeleton />
               ) : list.error && confirmed.length === 0 ? (
                 <InlineError className="mx-auto max-w-md" error={list.error} onRetry={() => void list.refresh()} />
               ) : (
-                <ol className="mx-auto flex max-w-[760px] flex-col">
+                <ol className="mx-auto flex max-w-[760px] flex-col pb-12">
+                  {/* Older history placeholder lives INSIDE the list: when the page arrives it's replaced
+                      in place and the same-frame scroll correction keeps every bubble still (CLS 0) */}
+                  {list.hasMore && (
+                    <li className="pb-3" aria-label={t({ en: "Loading earlier messages", km: "កំពុងផ្ទុកសារមុនៗ" })}>
+                      <ThreadBubblesSkeleton count={3} />
+                    </li>
+                  )}
                   {rows.length === 0 && c && <ThreadIntro c={c} />}
                   {rows.map((r, i) => {
                     if (r.kind === "unread") {
@@ -689,43 +692,31 @@ export function Thread({ id, dock }: { id: string; dock?: DockControls }) {
                       />
                     )
                   })}
-                  {/* Typing: always mounted, height collapses and dots fade — no jump */}
-                  <li
-                    className="collapsible"
-                    data-collapsed={typing.length === 0}
-                    aria-hidden={typing.length === 0}
-                    aria-label={typing.length ? t({ en: "typing", km: "កំពុងវាយ" }) : undefined}
-                  >
-                    <div className="min-h-0 overflow-hidden">
-                      <div
-                        className={cn(
-                          "mt-3 flex items-end gap-2 transition-opacity duration-standard",
-                          typing.length ? "opacity-100" : "opacity-0",
-                        )}
-                      >
-                        {c && (
-                          <UserAvatar
-                            src={
-                              c.otherUser?.avatarUrl ??
-                              confirmed.find((m) => m.senderId === typing[0])?.sender?.avatarUrl
-                            }
-                            name={
-                              c.otherUser?.displayName ??
-                              confirmed.find((m) => m.senderId === typing[0])?.sender?.displayName
-                            }
-                            alt=""
-                            size={28}
-                          />
-                        )}
-                        <span className="flex h-9 items-center rounded-[18px] rounded-bl-[6px] border border-line bg-bubble-received px-3.5 text-faint">
-                          {typing.length > 0 && <TypingDots />}
-                        </span>
-                      </div>
-                    </div>
-                  </li>
                 </ol>
               )}
             </div>
+          </div>
+          {/* Typing: an overlay over the reserved space at the end of the list — slides + fades
+              (transform / opacity only), never changes the list's height */}
+          <div
+            aria-hidden={typing.length === 0}
+            aria-label={typing.length ? t({ en: "typing", km: "កំពុងវាយ" }) : undefined}
+            className={cn(
+              "pointer-events-none absolute bottom-3 left-3 flex items-end gap-2 transition-[opacity,transform] duration-standard ease-[cubic-bezier(0.2,0,0,1)] md:left-6",
+              typing.length ? "translate-y-0 opacity-100" : "translate-y-2 opacity-0",
+            )}
+          >
+            {c && typing.length > 0 && (
+              <UserAvatar
+                src={c.otherUser?.avatarUrl ?? confirmed.find((m) => m.senderId === typing[0])?.sender?.avatarUrl}
+                name={c.otherUser?.displayName ?? confirmed.find((m) => m.senderId === typing[0])?.sender?.displayName}
+                alt=""
+                size={28}
+              />
+            )}
+            <span className="flex h-9 items-center rounded-[18px] rounded-bl-[6px] border border-line bg-bubble-received px-3.5 text-faint">
+              {typing.length > 0 && <TypingDots />}
+            </span>
           </div>
           {(unseen > 0 || farUp) && (
             <button

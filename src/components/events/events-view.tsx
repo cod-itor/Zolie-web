@@ -5,7 +5,7 @@
  * (places from GET /places/popular), cursor paging with infinite scroll, first-load stagger,
  * optimistic RSVPs written straight into the loaded pages.
  */
-import { useCallback, useDeferredValue, useEffect, useRef, useState } from "react"
+import { memo, useCallback, useDeferredValue, useEffect, useRef, useState } from "react"
 import Link from "next/link"
 import { CalendarDays, CalendarSearch, Check, ChevronDown, MapPin, Plus } from "lucide-react"
 
@@ -25,7 +25,7 @@ import { keys } from "@/lib/api/keys"
 import { getNow } from "@/lib/format"
 import { useLocale } from "@/lib/i18n/locale"
 import { cn } from "@/lib/utils"
-import type { EventCategory, EventResponse } from "@/types/api"
+import type { EventCategory, EventResponse, PlaceResponse } from "@/types/api"
 
 import { EventCard } from "./event-card"
 import { EventsGridSkeleton } from "./page-skeletons"
@@ -33,7 +33,7 @@ import { useEventsLive } from "./use-events-live"
 import { CATEGORIES, WHEN, eventDate, eventsListKey, placeName, whenRange, type When } from "./event-utils"
 
 export function EventsView() {
-  const { t, locale } = useLocale()
+  const { t } = useLocale()
   const [when, setWhen] = useState<When>("upcoming")
   const [category, setCategory] = useState<EventCategory | null>(null)
   const [placeId, setPlaceId] = useState<string | null>(null)
@@ -73,7 +73,6 @@ export function EventsView() {
     (e: EventResponse) => listRef.current.update((items) => items.map((x) => (x.id === e.id ? e : x))),
     [],
   )
-  const place = places.data?.find((p) => p.id === placeId)
   const filtered = when !== "upcoming" || !!category || !!placeId
   // Filters only when there’s something to filter (or a filter is already on)
   const showFilters = filtered || list.isLoading || list.items.length > 0
@@ -82,98 +81,17 @@ export function EventsView() {
 
   return (
     <>
-      <div className="flex flex-wrap items-start gap-3">
-        <div className="mr-auto">
-          <h1 lang={locale} className="hidden text-h1 md:block">
-            {t({ en: "What’s on", km: "មានអ្វីកើតឡើង" })}
-          </h1>
-          <p lang={locale} className="text-body-s text-muted-foreground">
-            {t({ en: "Festivals, food and music around Cambodia", km: "ពិធីបុណ្យ អាហារ និងតន្ត្រីនៅជុំវិញកម្ពុជា" })}
-          </p>
-        </div>
-        {!nothingOn && (
-          <Button asChild className="press" lang={locale}>
-            <Link href="/events/new">
-              <Plus /> {t({ en: "Host an event", km: "រៀបចំព្រឹត្តិការណ៍" })}
-            </Link>
-          </Button>
-        )}
-      </div>
-
-      {showFilters && (
-        <div className="mt-5 flex flex-wrap items-center gap-2">
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button variant="outline" className="h-11 press md:h-10" lang={locale}>
-                <MapPin /> {place ? placeName(place, locale) : t({ en: "All of Cambodia", km: "ទូទាំងកម្ពុជា" })}
-                <ChevronDown />
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
-              <DropdownMenuRadioGroup
-                value={placeId ?? "all"}
-                onValueChange={(v) => setPlaceId(v === "all" ? null : v)}
-              >
-                <DropdownMenuRadioItem value="all" lang={locale}>
-                  {t({ en: "All of Cambodia", km: "ទូទាំងកម្ពុជា" })}
-                </DropdownMenuRadioItem>
-                {places.data?.map((p) => (
-                  <DropdownMenuRadioItem key={p.id} value={p.id} lang={locale}>
-                    {placeName(p, locale)}
-                  </DropdownMenuRadioItem>
-                ))}
-              </DropdownMenuRadioGroup>
-            </DropdownMenuContent>
-          </DropdownMenu>
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button variant="outline" className="h-11 press md:h-10" lang={locale}>
-                <CalendarDays /> {t(WHEN.find((w) => w.id === when)!.label)}
-                <ChevronDown />
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="start">
-              <DropdownMenuRadioGroup value={when} onValueChange={(v) => setWhen(v as When)}>
-                {WHEN.map((w) => (
-                  <DropdownMenuRadioItem key={w.id} value={w.id} lang={locale}>
-                    {t(w.label)}
-                  </DropdownMenuRadioItem>
-                ))}
-              </DropdownMenuRadioGroup>
-            </DropdownMenuContent>
-          </DropdownMenu>
-        </div>
-      )}
-      {showFilters && (
-        <div
-          role="radiogroup"
-          aria-label={t({ en: "Category", km: "ប្រភេទ" })}
-          className="-mx-4 mt-3 scrollbar-none flex scroll-px-4 gap-2 overflow-x-auto [mask-image:linear-gradient(to_right,black_calc(100%-56px),transparent)] px-4"
-        >
-          {CATEGORIES.map((c) => {
-            const on = category === c.id
-            return (
-              <button
-                key={c.id}
-                type="button"
-                role="radio"
-                lang={locale}
-                aria-checked={on}
-                onClick={() => setCategory(on ? null : c.id)}
-                className={cn(
-                  "flex h-11 shrink-0 press items-center gap-2 rounded-full border px-4 text-label-m transition-colors duration-micro outline-none focus-visible:shadow-focus md:h-9",
-                  on
-                    ? "border-primary/50 bg-brand-soft text-on-soft"
-                    : "border-line-default bg-surface hover:bg-subtle",
-                )}
-              >
-                <span aria-hidden="true">{c.emoji}</span> {t(c.label)}
-                {on && <Check className="size-4 animate-pop" />}
-              </button>
-            )
-          })}
-        </div>
-      )}
+      <EventsFilters
+        when={when}
+        category={category}
+        placeId={placeId}
+        onWhen={setWhen}
+        onCategory={setCategory}
+        onPlace={setPlaceId}
+        places={places.data}
+        showFilters={showFilters}
+        nothingOn={nothingOn}
+      />
 
       {list.isLoading && list.items.length === 0 ? (
         <EventsGridSkeleton />
@@ -250,6 +168,131 @@ export function EventsView() {
     </>
   )
 }
+
+/**
+ * Header + filters, memoized: list updates (RSVPs, pages, polling) never re-render the dropdowns and chips,
+ * and a chip tap re-renders only this row (the list follows via useDeferredValue).
+ */
+const EventsFilters = memo(function EventsFilters({
+  when,
+  category,
+  placeId,
+  onWhen: setWhen,
+  onCategory: setCategory,
+  onPlace: setPlaceId,
+  places,
+  showFilters,
+  nothingOn,
+}: {
+  when: When
+  category: EventCategory | null
+  placeId: string | null
+  onWhen: (w: When) => void
+  onCategory: (c: EventCategory | null) => void
+  onPlace: (p: string | null) => void
+  places: PlaceResponse[] | undefined
+  showFilters: boolean
+  nothingOn: boolean
+}) {
+  const { t, locale } = useLocale()
+  const place = places?.find((p) => p.id === placeId)
+  return (
+    <>
+      <div className="flex flex-wrap items-start gap-3">
+        <div className="mr-auto">
+          <h1 lang={locale} className="hidden text-h1 md:block">
+            {t({ en: "What’s on", km: "មានអ្វីកើតឡើង" })}
+          </h1>
+          <p lang={locale} className="text-body-s text-muted-foreground">
+            {t({ en: "Festivals, food and music around Cambodia", km: "ពិធីបុណ្យ អាហារ និងតន្ត្រីនៅជុំវិញកម្ពុជា" })}
+          </p>
+        </div>
+        {!nothingOn && (
+          <Button asChild className="press" lang={locale}>
+            <Link href="/events/new">
+              <Plus /> {t({ en: "Host an event", km: "រៀបចំព្រឹត្តិការណ៍" })}
+            </Link>
+          </Button>
+        )}
+      </div>
+
+      {showFilters && (
+        <div className="mt-5 flex flex-wrap items-center gap-2">
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button variant="outline" className="h-11 press md:h-10" lang={locale}>
+                <MapPin /> {place ? placeName(place, locale) : t({ en: "All of Cambodia", km: "ទូទាំងកម្ពុជា" })}
+                <ChevronDown />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              <DropdownMenuRadioGroup
+                value={placeId ?? "all"}
+                onValueChange={(v) => setPlaceId(v === "all" ? null : v)}
+              >
+                <DropdownMenuRadioItem value="all" lang={locale}>
+                  {t({ en: "All of Cambodia", km: "ទូទាំងកម្ពុជា" })}
+                </DropdownMenuRadioItem>
+                {places?.map((p) => (
+                  <DropdownMenuRadioItem key={p.id} value={p.id} lang={locale}>
+                    {placeName(p, locale)}
+                  </DropdownMenuRadioItem>
+                ))}
+              </DropdownMenuRadioGroup>
+            </DropdownMenuContent>
+          </DropdownMenu>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button variant="outline" className="h-11 press md:h-10" lang={locale}>
+                <CalendarDays /> {t(WHEN.find((w) => w.id === when)!.label)}
+                <ChevronDown />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="start">
+              <DropdownMenuRadioGroup value={when} onValueChange={(v) => setWhen(v as When)}>
+                {WHEN.map((w) => (
+                  <DropdownMenuRadioItem key={w.id} value={w.id} lang={locale}>
+                    {t(w.label)}
+                  </DropdownMenuRadioItem>
+                ))}
+              </DropdownMenuRadioGroup>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </div>
+      )}
+      {showFilters && (
+        <div
+          role="radiogroup"
+          aria-label={t({ en: "Category", km: "ប្រភេទ" })}
+          className="-mx-4 mt-3 scrollbar-none flex scroll-px-4 gap-2 overflow-x-auto [mask-image:linear-gradient(to_right,black_calc(100%-56px),transparent)] px-4"
+        >
+          {CATEGORIES.map((c) => {
+            const on = category === c.id
+            return (
+              <button
+                key={c.id}
+                type="button"
+                role="radio"
+                lang={locale}
+                aria-checked={on}
+                onClick={() => setCategory(on ? null : c.id)}
+                className={cn(
+                  "flex h-11 shrink-0 press items-center gap-2 rounded-full border px-4 text-label-m transition-colors duration-micro outline-none focus-visible:shadow-focus md:h-9",
+                  on
+                    ? "border-primary/50 bg-brand-soft text-on-soft"
+                    : "border-line-default bg-surface hover:bg-subtle",
+                )}
+              >
+                <span aria-hidden="true">{c.emoji}</span> {t(c.label)}
+                {on && <Check className="size-4 animate-pop" />}
+              </button>
+            )
+          })}
+        </div>
+      )}
+    </>
+  )
+})
 
 /** Right rail on /events: my RSVPs among upcoming events + a hosting call to action. */
 export function EventsRail() {

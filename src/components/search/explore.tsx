@@ -409,7 +409,7 @@ function PostMosaicTile({
           />
         )}
         {(post.type === "carousel" || post.type === "video") && (
-          <span className="absolute top-1.5 right-1.5 flex size-6 items-center justify-center rounded-full bg-black/55 text-white backdrop-blur-sm">
+          <span className="absolute top-1.5 right-1.5 flex size-6 items-center justify-center rounded-full bg-black/65 text-white">
             {post.type === "carousel" ? <Images className="size-3" /> : <Play className="size-3 fill-current" />}
           </span>
         )}

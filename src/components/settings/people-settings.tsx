@@ -13,7 +13,7 @@ import { Ban, Search, Star } from "lucide-react"
 import { warmProfile } from "@/components/profile/followers-list"
 import { accountKeys, filterPeople, firstName } from "@/components/profile/profile-utils"
 import { EmptyState } from "@/components/shared/bits"
-import { InlineError, ListFooter, staggerStyle, useFirstLoad } from "@/components/shared/data-states"
+import { InlineError, ListFooter, staggerStyle } from "@/components/shared/data-states"
 import { UserAvatar } from "@/components/shared/user-avatar"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -28,6 +28,7 @@ import type { UserSummaryResponse } from "@/types/api"
 
 import { SettingsCard, SettingsPage } from "./settings-ui"
 import { PersonRowSkeleton } from "@/components/profile/page-skeletons"
+import { useEntrance } from "@/components/profile/use-entrance"
 
 function PersonRow({
   u,
@@ -108,7 +109,7 @@ export function BlockedAccounts() {
   const { t } = useLocale()
   const { mutate } = useSWRConfig()
   const list = useCursorList(accountKeys.blocks, (cursor) => api.me.blocks({ cursor, limit: 30 }))
-  const firstLoad = useFirstLoad(!list.isLoading && list.items.length > 0)
+  const firstLoad = useEntrance(!list.isLoading && list.items.length > 0, list.items.length > 0)
   const { leaving, remove } = useRemover(list)
 
   return (
@@ -176,7 +177,7 @@ export function CloseFriends() {
   const { t, locale } = useLocale()
   const me = useMe()
   const list = useCursorList(accountKeys.closeFriends, (cursor) => api.me.closeFriends({ cursor, limit: 50 }))
-  const firstLoad = useFirstLoad(!list.isLoading && list.items.length > 0)
+  const firstLoad = useEntrance(!list.isLoading && list.items.length > 0, list.items.length > 0)
   const { leaving, remove } = useRemover(list)
   const [q, setQ] = useState("")
   const query = useDeferredValue(q.trim())
