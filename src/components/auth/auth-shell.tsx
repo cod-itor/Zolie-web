@@ -102,7 +102,7 @@ export function AuthShell({
         <main className="flex flex-1 items-start justify-center gap-7 px-0 pb-6 lg:items-center lg:px-9">
           <div
             className={cn(
-              "relative z-10 -mt-6 w-full rounded-t-[28px] bg-background px-5 pt-7 pb-6 sm:mx-auto sm:mt-6 sm:max-w-[480px] sm:rounded-[32px] sm:border sm:border-line sm:bg-surface sm:p-10 sm:shadow-lg lg:mt-0",
+              "relative z-10 -mt-6 w-full rounded-t-[28px] bg-background px-5 pt-7 pb-6 sm:mx-auto sm:mt-6 sm:max-w-[480px] sm:rounded-[32px] sm:border sm:border-line sm:bg-surface sm:p-10 sm:shadow-lg lg:mt-0 [@media(max-height:700px)]:pt-5",
               a.cardIn,
             )}
           >
@@ -381,7 +381,8 @@ function MobileBrandHeader({ compact = false }: { compact?: boolean }) {
     <div
       ref={ref}
       className={cn(
-        "relative isolate overflow-hidden bg-[linear-gradient(160deg,#1c0a45_0%,#4c1d95_55%,#be185d_100%)] px-5 pt-4 pb-12 text-white lg:hidden",
+        // Phones: capped at ~190 px visible so the form's main button stays above the fold (667–844 px screens)
+        "relative isolate overflow-hidden bg-[linear-gradient(160deg,#1c0a45_0%,#4c1d95_55%,#be185d_100%)] px-5 pt-4 pb-10 text-white lg:hidden",
         a.panel,
       )}
     >
@@ -393,7 +394,10 @@ function MobileBrandHeader({ compact = false }: { compact?: boolean }) {
         <Logo href="/" markClassName="size-8" wordmarkClassName="text-[24px] text-white" />
         <MobileLang />
       </div>
-      <div aria-hidden="true" className="relative mt-4 flex h-[150px] justify-center">
+      <div
+        aria-hidden="true"
+        className="relative mt-3 flex h-[80px] justify-center [@media(max-height:700px)]:h-[64px]"
+      >
         {imgs.map((img, i) => (
           <div
             key={img}
@@ -402,27 +406,27 @@ function MobileBrandHeader({ compact = false }: { compact?: boolean }) {
           >
             <span
               className={cn(
-                "relative block h-[136px] w-[100px] overflow-hidden rounded-[18px] border-[3px] border-white shadow-lg",
+                "relative block h-[74px] w-[56px] overflow-hidden rounded-[12px] border-2 border-white shadow-lg [@media(max-height:700px)]:h-[58px] [@media(max-height:700px)]:w-[44px]",
                 ["-rotate-6", "mt-2 rotate-3", "-rotate-2", "mt-1 rotate-6"][i],
               )}
             >
-              <Image src={photo(img)} alt="" fill sizes="100px" className="object-cover" />
+              <Image src={photo(img)} alt="" fill sizes="56px" className="object-cover" />
             </span>
           </div>
         ))}
-        <span className="absolute bottom-0 left-2 flex rounded-full bg-white px-2.5 py-1 text-[16px] shadow-md">
+        <span className="absolute bottom-0 left-2 flex rounded-full bg-white px-2 py-0.5 text-[13px] shadow-md">
           {REACTIONS.slice(0, 5).map((r, i) => (
             <span key={r} className={a.emoji} style={css({ "--i": i })}>
               {r}
             </span>
           ))}
         </span>
-        <span className="absolute right-2 bottom-1 flex items-center gap-1 rounded-full bg-[linear-gradient(90deg,#f43f6e,#a855f7)] px-3 py-1.5 text-label-s shadow-md">
+        <span className="absolute right-2 bottom-0 flex items-center gap-1 rounded-full bg-[linear-gradient(90deg,#f43f6e,#a855f7)] px-2.5 py-1 text-label-s shadow-md">
           <Sparkles className="size-3.5" />
           <span lang={locale}>{t({ en: "It’s a match", km: "ត្រូវគ្នាហើយ" })}</span>
         </span>
       </div>
-      <p className="mt-4 text-title-m">
+      <p className="mt-2.5 text-title-s [@media(max-height:740px)]:hidden">
         <span lang="km" className="font-khmer">
           សួស្តី
         </span>{" "}
@@ -522,7 +526,7 @@ export function StepBar({ step, total = 5, label }: { step: number; total?: numb
   const { t, locale } = useLocale()
   const text = typeof label === "string" ? label : t(label)
   return (
-    <div className="mb-5">
+    <div className="mb-5 [@media(max-height:700px)]:mb-3">
       <div
         className="flex gap-1.5"
         role="progressbar"

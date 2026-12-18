@@ -60,6 +60,7 @@ import { DEFAULT_REACTION, REACTIONS } from "@/lib/reactions"
 import type { PostResponse, ReactionEmoji } from "@/types/api"
 
 import { EditPostDialog } from "./edit-post-dialog"
+import { forgetNewPost } from "./feed-cache"
 import { LikersDialog } from "./likers-dialog"
 import { PollView } from "./poll"
 import { AudioPlayer, Carousel, PostVideo, SinglePhoto, SoundChip, TextPostCard } from "./post-media"
@@ -270,6 +271,7 @@ export const PostCard = memo(function PostCard({
   }
 
   function removed() {
+    forgetNewPost(p.id)
     setRemoving(true)
     void mutate(keys.post(p.id), undefined, { revalidate: false })
     setTimeout(() => onRemoved?.(), COLLAPSE_MS)

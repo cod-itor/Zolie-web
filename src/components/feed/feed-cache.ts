@@ -5,7 +5,7 @@
  * the top of the home feed after it was created. SWR's filter-mutate skips infinite keys, so this
  * addresses them by their serialized key (`useCursorList` asks for `[...base, "page", null]` first).
  */
-import { useCallback, useEffect, useMemo, useState } from "react"
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react"
 import { useSWRConfig } from "swr"
 import { unstable_serialize } from "swr/infinite"
 
@@ -26,11 +26,60 @@ export function prependToPages<T extends { id: string }>(pages: CursorPage<T>[] 
 }
 
 /** Returns a function that adds a just-created post to the home feed and the author's profile grid. */
+// ── My new posts ───────────────────────────────────────────────────
+// The server's ranked feed may not list a just-created post on top (or at all) for a while, and any
+// revalidation (remount on /home, focus) would replace the prepended copy. So posts I created this session
+// are kept here and Home merges them on top until the server's list contains them.
+
+const FRESH_MS = 30 * 60_000
+let myNewPosts: PostResponse[] = []
+const newPostListeners = new Set<() => void>()
+const emitNewPosts = () => newPostListeners.forEach((l) => l())
+
+export function rememberNewPost(post: PostResponse) {
+  myNewPosts = [post, ...myNewPosts.filter((p) => p.id !== post.id)].slice(0, 20)
+  emitNewPosts()
+}
+
+export function forgetNewPost(id: string) {
+  if (!myNewPosts.some((p) => p.id === id)) return
+  myNewPosts = myNewPosts.filter((p) => p.id !== id)
+  emitNewPosts()
+}
+
+const EMPTY: PostResponse[] = []
+/** My posts created this session (newest first). */
+export function useMyNewPosts(): PostResponse[] {
+  return useSyncExternalStore(
+    (cb) => {
+      newPostListeners.add(cb)
+      return () => newPostListeners.delete(cb)
+    },
+    () => myNewPosts,
+    () => EMPTY,
+  )
+}
+
+/**
+ * Pure: my posts from the last 30 minutes go on top (whether the server's list is missing them or ranked
+ * them lower); everything else keeps the server's order. Older ones are left to the server's ranking.
+ */
+export function mergeMyNewPosts(items: PostResponse[], mine: PostResponse[], now = Date.now()): PostResponse[] {
+  if (mine.length === 0) return items
+  const fresh = mine.filter((p) => now - new Date(p.createdAt).getTime() < FRESH_MS)
+  if (fresh.length === 0) return items
+  const ids = new Set(fresh.map((p) => p.id))
+  // Prefer the server's copy (newer counts) when it has the post
+  const byId = new Map(items.filter((p) => ids.has(p.id)).map((p) => [p.id, p]))
+  return [...fresh.map((p) => byId.get(p.id) ?? p), ...items.filter((p) => !ids.has(p.id))]
+}
+
 export function useInsertNewPost() {
   const { mutate } = useSWRConfig()
   const { refreshMe } = useSession()
   return useCallback(
     (post: PostResponse) => {
+      rememberNewPost(post)
       const add = (pages?: CursorPage<PostResponse>[]) => prependToPages(pages, post)
       void mutate(listKey(keys.feedHome), add, { revalidate: false })
       // With feed tabs: your own post shows at the top of both
@@ -101,7 +150,10 @@ export function usePostCache() {
     }
     return {
       patch: (id: string, fn: (p: PostResponse) => PostResponse) => each(id, fn),
-      remove: (id: string) => each(id, () => null),
+      remove: (id: string) => {
+        forgetNewPost(id)
+        each(id, () => null)
+      },
     }
   }, [cache, mutate])
 }

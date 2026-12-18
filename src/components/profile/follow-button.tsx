@@ -20,6 +20,7 @@ import { useAuthGate } from "@/components/guest/auth-gate"
 import { Button } from "@/components/ui/button"
 import { api } from "@/lib/api"
 import { optimistic } from "@/lib/api/optimistic"
+import { useSession } from "@/lib/auth/session"
 import { useLocale } from "@/lib/i18n/locale"
 import { cn } from "@/lib/utils"
 import type { FollowStatus, ProfileResponse } from "@/types/api"
@@ -71,6 +72,7 @@ export function FollowButton({
   const { t, locale } = useLocale()
   const gate = useAuthGate()
   const { mutate } = useSWRConfig()
+  const { refreshMe } = useSession()
   const [state, setState] = useState<FollowStatus>(status)
   const busy = useRef(false)
 
@@ -116,6 +118,8 @@ export function FollowButton({
         setState(res.followStatus)
         patchProfiles(res.followStatus)
         onChange?.(res.followStatus)
+        // followingCount moved on: anything reading /me (Home's Welcome card) updates, wherever the follow happened
+        void refreshMe()
         if (res.followStatus === "requested" && before === "none") {
           toast(t({ en: `Follow request sent to ${name}`, km: `បានផ្ញើសំណើតាមដានទៅ ${name}` }))
         }

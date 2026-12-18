@@ -594,6 +594,13 @@
     font-family: var(--font-khmer);
     line-height: 1.75;
   }
+  /* Headings wrap into even lines — no lone last word (Khmer has no spaces, so a long title otherwise
+     breaks right before its final syllable group, e.g. "…ចូល / ចិត្ត") */
+  h1,
+  h2,
+  h3 {
+    text-wrap: balance;
+  }
   ::selection {
     background: color-mix(in oklch, var(--zo-brand-primary) 25%, transparent);
   }

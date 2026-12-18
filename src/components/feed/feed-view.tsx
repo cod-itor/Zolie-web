@@ -25,7 +25,7 @@ import { useLiveEvents, useRealtime } from "@/lib/realtime/realtime"
 import type { FeedTab, PostResponse } from "@/types/api"
 
 import { PostCard } from "./post-card"
-import { useDiscovery, usePostCache } from "./feed-cache"
+import { forgetNewPost, mergeMyNewPosts, useDiscovery, useMyNewPosts, usePostCache } from "./feed-cache"
 import { LOW_FOLLOW, SuggestedRow } from "./first-run"
 import { newHeadIds, replaceById } from "./post-utils"
 import { PostCardSkeleton, PostCardSkeletonItem } from "./skeletons"
@@ -112,11 +112,15 @@ export function HomeFeed({ mode }: { mode: "home" | "public" }) {
   const firstLoad = useFirstLoad(!list.isLoading && list.items.length > 0)
   useFeedScrollRestore(mode, !list.isLoading && list.items.length > 0)
 
+  // My just-created posts stay on top until the server's list has them (any tab but Nearby, any width)
+  const myNewPosts = useMyNewPosts()
+  const [mountedAt] = useState(() => Date.now())
   // Posts can appear twice when paging overlaps a new post; render each once
   const posts = useMemo(() => {
+    const merged = mode === "home" && tab !== "nearby" ? mergeMyNewPosts(list.items, myNewPosts, mountedAt) : list.items
     const seen = new Set<string>()
-    return list.items.filter((p) => (seen.has(p.id) ? false : (seen.add(p.id), true)))
-  }, [list.items])
+    return merged.filter((p) => (seen.has(p.id) ? false : (seen.add(p.id), true)))
+  }, [list.items, myNewPosts, mode, tab, mountedAt])
 
   // Stable handlers, so one changed post re-renders only its own card
   const updateRef = useRef(list.update)
@@ -124,7 +128,10 @@ export function HomeFeed({ mode }: { mode: "home" | "public" }) {
     updateRef.current = list.update
   })
   const onChange = useCallback((next: PostResponse) => updateRef.current((items) => replaceById(items, next)), [])
-  const onRemove = useCallback((id: string) => updateRef.current((items) => items.filter((x) => x.id !== id)), [])
+  const onRemove = useCallback((id: string) => {
+    forgetNewPost(id)
+    updateRef.current((items) => items.filter((x) => x.id !== id))
+  }, [])
 
   // Live: new posts are fetched once and wait behind the pill; removed posts leave every cached list
   const live = useLiveEvents()

@@ -8,7 +8,7 @@ import { InlineError, ListFooter } from "@/components/shared/data-states"
 import { UserAvatar } from "@/components/shared/user-avatar"
 import { PeopleRowsSkeleton } from "./page-skeletons"
 import { api } from "@/lib/api"
-import { useCursorList } from "@/lib/api/hooks"
+import { useApi, useCursorList } from "@/lib/api/hooks"
 import { keys } from "@/lib/api/keys"
 import { useMaybeMe } from "@/lib/auth/session"
 import { useLocale } from "@/lib/i18n/locale"
@@ -164,9 +164,19 @@ export function SuggestedPeople({
     )
     .slice(0, 8)
   const follows = following.items.filter((u) => !seen.has(u.id) && (seen.add(u.id), true))
+  // Newcomers have neither: fall back to suggested people (same key as the rail → one request)
+  const short = !inbox.isLoading && !following.isLoading && recent.length + follows.length < 6
+  const suggested = useApi(me && short ? ["users-suggested", 12] : null, () => api.users.suggested(12), {
+    revalidateOnFocus: false,
+    shouldRetryOnError: false,
+  })
+  const suggestions = (suggested.data?.items ?? [])
+    .map((s) => s.user)
+    .filter((u) => u.id !== me?.id && !seen.has(u.id) && (seen.add(u.id), true))
+    .slice(0, 8)
 
-  if (inbox.isLoading || following.isLoading) return <PeopleRowsSkeleton />
-  if (recent.length === 0 && follows.length === 0) {
+  if (inbox.isLoading || following.isLoading || (short && suggested.isLoading)) return <PeopleRowsSkeleton />
+  if (recent.length === 0 && follows.length === 0 && suggestions.length === 0) {
     return (
       <p className="px-2 py-8 text-center text-body-s text-faint">
         {t({ en: "Type a name or username.", km: "វាយឈ្មោះ ឬឈ្មោះអ្នកប្រើ។" })}
@@ -206,6 +216,7 @@ export function SuggestedPeople({
       {section(t({ en: "Recent chats", km: "ការជជែកថ្មីៗ" }), recent)}
       {section(t({ en: "People you follow", km: "មនុស្សដែលអ្នកតាមដាន" }), follows)}
       {following.hasMore && <ListFooter list={following} skeleton={<PeopleRowsSkeleton count={1} />} />}
+      {section(t({ en: "Suggested", km: "ណែនាំ" }), suggestions)}
     </div>
   )
 }

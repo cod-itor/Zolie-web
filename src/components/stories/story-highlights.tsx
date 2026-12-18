@@ -31,6 +31,7 @@ import { storyBackground } from "./story-utils"
 
 export const highlightsKey = (userId: string) => ["highlights", userId] as const
 export const highlightKey = (id: string) => ["highlight", id] as const
+const archiveProbeKey = (userId: string) => ["story-archive-probe", userId] as const
 const TITLE_MAX = 40
 
 /** Highlights are live on the API (V10). Kept as a hook so the UI can be gated again if needed. */
@@ -42,16 +43,23 @@ export function StoryHighlightsRow({ userId, isMe }: { userId: string; isMe: boo
   const { t, locale } = useLocale()
   const available = useHighlightsAvailable()
   const res = useApi(available ? highlightsKey(userId) : null, () => api.highlights.byUser(userId))
+  // Owner: "New" only once I have a story to put in it — live (same cache as the viewer) or archived
+  // (the archive lists expired stories only; one item is enough to know)
+  const live = useApi(available && isMe ? keys.userStories(userId) : null, () => api.users.stories(userId))
+  const archived = useApi(available && isMe ? archiveProbeKey(userId) : null, () => api.stories.archive({ limit: 1 }))
   const [creating, setCreating] = useState(false)
   const items = res.data ?? []
-  if (!available || res.error || (!isMe && items.length === 0) || (!res.data && !isMe)) return null
+  const hasStory = (live.data?.length ?? 0) > 0 || (archived.data?.items.length ?? 0) > 0
+  const showNew = isMe && hasStory
+  // Nothing (no row, no gap) until there is something to show: a highlight, or "New" for the owner
+  if (!available || !res.data || (items.length === 0 && !showNew)) return null
   return (
     <nav
       aria-label={t({ en: "Highlights", km: "រឿងលេចធ្លោ" })}
       className="-mx-4 mt-4 scrollbar-none overflow-x-auto px-4"
     >
       <ul className="flex gap-3">
-        {isMe && (
+        {showNew && (
           <li>
             <button
               type="button"
@@ -67,15 +75,6 @@ export function StoryHighlightsRow({ userId, isMe }: { userId: string; isMe: boo
             </button>
           </li>
         )}
-        {!res.data &&
-          Array.from({ length: 3 }, (_, i) => (
-            <li key={i} className="flex w-[72px] flex-col items-center gap-1.5" aria-hidden="true">
-              <Skeleton className="size-16 rounded-full" />
-              <span className="flex h-4 items-center">
-                <Skeleton className="h-3 w-12 rounded-full" />
-              </span>
-            </li>
-          ))}
         {items.map((h) => (
           <li key={h.id} className="animate-scale-in">
             <HighlightBubble h={h} />

@@ -202,7 +202,7 @@ export function WelcomeCard() {
 
 /** "Suggested for you" — horizontal cards with Follow buttons. Renders nothing on error or when empty. */
 export function SuggestedRow({ always = false }: { always?: boolean } = {}) {
-  const { me, refreshMe } = useSession()
+  const { me } = useSession()
   const { t, locale } = useLocale()
   const res = useApi(me ? ["users-suggested", 12] : null, () => api.users.suggested(12), {
     revalidateOnFocus: false,
@@ -271,8 +271,6 @@ export function SuggestedRow({ always = false }: { always?: boolean } = {}) {
                     className="w-full"
                     onChange={(st) => {
                       setStatus((m) => ({ ...m, [u.id]: st }))
-                      // Ticks "Follow 3 people" in the Welcome card from the server's count
-                      void refreshMe()
                     }}
                   />
                 </li>

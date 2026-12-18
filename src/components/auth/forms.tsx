@@ -74,7 +74,7 @@ import { hasSuggestedFollows } from "./suggested-follows"
 export function Heading({ title, sub }: { title: string; km?: string; sub: string }) {
   const { locale } = useLocale()
   return (
-    <div className="mb-6">
+    <div className="mb-6 [@media(max-height:700px)]:mb-4">
       <h1
         lang={locale}
         className={cn(

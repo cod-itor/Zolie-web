@@ -85,6 +85,15 @@ export function useNoChats() {
   )
 }
 
+/**
+ * Pending message requests (first page of folder=requests, shared cache). GET /conversations/unread-count
+ * only counts the inbox, so the nav badge can add this (or show a dot when count > 0).
+ */
+export function usePendingRequests() {
+  const list = useCursorList(keys.conversations("requests"), folderFetcher("requests"))
+  return { count: list.items.length, more: list.hasMore, first: list.items[0] ?? null }
+}
+
 export function ConversationList({ activeId }: { activeId?: string }) {
   const noChats = useNoChats()
   const { t } = useLocale()
@@ -196,7 +205,12 @@ export function ConversationList({ activeId }: { activeId?: string }) {
         ) : list.error && list.items.length === 0 ? (
           <InlineError className="mx-2 mt-2" compact error={list.error} onRetry={() => void list.refresh()} />
         ) : items.length === 0 ? (
-          <EmptyFolder folder={shown} searching={!!query} onNew={() => setNewChat(true)} />
+          shown === "inbox" && !query && requests.items.length > 0 ? (
+            // Requests stay private (not auto-accepted), but an empty inbox points at them
+            <RequestsNudge people={requests.items} more={requests.hasMore} />
+          ) : (
+            <EmptyFolder folder={shown} searching={!!query} onNew={() => setNewChat(true)} />
+          )
         ) : (
           <ul aria-label={t({ en: "Conversations", km: "ការជជែក" })} className="relative">
             {items.map((c, i) => (
@@ -468,5 +482,35 @@ function MessageResults({ query }: { query: string }) {
       )}
       <ListFooter list={list} skeleton={<ConversationRowsSkeleton count={1} />} />
     </section>
+  )
+}
+
+/** "1 message request from Dara — View" / "3 message requests — View" at the top of an empty inbox */
+function RequestsNudge({ people, more }: { people: ConversationResponse[]; more: boolean }) {
+  const { t, locale } = useLocale()
+  const n = people.length
+  const name = conversationTitle(people[0])
+  const label =
+    n === 1 && !more
+      ? t({ en: `1 message request from ${name}`, km: `សំណើសារ ១ ពី ${name}` })
+      : t({ en: `${n}${more ? "+" : ""} message requests`, km: `សំណើសារ ${n}${more ? "+" : ""}` })
+  return (
+    <Link
+      href="/messages/requests"
+      className="mx-1 mt-1 flex animate-enter items-center gap-3 rounded-[18px] border border-line bg-brand-soft/50 px-3 py-3 outline-none hover:bg-brand-soft focus-visible:shadow-focus max-md:min-h-14"
+    >
+      <ConversationAvatar c={people[0]} size={44} />
+      <span className="min-w-0 flex-1">
+        <span lang={locale} className="line-clamp-2 text-title-s">
+          {label}
+        </span>
+        <span lang={locale} className="block truncate text-caption text-muted-foreground">
+          {t({ en: "They won’t know you’ve seen it until you accept", km: "គេមិនដឹងថាអ្នកបានឃើញទេ រហូតដល់អ្នកទទួល" })}
+        </span>
+      </span>
+      <span lang={locale} className="shrink-0 text-label-m text-brand-text">
+        {t({ en: "View", km: "មើល" })}
+      </span>
+    </Link>
   )
 }
