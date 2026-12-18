@@ -667,7 +667,11 @@ function FollowRequests({
         onClick={() => setOpen((o) => !o)}
         className="flex w-full items-center gap-3 rounded-[22px] p-4 text-left outline-none hover:bg-hover focus-visible:shadow-focus"
       >
-        <AvatarStack srcs={items.slice(0, 3).map((u) => u.avatarUrl)} size={32} />
+        <AvatarStack
+          srcs={items.slice(0, 3).map((u) => u.avatarUrl)}
+          names={items.slice(0, 3).map((u) => u.displayName)}
+          size={32}
+        />
         <span className="min-w-0 flex-1">
           <span className="block text-title-s">
             {t({ en: `Follow requests · ${count}`, km: `សំណើតាមដាន · ${count}` })}

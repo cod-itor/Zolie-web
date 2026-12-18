@@ -4,6 +4,18 @@ The website version of **Zolie** — a social app made for Cambodia. Feed, Clips
 
 It runs on the same backend, database and Firebase project as the Zolie Android app: **ZolieAPI** (Spring Boot, `https://zolie-api.ditarector.tech/api/v1`) and **Firebase Auth** (project `zolie-ce801`). Without an API URL it runs in **demo mode** on built-in data, so every screen also works offline.
 
+## What's in it
+
+- **Home**: For you · Following · Nearby tabs, a Welcome card for new accounts, suggested people, an invite prompt while the network is young.
+- **Explore & search**: topic chips, a posts + Clips mosaic, people / tags / places results (search works for guests too), hashtag follow, place pages with save and directions.
+- **Posts**: text, photos (carousel up to 10), video, polls, audio; a photo editor (crop, rotate, filters, adjustments, alt text) that renders in a Web Worker, fixes EXIF orientation and strips EXIF/GPS before upload; comments with edit, pin and hidden-comment review.
+- **Clips**: vertical player with For you / Following, trim + cover frame on upload, sounds.
+- **Stories**: text, drawing, stickers (poll, quiz, question, countdown, link), reactions, highlights and archive.
+- **Messages**: Messenger-style docked chat windows on desktop, reply / edit / unsend / forward, pinned chats, search, sent → delivered → seen, typing, presence, link previews, message requests, notes and groups.
+- **Notifications**: grouped ("Dara and 3 others…"), top-right bell dropdown on desktop, full page on phones.
+- **Profiles & settings**: profile tabs, collections (Saved is the default), mute / restrict, close friends, verified ticks, privacy, hidden words, login activity ("This wasn't me"), download my data, deactivate, delete.
+- **Events**, **Sneh** (18+ dating) and an **admin console** (reports, accounts, actions log).
+
 ## Tech stack
 
 |               |                                                                                        |
@@ -34,16 +46,18 @@ Open http://localhost:3000.
 
 All are public (`NEXT_PUBLIC_…`, inlined at build time). See `.env.example`.
 
-| Variable                                   | Meaning                                                                                           |
-| ------------------------------------------ | ------------------------------------------------------------------------------------------------- |
-| `NEXT_PUBLIC_ZOLIE_API_URL`                | ZolieAPI host **without** `/api/v1`, e.g. `https://zolie-api.ditarector.tech`. Empty = demo mode. |
-| `NEXT_PUBLIC_USE_MOCKS`                    | `true` forces demo mode even when the URL is set.                                                 |
-| `NEXT_PUBLIC_FIREBASE_API_KEY`             | Firebase web API key of project `zolie-ce801` (same key as the Android app).                      |
-| `NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN`         | `zolie-ce801.firebaseapp.com`                                                                     |
-| `NEXT_PUBLIC_FIREBASE_PROJECT_ID`          | `zolie-ce801`                                                                                     |
-| `NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET`      | `zolie-ce801.firebasestorage.app`                                                                 |
-| `NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID` | `362614498066`                                                                                    |
-| `NEXT_PUBLIC_FIREBASE_APP_ID`              | Optional — only once a Firebase Web app is registered. Auth works without it.                     |
+| Variable                                   | Meaning                                                                                             |
+| ------------------------------------------ | --------------------------------------------------------------------------------------------------- |
+| `NEXT_PUBLIC_ZOLIE_API_URL`                | ZolieAPI host **without** `/api/v1`, e.g. `https://zolie-api.ditarector.tech`. Empty = demo mode.   |
+| `NEXT_PUBLIC_USE_MOCKS`                    | `true` forces demo mode even when the URL is set.                                                   |
+| `NEXT_PUBLIC_FIREBASE_API_KEY`             | Firebase web API key of project `zolie-ce801` (same key as the Android app).                        |
+| `NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN`         | `zolie-ce801.firebaseapp.com`                                                                       |
+| `NEXT_PUBLIC_FIREBASE_PROJECT_ID`          | `zolie-ce801`                                                                                       |
+| `NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET`      | `zolie-ce801.firebasestorage.app`                                                                   |
+| `NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID` | `362614498066`                                                                                      |
+| `NEXT_PUBLIC_FIREBASE_APP_ID`              | Optional — only once a Firebase Web app is registered. Auth works without it.                       |
+| `NEXT_PUBLIC_LIVE_EVENTS`                  | Optional: `auto` (default), `on` or `off` for the feed / posts / stories / media / presence queues. |
+| `NEXT_PUBLIC_REEL_TRIM`                    | Optional: `off` hides Clip trim + cover on upload (on by default).                                  |
 
 `.env*` files are git-ignored (except `.env.example`). Never commit real values.
 
@@ -55,6 +69,7 @@ All are public (`NEXT_PUBLIC_…`, inlined at build time). See `.env.example`.
 | `npm run build` / `npm start` | Production build / serve it                         |
 | `npm run check`               | typecheck + lint + Prettier check (run before a PR) |
 | `npm test`                    | Vitest unit tests                                   |
+| `npx next typegen`            | Regenerate route types after adding / moving routes |
 | `npm run format`              | Prettier (+ Tailwind class sorting)                 |
 
 ## How it talks to the backend
@@ -76,13 +91,16 @@ Data is fetched in the browser (the Firebase token only exists there, many field
 - Password login (email **or** username): `POST /auth/password-login` → `customToken` → Firebase `signInWithCustomToken`.
 - Email code login: `POST /auth/email-codes {purpose: "login"}` → `POST /auth/email-codes/login`.
 - Google: Firebase `signInWithPopup`.
-- Sign-up: Firebase `createUserWithEmailAndPassword` → finish profile `POST /me/sync` → optional email verification (`/me/email-verification`) → interests (`PUT /me/interests`, at least 3).
+- Sign-up (5 steps): Firebase `createUserWithEmailAndPassword` → finish profile `POST /me/sync` (one Terms agreement here) → optional email verification (`/me/email-verification`) → interests (`PUT /me/interests`, at least 3) → **People to follow** (`GET /onboarding/suggested-follows`, then one `POST /me/follows/bulk`; the step is skipped when the server has no suggestions).
 - Forgot password: `POST /auth/email-codes {purpose: "reset_password"}` → `POST /auth/password-reset` (signs out every device; the site logs in again).
 - `SessionProvider` loads `GET /me` after sign-in: `PROFILE_REQUIRED` → finish profile, `suspended` → suspension notice. `AppGate` protects the signed-in routes (guests can open public pages with join prompts).
+- While the session restores (hard reload), the shell is chosen from a small "signed in last time" hint (`session-hint.ts`: in/out + public @username only) and the gate shows the route's own page skeleton — no blank screen and no guest shell flashing for members.
+- "That wasn't me" in login-alert emails opens `/not-me?token=…`: one explicit tap calls `POST /auth/not-me` (logs out every device), then offers a password change.
+- Deactivate (`POST /me/deactivate`) signs out; logging in again reactivates the account (the server does it on `GET /me`).
 
 ### Live updates (`src/lib/realtime`)
 
-STOMP over `wss://<api host>/ws` with the Firebase token in the CONNECT headers, reconnecting with a fresh token. Subscribes to `/user/queue/{messages,receipts,reactions,typing,conversations,notifications,acks,errors}`; handlers write straight into the SWR cache (chat, unread badges, notifications).
+STOMP over `wss://<api host>/ws` with the Firebase token in the CONNECT headers, reconnecting with a fresh token. Subscribes to `/user/queue/{messages,receipts,reactions,typing,conversations,notifications,acks,errors}` plus `feed`, `posts`, `stories`, `media` and `presence` when the server supports them; handlers write straight into the SWR cache (chat incl. edits / unsends / delivered + seen, pins, unread badges, notifications, new posts, counters on watched posts). Items on screen are watched with `SEND /app/watch`. After a reconnect each cached chat resyncs from its newest page.
 
 ### Demo mode (`src/mocks`)
 
@@ -114,21 +132,27 @@ After every write the cache is updated optimistically (rolled back with a toast 
 src/
 ├─ app/                      # routes only — pages stay thin
 │  ├─ page.tsx               # landing page (EN / ខ្មែរ)
-│  ├─ (auth)/                # login, email code, sign-up (4 steps), forgot password
-│  ├─ (app)/                 # signed-in app shell: sidebar / rail, right rail, bottom bar on phones
-│  ├─ stories/               # full-screen story viewer + create
-│  ├─ guest/                 # browsing without an account
-│  └─ admin/                 # Trust & Safety (admins only; the API enforces 403 too)
+│  ├─ (auth)/                # login, email code, sign-up (5 steps), forgot password, /not-me
+│  ├─ (app)/                 # app shell: sidebar, right rail, bottom bar on phones (incl. /guest)
+│  ├─ stories/               # full-screen story viewer, create, highlights
+│  ├─ admin/                 # reports, accounts, actions log (admins only; the API enforces 403 too)
+│  ├─ not-found.tsx          # 404 inside the app frame
+│  └─ global-error.tsx
 ├─ components/
 │  ├─ ui/                    # shadcn components (restyled to our tokens)
-│  ├─ shared/                # avatar, remote image, data states, segmented tabs, rich text, relative time
-│  ├─ layout/                # app gate, sidebar, mobile nav/header, right rail, page columns
-│  └─ <feature>/             # feed, clips, stories, messages, notifications, profile, settings, events, sneh, admin, …
+│  ├─ shared/                # avatar (initials fallback), remote image, data states, route states, rich text, …
+│  ├─ layout/                # app gate, route skeletons, sidebar, mobile nav/header, bell, right rail
+│  ├─ media-editor/          # photo editor (used by posts and stories)
+│  └─ <feature>/             # feed, search, clips, stories, messages, notifications, profile, settings, events, sneh, admin
+│                            # each area has page-skeletons.tsx (used by its pages and by the app gate)
 ├─ lib/
 │  ├─ api/                   # data layer (see above)
 │  ├─ auth/                  # Firebase client + session
 │  ├─ realtime/              # STOMP provider
-│  ├─ i18n/                  # EN / KM locale
+│  ├─ i18n/                  # EN / KM locale (external store; hydrates in English, then switches)
+│  ├─ media-edit/            # client-side image rendering (Worker + OffscreenCanvas), EXIF handling
+│  ├─ suggestions.ts         # "why this person" lines (server label in EN, translated in KM)
+│  ├─ invite.ts              # Invite friends: share sheet or copy link
 │  └─ format.ts              # numbers + SSR-safe dates in Cambodia time (EN / KM)
 ├─ mocks/                    # demo backend: router, server, data/, routes/
 └─ types/api.ts              # ZolieAPI contract
@@ -137,9 +161,11 @@ src/
 ## Design, motion and language
 
 - Colors, radius, shadows and the type scale come from the Figma variables in `src/app/globals.css` (`--zo-*`, mapped onto shadcn's variables and Tailwind utilities such as `bg-surface`, `text-faint`, `text-title-m`, `text-km-body`).
-- Motion tokens: 150 / 220 / 320 ms, ease-out to enter, ease-in to exit, a gentle spring; utilities like `animate-enter`, `stagger`, `animate-pop`, `press`, `collapsible`, `shimmer`. Everything is transform/opacity and collapses to instant under `prefers-reduced-motion`. Route changes cross-fade with React `<ViewTransition>`.
+- Motion tokens: 150 / 220 / 320 ms, ease-out to enter, ease-in to exit, a gentle spring; utilities like `animate-enter`, `stagger`, `animate-pop`, `press`, `collapsible`, `shimmer`. Everything is transform/opacity and collapses to instant under `prefers-reduced-motion`. Switching sections only fades the centre column in (140 ms, `RouteFade`); shared elements (post media, story ring, event cover) morph with React `<ViewTransition>` only when opening a detail, never on tab navigations.
+- Loading: every screen shows a skeleton with the real layout (zero layout shift on swap); "load more" shows row-shaped skeletons; cached screens render instantly. The shimmer works in light and dark and is a still block under reduced motion.
+- People without a photo get their initials on a soft tint (`UserAvatar name=…`). One filled brand button per view; the Sunrise gradient is for brand moments and author-chosen backgrounds only; ≥ 44 px touch targets on phones.
 - The left sidebar collapses to an icon rail (remembered on desktop); its state is restored before first paint by a small inline script.
-- UI copy uses `useLocale().t({ en, km })`. Khmer text is marked `lang="km"` (Kantumruy Pro + taller line height). The server's language setting applies until someone picks one on the device.
+- UI copy uses `useLocale().t({ en, km })`. Khmer text is marked `lang="km"` (Kantumruy Pro + taller line height), never uppercase or letter-spaced. The server's language setting applies until someone picks one on the device. The language is read with `useSyncExternalStore` (server snapshot `en`), so even late-streamed Suspense boundaries hydrate without mismatches.
 
 ## Deploying (Vercel)
 
@@ -149,9 +175,15 @@ src/
 4. **Firebase:** add the Vercel domain under Firebase Console → Authentication → Settings → **Authorized domains**, or Google sign-in popups will be refused.
 5. API media lives on `zolie-files.ditarector.tech` (allowed in `next.config.ts`); presigned URLs are loaded unoptimized.
 
-## Known backend gaps
+## Testing
 
-Some screens adapt because the API has no endpoint yet (for example suggested users, Following/Nearby feeds, single place pages, story reactions, an admin accounts list and actions log, removing a device, bug reports). Those parts are hidden or simplified in the UI rather than faked.
+- `npm run check` and `npm run build` before every push (Vitest covers the pure helpers).
+- Live checks run against the real API with **throwaway Firebase users** created by a script (Identity Toolkit sign-up + `POST /me/sync`) and always deleted afterwards (`DELETE /api/v1/me`) in a `finally` block, so a failed run never leaves a test account behind. Never put keys or passwords in scripts, logs or commits — read them from the environment.
+- Before a push the production build (`next build && next start` on :3000, the origin the API allows) is swept with Playwright in English and Khmer at 390 px and 1440 px, with CPU throttling for loading states.
+
+## Backend status
+
+Every screen is backed by a real endpoint. A few things are left to the product owner: the admin console needs an admin account to review with real data, and there are no separate Terms / Privacy pages yet (links point to Help). Optional server features (live event queues, Clip trimming) are detected or flagged, and the UI hides anything the server doesn't answer instead of faking it.
 
 ## Credits
 

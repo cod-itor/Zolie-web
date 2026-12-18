@@ -408,7 +408,11 @@ export function ProfileHeader({
 
         {!profile.isMe && mutual && (
           <p className="mt-3 flex items-center gap-2 text-caption text-muted-foreground" lang={locale}>
-            <AvatarStack srcs={profile.mutualFollowers.slice(0, 3).map((u) => u.avatarUrl)} size={22} />
+            <AvatarStack
+              srcs={profile.mutualFollowers.slice(0, 3).map((u) => u.avatarUrl)}
+              names={profile.mutualFollowers.slice(0, 3).map((u) => u.displayName)}
+              size={22}
+            />
             {t(mutual)}
           </p>
         )}

@@ -10,7 +10,7 @@
  */
 import { useState, useSyncExternalStore } from "react"
 import Link from "next/link"
-import { Camera, Check, ChevronRight, PenSquare, UserPlus, X } from "lucide-react"
+import { Camera, Check, ChevronRight, PenSquare, Send, UserPlus, X } from "lucide-react"
 import { cn } from "@/lib/utils"
 
 import { FollowButton } from "@/components/profile/follow-button"
@@ -21,6 +21,7 @@ import { prefetch, useApi } from "@/lib/api/hooks"
 import { keys } from "@/lib/api/keys"
 import { useSession } from "@/lib/auth/session"
 import { useLocale, type Copy } from "@/lib/i18n/locale"
+import { inviteFriends } from "@/lib/invite"
 import { suggestionReason } from "@/lib/suggestions"
 import type { FollowStatus, MeResponse } from "@/types/api"
 
@@ -56,8 +57,41 @@ function dismiss(id: string) {
   listeners.forEach((l) => l())
 }
 
-/** The three steps, from real data. */
-export function welcomeSteps(me: Pick<MeResponse, "avatarUrl" | "followingCount" | "postCount">) {
+// "Invited friends" (per user): replaces "Follow 3 people" while there is nobody to suggest
+const invitedKey = (id: string) => `zolie-invited:${id}`
+function useInvited(id: string | undefined) {
+  return useSyncExternalStore(
+    (cb) => {
+      listeners.add(cb)
+      return () => listeners.delete(cb)
+    },
+    () => {
+      if (!id) return false
+      try {
+        return localStorage.getItem(invitedKey(id)) === "1"
+      } catch {
+        return false
+      }
+    },
+    () => false,
+  )
+}
+function markInvited(id: string) {
+  try {
+    localStorage.setItem(invitedKey(id), "1")
+  } catch {}
+  listeners.forEach((l) => l())
+}
+
+/**
+ * The three steps, from real data. The middle one is "Invite friends" instead of "Follow 3 people" while there
+ * is nobody to suggest (or once invited) — unless following is already done; a completed step never flips back.
+ */
+export function welcomeSteps(
+  me: Pick<MeResponse, "avatarUrl" | "followingCount" | "postCount">,
+  { noSuggestions = false, invited = false }: { noSuggestions?: boolean; invited?: boolean } = {},
+) {
+  const invite = me.followingCount < 3 && (invited || noSuggestions)
   return [
     {
       id: "photo",
@@ -67,20 +101,29 @@ export function welcomeSteps(me: Pick<MeResponse, "avatarUrl" | "followingCount"
       href: "/settings/profile",
       icon: Camera,
     },
-    {
-      id: "follow",
-      done: me.followingCount >= 3,
-      label: {
-        en: `Follow 3 people${me.followingCount > 0 && me.followingCount < 3 ? ` (${me.followingCount}/3)` : ""}`,
-        km: `តាមដានមនុស្ស ៣ នាក់${me.followingCount > 0 && me.followingCount < 3 ? ` (${me.followingCount}/3)` : ""}`,
-      },
-      short: {
-        en: `Follow 3${me.followingCount > 0 && me.followingCount < 3 ? ` (${me.followingCount})` : ""}`,
-        km: "តាមដាន ៣",
-      },
-      href: "#suggested",
-      icon: UserPlus,
-    },
+    invite
+      ? {
+          id: "invite",
+          done: invited,
+          label: { en: "Invite friends", km: "អញ្ជើញមិត្តភក្តិ" },
+          short: { en: "Invite", km: "អញ្ជើញ" },
+          href: "#invite",
+          icon: Send,
+        }
+      : {
+          id: "follow",
+          done: me.followingCount >= 3,
+          label: {
+            en: `Follow 3 people${me.followingCount > 0 && me.followingCount < 3 ? ` (${me.followingCount}/3)` : ""}`,
+            km: `តាមដានមនុស្ស ៣ នាក់${me.followingCount > 0 && me.followingCount < 3 ? ` (${me.followingCount}/3)` : ""}`,
+          },
+          short: {
+            en: `Follow 3${me.followingCount > 0 && me.followingCount < 3 ? ` (${me.followingCount})` : ""}`,
+            km: "តាមដាន ៣",
+          },
+          href: "#suggested",
+          icon: UserPlus,
+        },
     {
       id: "post",
       done: me.postCount > 0,
@@ -96,10 +139,21 @@ export function WelcomeCard() {
   const { me } = useSession()
   const { t, locale } = useLocale()
   const dismissed = useDismissed(me?.id)
+  const invited = useInvited(me?.id)
   const [now] = useState(() => Date.now())
+  // Same key + fetcher as the Suggested row (one request)
+  const suggested = useApi(me ? ["users-suggested", 12] : null, () => api.users.suggested(12), {
+    revalidateOnFocus: false,
+    shouldRetryOnError: false,
+  })
   if (!me || dismissed) return null
+  const noSuggestions = !!suggested.error || (!!suggested.data && suggested.data.items.length === 0)
   const ageDays = (now - new Date(me.createdAt).getTime()) / 86_400_000
-  const steps = welcomeSteps(me)
+  const steps = welcomeSteps(me, { noSuggestions, invited })
+  const userId = me.id
+  async function invite() {
+    if (await inviteFriends(t)) markInvited(userId)
+  }
   const done = steps.filter((s) => s.done).length
   if (done === steps.length || ageDays > NEW_ACCOUNT_DAYS) return null
   const firstName = me.displayName.split(" ")[0]
@@ -147,6 +201,11 @@ export function WelcomeCard() {
               aria-label={`${t(s.label)}${s.done ? ` — ${t({ en: "done", km: "រួចរាល់" })}` : ""}`}
               onClick={(e) => {
                 if (s.done) e.preventDefault()
+                if (s.id === "invite") {
+                  e.preventDefault()
+                  if (!s.done) void invite()
+                  return
+                }
                 if (s.href.startsWith("#")) {
                   e.preventDefault()
                   document.getElementById(s.href.slice(1))?.scrollIntoView({ behavior: "smooth", block: "center" })

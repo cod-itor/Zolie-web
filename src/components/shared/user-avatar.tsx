@@ -132,10 +132,13 @@ export function UserAvatar({
 
 export function AvatarStack({
   srcs,
+  names,
   size = 24,
   className,
 }: {
   srcs: (string | null | undefined)[]
+  /** Same order as `srcs`: people without a photo show their initials on their tint */
+  names?: (string | null | undefined)[]
   size?: number
   className?: string
 }) {
@@ -149,6 +152,16 @@ export function AvatarStack({
         >
           {s ? (
             <Image src={s} alt="" fill sizes={`${size * 2}px`} unoptimized={isRemote(s)} className="object-cover" />
+          ) : names?.[i]?.trim() && initialsOf(names[i]!.trim()) ? (
+            <span
+              className={cn(
+                "flex size-full items-center justify-center leading-none font-bold tracking-[-0.02em] select-none",
+                tintOf(names[i]!.trim()),
+              )}
+              style={{ fontSize: Math.max(8, Math.round(size * 0.38)) }}
+            >
+              {initialsOf(names[i]!.trim())}
+            </span>
           ) : (
             <UserRound className="size-full p-[18%] text-faint" strokeWidth={1.6} />
           )}

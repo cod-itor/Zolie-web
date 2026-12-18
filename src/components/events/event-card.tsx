@@ -190,7 +190,11 @@ export const EventCard = memo(function EventCard({
           </p>
           <p lang={locale} className="flex min-h-[22px] items-center gap-2 text-body-s text-muted-foreground">
             {event.friendsGoing.length > 0 && (
-              <AvatarStack srcs={event.friendsGoing.map((f) => f.avatarUrl)} size={22} />
+              <AvatarStack
+                srcs={event.friendsGoing.map((f) => f.avatarUrl)}
+                names={event.friendsGoing.map((f) => f.displayName)}
+                size={22}
+              />
             )}
             {t(friendsLine(event))}
           </p>

@@ -10,7 +10,8 @@ import type { Copy } from "@/lib/i18n/locale"
 
 const SITE = "https://zolie.ditarector.tech"
 
-export async function inviteFriends(t: (c: Copy) => string): Promise<void> {
+/** Resolves true when the invite went out (shared, or the link was copied), false when cancelled or failed. */
+export async function inviteFriends(t: (c: Copy) => string): Promise<boolean> {
   const url = `${SITE}/signup`
   const text = t({
     en: "Join me on Zolie — posts, Clips, events and chat, in Khmer and English.",
@@ -19,16 +20,18 @@ export async function inviteFriends(t: (c: Copy) => string): Promise<void> {
   try {
     if (typeof navigator !== "undefined" && typeof navigator.share === "function") {
       await navigator.share({ title: "Zolie", text, url })
-      return
+      return true
     }
   } catch (e) {
     // The person closed the share sheet: nothing to do
-    if ((e as { name?: string })?.name === "AbortError") return
+    if ((e as { name?: string })?.name === "AbortError") return false
   }
   try {
     await navigator.clipboard.writeText(`${text} ${url}`)
     toast.success(t({ en: "Invite link copied", km: "បានចម្លងតំណអញ្ជើញ" }))
+    return true
   } catch {
     toast(url)
+    return false
   }
 }
