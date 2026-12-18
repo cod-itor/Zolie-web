@@ -238,9 +238,7 @@
   animation-delay: -4s;
   animation-play-state: var(--loop);
 }
-.stage:hover {
-  --loop: paused;
-}
+/* (no pause on hover: hovering the phone tilts it, and pausing mid-crossfade froze two screens at once) */
 
 /* Typing dots and voice-note bars (tiny elements) */
 .dot {
@@ -317,7 +315,10 @@
   --loop: paused;
 }
 
-/* Toggle switch turning on as the card scrolls in */
+/* Toggle switch turning on as the card scrolls in. Without scroll timelines it simply shows "on". */
+.switchThumb {
+  transform: translateX(20px);
+}
 @supports (animation-timeline: view()) {
   .switchThumb {
     animation: switch-thumb linear both;
@@ -351,11 +352,12 @@
 .shine:focus-visible::after {
   transform: translateX(110%);
 }
-.nudge svg {
+/* the trailing arrow slides (a leading icon, like the compass, stays put) */
+.nudge > svg:last-child {
   transition: transform 220ms var(--ease-out);
 }
-.nudge:hover svg,
-.nudge:focus-visible svg {
+.nudge:hover > svg:last-child,
+.nudge:focus-visible > svg:last-child {
   transform: translateX(3px);
 }
 /* Card lift: the larger shadow lives on a pseudo-element and only its opacity changes. Uses `translate` so it
@@ -380,6 +382,301 @@
   }
   .lift:hover::after {
     opacity: 1;
+  }
+}
+
+/* ═══ Craft details (round 2) — same rules: transform/opacity only, loops read var(--loop), none for reduced motion ═══ */
+
+/* 1 · Phone tilt + glare. <LandingMotion> writes --rx/--ry/--gx/--gy at most once per frame, only for a fine pointer
+   and only while the pointer is over the phone; nothing runs otherwise. */
+.tilt {
+  --rx: 0deg;
+  --ry: 0deg;
+  transform: perspective(1000px) rotateX(var(--rx)) rotateY(var(--ry));
+  transition: transform 600ms var(--ease-out);
+}
+.tilt[data-active] {
+  transition-duration: 140ms;
+}
+.glare {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 5;
+  width: 280px;
+  height: 280px;
+  margin: -140px 0 0 -140px;
+  border-radius: 9999px;
+  background: radial-gradient(closest-side, rgb(255 255 255 / 0.38), rgb(255 255 255 / 0.08) 55%, transparent);
+  transform: translate(var(--gx, 130px), var(--gy, 160px));
+  opacity: 0;
+  transition: opacity 400ms var(--ease-out);
+  pointer-events: none;
+}
+.tilt[data-active] .glare {
+  opacity: 1;
+}
+
+/* 12 · Skeleton → real feed on the phone's first paint (one shot, then the layer is gone) */
+.skeleton {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  overflow: hidden;
+  pointer-events: none;
+  /* the stage fades in over ~1s, so the skeleton holds until the phone is clearly visible (≈0.6–1.3s) */
+  animation: skeleton-out 380ms var(--ease-out) 1300ms both;
+}
+.skeleton::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(100deg, transparent 30%, rgb(255 255 255 / 0.75) 50%, transparent 70%);
+  transform: translateX(-100%);
+  animation: sheen-pass 620ms linear 3 both;
+}
+.feedIn {
+  animation: feed-in 520ms var(--ease-out) 1350ms both;
+}
+
+/* 20 + 7 · Self-drawing checks: a window slides open left → right over a check that stays still (two opposite
+   translations on nested boxes), then the ring behind it pops. */
+.drawRing {
+  animation: ring-pop 420ms cubic-bezier(0.34, 1.56, 0.64, 1) both;
+  animation-delay: calc(700ms + var(--i, 0) * 220ms);
+}
+.drawWipe {
+  display: block;
+  overflow: hidden;
+  animation: wipe-in 420ms var(--ease-out) both;
+  animation-delay: calc(820ms + var(--i, 0) * 220ms);
+}
+.drawIcon {
+  display: block;
+  animation: wipe-counter 420ms var(--ease-out) both;
+  animation-delay: calc(820ms + var(--i, 0) * 220ms);
+}
+@supports (animation-timeline: view()) {
+  /* the switch's check draws as the thumb arrives */
+  .drawWipeScroll {
+    animation: wipe-in linear both;
+    animation-timeline: view();
+    animation-range: cover 42% cover 50%;
+  }
+  .drawIconScroll {
+    animation: wipe-counter linear both;
+    animation-timeline: view();
+    animation-range: cover 42% cover 50%;
+  }
+}
+.drawWipeScroll {
+  display: block;
+  overflow: hidden;
+}
+.drawIconScroll {
+  display: block;
+}
+
+/* 8 · Avatar group: fans out on hover, the hovered face lifts and shows a name (translate + opacity only) */
+.fan {
+  display: flex;
+  padding-inline: 7px; /* room for the spread, so it never touches the text beside it */
+}
+.fanItem {
+  position: relative;
+  transition: translate 320ms var(--ease-out);
+}
+.fanItem + .fanItem {
+  margin-left: -8px;
+}
+.fanTip {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  left: 50%;
+  translate: -50% 4px;
+  padding: 2px 8px;
+  border-radius: 9999px;
+  background: var(--ink);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 18px;
+  white-space: nowrap;
+  opacity: 0;
+  transition:
+    opacity 180ms var(--ease-out),
+    translate 180ms var(--ease-out);
+  pointer-events: none;
+}
+@media (hover: hover) {
+  .fan:hover .fanItem {
+    translate: calc(var(--k, 0) * 7px) 0;
+  }
+  .fan .fanItem:hover {
+    z-index: 2;
+    translate: calc(var(--k, 0) * 7px) -4px;
+  }
+  .fanItem:hover .fanTip {
+    opacity: 1;
+    translate: -50% 0;
+  }
+}
+
+/* 18 · Like on the phone's post: burst ring + the count rolls up, on the same 16s clock as the heart */
+.likeRing {
+  animation: like-ring 16s var(--ease-out) infinite;
+  animation-play-state: var(--loop);
+}
+.roll {
+  display: inline-block;
+  height: 1.6em;
+  overflow: hidden;
+  vertical-align: bottom;
+}
+.rollStrip {
+  display: flex;
+  flex-direction: column;
+  animation: roll-up 16s var(--ease-out) infinite;
+  animation-play-state: var(--loop);
+}
+.rollStrip > span {
+  display: block;
+  height: 1.6em;
+  line-height: 1.6em;
+}
+
+/* 15 · Iridescent edge glow: two soft colour spots travel round a 2px ring (X and Y on nested full-size boxes,
+   so each spot follows the card's edge at any size). The card sits on top and hides everything but the ring. */
+.iris {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  padding: 2px;
+  background: rgb(255 255 255 / 0.1);
+}
+.irisX {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  animation: iris-x 14s linear infinite;
+  animation-delay: var(--irisd, 0s);
+  animation-play-state: var(--loop);
+}
+.irisY {
+  position: absolute;
+  inset: 0;
+  animation: iris-y 14s linear infinite;
+  animation-delay: var(--irisd, 0s);
+  animation-play-state: var(--loop);
+}
+.irisSpot {
+  position: absolute;
+  top: -170px;
+  left: -170px;
+  width: 340px;
+  height: 340px;
+  border-radius: 9999px;
+  background: radial-gradient(
+    closest-side,
+    rgb(255 255 255 / 0.95),
+    rgb(255 107 143 / 0.8) 30%,
+    rgb(245 165 36 / 0.45) 55%,
+    transparent
+  );
+}
+.irisSpot2 {
+  background: radial-gradient(
+    closest-side,
+    rgb(255 255 255 / 0.9),
+    rgb(45 212 191 / 0.75) 30%,
+    rgb(141 75 248 / 0.45) 55%,
+    transparent
+  );
+}
+
+/* 19 · Links: the underline draws left → right (scaleX), the arrow slides (.nudge) */
+.uline {
+  position: relative;
+  display: inline-block;
+}
+.uline::after {
+  content: "";
+  position: absolute;
+  right: 0;
+  bottom: -1px;
+  left: 0;
+  height: 1.5px;
+  border-radius: 1px;
+  background: currentColor;
+  transform: scaleX(0);
+  transform-origin: right;
+  transition: transform 320ms var(--ease-out);
+}
+a:hover .uline::after,
+a:focus-visible .uline::after {
+  transform: scaleX(1);
+  transform-origin: left;
+}
+
+/* 3 · CTA label swap: both labels share one grid cell (the button never changes size); the second is aria-hidden */
+.swap {
+  display: inline-grid;
+  justify-items: center;
+}
+.swapA,
+.swapB {
+  grid-area: 1 / 1;
+  animation: 9s var(--ease-out) infinite;
+  animation-play-state: var(--loop);
+}
+.swapA {
+  animation-name: swap-a;
+}
+.swapB {
+  animation-name: swap-b;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tilt,
+  .glare,
+  .uline::after,
+  .fanItem,
+  .fanTip {
+    transition: none;
+  }
+  .tilt {
+    transform: none;
+  }
+  .glare,
+  .skeleton,
+  .swapB {
+    display: none;
+  }
+  .skeleton::after,
+  .feedIn,
+  .drawRing,
+  .drawWipe,
+  .drawIcon,
+  .drawWipeScroll,
+  .drawIconScroll,
+  .likeRing,
+  .rollStrip,
+  .irisX,
+  .irisY,
+  .swapA,
+  .swapB {
+    animation: none !important;
+  }
+  .likeRing {
+    opacity: 0;
+  }
+  /* still glow: one spot in the top-left corner, the other in the bottom-right */
+  .irisSpot2 {
+    top: auto;
+    left: auto;
+    right: -170px;
+    bottom: -170px;
   }
 }
 
@@ -457,7 +754,7 @@
   .shine::after,
   .lift,
   .lift::after,
-  .nudge svg,
+  .nudge > svg:last-child,
   .skip {
     transition: none;
   }
@@ -845,5 +1142,159 @@
   }
   to {
     transform: translateX(20px);
+  }
+}
+
+/* ── Keyframes: craft details ── */
+@keyframes skeleton-out {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+    visibility: hidden;
+  }
+}
+@keyframes sheen-pass {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(100%);
+  }
+}
+@keyframes feed-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes ring-pop {
+  from {
+    opacity: 0;
+    transform: scale(0.2);
+  }
+  60% {
+    opacity: 1;
+    transform: scale(1.15);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes wipe-in {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: none;
+  }
+}
+@keyframes wipe-counter {
+  from {
+    transform: translateX(100%);
+  }
+  to {
+    transform: none;
+  }
+}
+/* synced with like-pop (heart at 10%) */
+@keyframes like-ring {
+  0%,
+  9% {
+    opacity: 0;
+    transform: scale(0.3);
+  }
+  9.6% {
+    opacity: 0.9;
+    transform: scale(0.45);
+  }
+  14%,
+  100% {
+    opacity: 0;
+    transform: scale(2);
+  }
+}
+@keyframes roll-up {
+  0%,
+  9.6% {
+    transform: none;
+  }
+  11.2%,
+  24% {
+    transform: translateY(-50%);
+  }
+  26%,
+  100% {
+    transform: none;
+  }
+}
+/* the spot walks the edge: top → right → bottom → left */
+@keyframes iris-x {
+  0% {
+    transform: none;
+  }
+  25%,
+  50% {
+    transform: translateX(100%);
+  }
+  75%,
+  100% {
+    transform: none;
+  }
+}
+@keyframes iris-y {
+  0%,
+  25% {
+    transform: none;
+  }
+  50%,
+  75% {
+    transform: translateY(100%);
+  }
+  100% {
+    transform: none;
+  }
+}
+@keyframes swap-a {
+  0%,
+  40% {
+    opacity: 1;
+    transform: none;
+  }
+  46% {
+    opacity: 0;
+    transform: translateY(-70%);
+  }
+  47%,
+  94% {
+    opacity: 0;
+    transform: translateY(70%);
+  }
+  100% {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes swap-b {
+  0%,
+  44% {
+    opacity: 0;
+    transform: translateY(70%);
+  }
+  50%,
+  90% {
+    opacity: 1;
+    transform: none;
+  }
+  96%,
+  100% {
+    opacity: 0;
+    transform: translateY(-70%);
   }
 }

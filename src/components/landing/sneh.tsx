@@ -6,6 +6,7 @@ import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
 
 import { av } from "./assets"
+import { IrisFrame } from "./craft"
 import s from "./landing.module.css"
 import { T } from "./t"
 import { css } from "./ui"
@@ -102,57 +103,57 @@ function Deck() {
 export function SnehSpotlight() {
   return (
     <section aria-labelledby="sneh-h" data-loop-scope className="bg-canvas px-4 pb-20 md:px-8 md:pb-28">
-      <div
-        id="sneh"
-        className={cn(
-          "relative isolate mx-auto grid max-w-[1240px] scroll-mt-24 items-center gap-10 overflow-hidden rounded-[32px] bg-[linear-gradient(135deg,#f43f6e,#7b2ff2_55%,#2a0f4f)] px-6 py-12 text-white md:rounded-[40px] md:px-12 md:py-16 lg:grid-cols-[minmax(0,1fr)_380px] xl:px-16",
-          s.revealScale,
-        )}
-      >
-        {/* static glow (a radial gradient — no blur filter) */}
-        <span
-          aria-hidden="true"
-          className="absolute -top-40 -right-20 -z-10 size-[520px] rounded-full bg-[radial-gradient(closest-side,rgb(255_219_140/0.4),transparent)]"
-        />
-        <div>
-          <p className={cn("flex items-center gap-2 text-overline text-white/85 uppercase", s.reveal)}>
-            <Heart className="size-4 fill-current" />
-            <T en="Sneh · 18+" km="ស្នេហ៍ · ១៨+" kmClassName="text-[13px] tracking-normal leading-[1.6]" />
-          </p>
-          <h2 id="sneh-h" className={cn("mt-4 text-balance", s.reveal)} style={css({ "--i": 1 })}>
-            <T
-              en="Dating that stays out of your feed."
-              km="ការណាត់ជួប ដែលមិនលាយឡំជាមួយព័ត៌មានរបស់អ្នក។"
-              enClassName="block text-[34px]/[1.1] font-extrabold tracking-[-0.025em] md:text-[48px]/[1.08]"
-              kmClassName="block text-[27px]/[1.65] font-bold md:text-[36px]/[1.6]"
-            />
-          </h2>
-          <p className={cn("mt-4 max-w-[560px] text-white/85", s.reveal)} style={css({ "--i": 2 })}>
-            <T
-              en="Sneh has its own dating profile, apart from your main profile and feed. You can even hide it from people you follow."
-              km="ស្នេហ៍មានប្រវត្តិរូបណាត់ជួបផ្ទាល់ខ្លួន ដាច់ដោយឡែកពីប្រវត្តិរូប និងព័ត៌មានរបស់អ្នក។ អ្នកថែមទាំងអាចលាក់វាពីអ្នកដែលអ្នកតាមដានបានទៀតផង។"
-              enClassName="text-body-l"
-              kmClassName="text-km-body"
-            />
-          </p>
-          <ul className="mt-6 flex flex-col gap-3">
-            {POINTS.map((p, i) => (
-              <li key={p.en} className={cn("flex items-start gap-3", s.reveal)} style={css({ "--i": i + 2 })}>
-                <span className="mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-full bg-white/20">
-                  <Check className="size-3.5" strokeWidth={3} />
-                </span>
-                <T en={p.en} km={p.km} enClassName="text-body-m" kmClassName="text-km-small" />
-              </li>
-            ))}
-          </ul>
-          <Button asChild size="lg" variant="white" className={cn("mt-8", s.shine, s.nudge)}>
-            <Link href="/sneh">
-              <T en="Try Sneh" km="សាកល្បងស្នេហ៍" kmClassName="leading-none" /> <ArrowRight />
-            </Link>
-          </Button>
+      {/* a soft iridescent glow drifts round the card's edge */}
+      <IrisFrame className={cn("mx-auto max-w-[1240px] rounded-[34px] md:rounded-[42px]", s.revealScale)}>
+        <div
+          id="sneh"
+          className="relative isolate grid scroll-mt-24 items-center gap-10 overflow-hidden rounded-[32px] bg-[linear-gradient(135deg,#f43f6e,#7b2ff2_55%,#2a0f4f)] px-6 py-12 text-white md:rounded-[40px] md:px-12 md:py-16 lg:grid-cols-[minmax(0,1fr)_380px] xl:px-16"
+        >
+          {/* static glow (a radial gradient — no blur filter) */}
+          <span
+            aria-hidden="true"
+            className="absolute -top-40 -right-20 -z-10 size-[520px] rounded-full bg-[radial-gradient(closest-side,rgb(255_219_140/0.4),transparent)]"
+          />
+          <div>
+            <p className={cn("flex items-center gap-2 text-overline text-white/85 uppercase", s.reveal)}>
+              <Heart className="size-4 fill-current" />
+              <T en="Sneh · 18+" km="ស្នេហ៍ · ១៨+" kmClassName="text-[13px] tracking-normal leading-[1.6]" />
+            </p>
+            <h2 id="sneh-h" className={cn("mt-4 text-balance", s.reveal)} style={css({ "--i": 1 })}>
+              <T
+                en="Dating that stays out of your feed."
+                km="ការណាត់ជួប ដែលមិនលាយឡំជាមួយព័ត៌មានរបស់អ្នក។"
+                enClassName="block text-[34px]/[1.1] font-extrabold tracking-[-0.025em] md:text-[48px]/[1.08]"
+                kmClassName="block text-[27px]/[1.65] font-bold md:text-[36px]/[1.6]"
+              />
+            </h2>
+            <p className={cn("mt-4 max-w-[560px] text-white/85", s.reveal)} style={css({ "--i": 2 })}>
+              <T
+                en="Sneh has its own dating profile, apart from your main profile and feed. You can even hide it from people you follow."
+                km="ស្នេហ៍មានប្រវត្តិរូបណាត់ជួបផ្ទាល់ខ្លួន ដាច់ដោយឡែកពីប្រវត្តិរូប និងព័ត៌មានរបស់អ្នក។ អ្នកថែមទាំងអាចលាក់វាពីអ្នកដែលអ្នកតាមដានបានទៀតផង។"
+                enClassName="text-body-l"
+                kmClassName="text-km-body"
+              />
+            </p>
+            <ul className="mt-6 flex flex-col gap-3">
+              {POINTS.map((p, i) => (
+                <li key={p.en} className={cn("flex items-start gap-3", s.reveal)} style={css({ "--i": i + 2 })}>
+                  <span className="mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-full bg-white/20">
+                    <Check className="size-3.5" strokeWidth={3} />
+                  </span>
+                  <T en={p.en} km={p.km} enClassName="text-body-m" kmClassName="text-km-small" />
+                </li>
+              ))}
+            </ul>
+            <Button asChild size="lg" variant="white" className={cn("mt-8", s.shine, s.nudge)}>
+              <Link href="/sneh">
+                <T en="Try Sneh" km="សាកល្បងស្នេហ៍" kmClassName="leading-none" /> <ArrowRight />
+              </Link>
+            </Button>
+          </div>
+          <Deck />
         </div>
-        <Deck />
-      </div>
+      </IrisFrame>
     </section>
   )
 }

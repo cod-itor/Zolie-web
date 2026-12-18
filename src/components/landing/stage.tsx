@@ -41,63 +41,114 @@ export function Avatar({ name, size, className }: { name: string; size: number; 
 
 function FeedScreen() {
   return (
-    <div className="flex h-full flex-col bg-[#f4f0fc] text-[#170b2e]">
-      <div className="flex items-center gap-1.5 px-3.5 pt-8 pb-2">
-        <LogoMark className="size-6" title="" />
-        <span className="text-[17px] font-bold tracking-[-0.04em]">zolie</span>
-        <Bell className="ml-auto size-[18px] text-[#5a4f73]" />
-      </div>
-      <ul className="flex gap-2.5 px-3.5 py-1.5">
-        {(["sreypich", "dara", "malis", "visal", "bopha"] as const).map((n, i) => (
-          <li key={n} className="relative flex size-[42px] shrink-0 items-center justify-center">
-            {i > 0 && (
-              <span
-                className={cn(
-                  "absolute inset-0 rounded-full bg-[conic-gradient(#f5a524,#f43f6e,#7b2ff2,#f5a524)]",
-                  i === 1 && s.ring,
-                )}
-              />
-            )}
-            <span className="relative rounded-full bg-[#f4f0fc] p-[2px]">
-              <Avatar name={n} size={34} />
-            </span>
-            {i === 0 && (
-              <span className="absolute right-0 bottom-0 flex size-4 items-center justify-center rounded-full border-2 border-[#f4f0fc] bg-[#7b2ff2] text-white">
-                <Plus className="size-2.5" strokeWidth={3} />
+    <div className="relative h-full bg-[#f4f0fc] text-[#170b2e]">
+      <div className={cn("flex h-full flex-col", s.feedIn)}>
+        <div className="flex items-center gap-1.5 px-3.5 pt-8 pb-2">
+          <LogoMark className="size-6" title="" />
+          <span className="text-[17px] font-bold tracking-[-0.04em]">zolie</span>
+          <Bell className="ml-auto size-[18px] text-[#5a4f73]" />
+        </div>
+        <ul className="flex gap-2.5 px-3.5 py-1.5">
+          {(["sreypich", "dara", "malis", "visal", "bopha"] as const).map((n, i) => (
+            <li key={n} className="relative flex size-[42px] shrink-0 items-center justify-center">
+              {i > 0 && (
+                <span
+                  className={cn(
+                    "absolute inset-0 rounded-full bg-[conic-gradient(#f5a524,#f43f6e,#7b2ff2,#f5a524)]",
+                    i === 1 && s.ring,
+                  )}
+                />
+              )}
+              <span className="relative rounded-full bg-[#f4f0fc] p-[2px]">
+                <Avatar name={n} size={34} />
               </span>
-            )}
-          </li>
-        ))}
-      </ul>
-      <article className="mx-2.5 mt-1.5 overflow-hidden rounded-[18px] bg-white shadow-[0_1px_3px_rgb(23_11_46/0.08)]">
-        <div className="flex items-center gap-2 p-2.5">
-          <Avatar name="malis" size={30} />
-          <div className="min-w-0 leading-tight">
-            <p className="text-[12px] font-bold">Malis Chea</p>
-            <p className="flex items-center gap-0.5 text-[10px] text-[#6e6388]">
-              <MapPin className="size-2.5" /> Kampot · 2h
-            </p>
+              {i === 0 && (
+                <span className="absolute right-0 bottom-0 flex size-4 items-center justify-center rounded-full border-2 border-[#f4f0fc] bg-[#7b2ff2] text-white">
+                  <Plus className="size-2.5" strokeWidth={3} />
+                </span>
+              )}
+            </li>
+          ))}
+        </ul>
+        <article className="mx-2.5 mt-1.5 overflow-hidden rounded-[18px] bg-white shadow-[0_1px_3px_rgb(23_11_46/0.08)]">
+          <div className="flex items-center gap-2 p-2.5">
+            <Avatar name="malis" size={30} />
+            <div className="min-w-0 leading-tight">
+              <p className="text-[12px] font-bold">Malis Chea</p>
+              <p className="flex items-center gap-0.5 text-[10px] text-[#6e6388]">
+                <MapPin className="size-2.5" /> Kampot · 2h
+              </p>
+            </div>
           </div>
-        </div>
-        <p className="px-2.5 pb-2 text-[11px] leading-snug">Golden hour on the Preaek Tuek Chhu 🛶</p>
-        <div className="relative aspect-[4/3.4]">
-          <Image src={photo("kampot-sunset")} alt="" fill loading="eager" sizes="250px" className="object-cover" />
-          <span className={cn("absolute inset-0 m-auto flex size-16 items-center justify-center", s.likePop)}>
-            <Heart className="size-14 fill-white text-white drop-shadow-[0_4px_12px_rgb(0_0_0/0.35)]" />
+          <p className="px-2.5 pb-2 text-[11px] leading-snug">Golden hour on the Preaek Tuek Chhu 🛶</p>
+          <div className="relative aspect-[4/3.4]">
+            <Image src={photo("kampot-sunset")} alt="" fill loading="eager" sizes="250px" className="object-cover" />
+            {/* like: burst ring + heart, on the phone's 16s clock */}
+            <span
+              className={cn("absolute inset-0 m-auto size-16 rounded-full border-[3px] border-white", s.likeRing)}
+            />
+            <span className={cn("absolute inset-0 m-auto flex size-16 items-center justify-center", s.likePop)}>
+              <Heart className="size-14 fill-white text-white drop-shadow-[0_4px_12px_rgb(0_0_0/0.35)]" />
+            </span>
+          </div>
+          <div className="flex items-center gap-2 px-2.5 py-2 text-[10px] text-[#5a4f73]">
+            <span className="flex -space-x-1 text-[13px]">
+              <span>😍</span>
+              <span>💜</span>
+              <span>🙏</span>
+            </span>
+            {/* the count rolls up as the heart lands (demo post, demo number) */}
+            <span className="font-semibold text-[#170b2e] tabular-nums">
+              <span className={s.roll}>
+                <span className={s.rollStrip}>
+                  <span>
+                    <T en="128" km="១២៨" />
+                  </span>
+                  <span>
+                    <T en="129" km="១២៩" />
+                  </span>
+                </span>
+              </span>
+            </span>
+            <span className="truncate">
+              <T en="· dara.pp and friends" km="· dara.pp និងមិត្តភក្តិ" kmClassName="text-[10px] leading-[1.6]" />
+            </span>
+          </div>
+        </article>
+        <TabBar active="home" />
+      </div>
+      <FeedSkeleton />
+    </div>
+  )
+}
+
+/** Grey placeholder of the feed shown for the phone's first ~0.9 s, then it fades away (one shot). */
+function FeedSkeleton() {
+  const bar = "rounded-full bg-[#e3dcf0]"
+  return (
+    <div aria-hidden="true" className={cn("flex flex-col bg-[#f4f0fc] px-3.5 pt-8", s.skeleton)}>
+      <div className="flex items-center gap-2 pb-2">
+        <span className="size-6 rounded-[8px] bg-[#e3dcf0]" />
+        <span className={cn("h-3 w-14", bar)} />
+        <span className="ml-auto size-[18px] rounded-full bg-[#e3dcf0]" />
+      </div>
+      <div className="flex gap-2.5 py-1.5">
+        {[0, 1, 2, 3, 4].map((i) => (
+          <span key={i} className="size-[42px] shrink-0 rounded-full bg-[#e3dcf0]" />
+        ))}
+      </div>
+      <div className="-mx-1 mt-1.5 overflow-hidden rounded-[18px] bg-white p-2.5">
+        <div className="flex items-center gap-2">
+          <span className="size-[30px] rounded-full bg-[#e3dcf0]" />
+          <span className="flex flex-col gap-1.5">
+            <span className={cn("h-2.5 w-20", bar)} />
+            <span className={cn("h-2 w-12", bar)} />
           </span>
         </div>
-        <div className="flex items-center gap-2 px-2.5 py-2 text-[10px] text-[#5a4f73]">
-          <span className="flex -space-x-1 text-[13px]">
-            <span>😍</span>
-            <span>💜</span>
-            <span>🙏</span>
-          </span>
-          <span>
-            <T en="Liked by dara.pp and friends" km="dara.pp និងមិត្តភក្តិចូលចិត្ត" kmClassName="text-[10px] leading-[1.6]" />
-          </span>
-        </div>
-      </article>
-      <TabBar active="home" />
+        <span className={cn("mt-3 block h-2.5 w-40", bar)} />
+        <span className="-mx-2.5 mt-2.5 block aspect-[4/3.4] bg-[#ece6f6]" />
+        <span className={cn("mt-2.5 block h-2.5 w-28", bar)} />
+      </div>
     </div>
   )
 }
@@ -269,15 +320,23 @@ const SCREENS = [
 export function Phone({ className }: { className?: string }) {
   return (
     <div className={cn("w-[268px]", className)}>
-      <div className="rounded-[46px] border border-white/15 bg-[#0b0618] p-[9px] shadow-[0_40px_90px_-20px_rgb(0_0_0/0.75)]">
+      {/* tilts toward a fine pointer, with a light spot under it (see <LandingMotion>) */}
+      <div
+        data-tilt
+        className={cn(
+          "rounded-[46px] border border-white/15 bg-[#0b0618] p-[9px] shadow-[0_40px_90px_-20px_rgb(0_0_0/0.75)]",
+          s.tilt,
+        )}
+      >
         <div className="relative aspect-[780/1688] overflow-hidden rounded-[37px] bg-[#f4f0fc]">
           {SCREENS.map(({ key, Screen }, i) => (
             <div key={key} className={s.screen} style={css({ "--s": i })} data-first={i === 0 ? "" : undefined}>
               <Screen />
             </div>
           ))}
+          <span aria-hidden="true" className={s.glare} />
           {/* camera island */}
-          <span className="absolute top-2.5 left-1/2 h-[22px] w-[78px] -translate-x-1/2 rounded-full bg-black" />
+          <span className="absolute top-2.5 left-1/2 z-10 h-[22px] w-[78px] -translate-x-1/2 rounded-full bg-black" />
         </div>
       </div>
       {/* which screen is showing (moves on the same clock) */}
@@ -413,14 +472,14 @@ function BrowserCard({ className }: { className?: string }) {
 
 /**
  * Hero product preview: a phone cycling through Feed → Clips → Chats → Sneh, the web app behind it, and floating
- * cards around it. Decorative (described for screen readers in one label); hovering it pauses the motion.
+ * cards around it. Decorative (described for screen readers in one label); the pause button stops the loops.
  */
 export function HeroStage() {
   return (
     <div
       role="img"
       aria-label="Zolie on a phone and on the web: the feed, Clips, a chat and Sneh"
-      className={cn("relative mx-auto h-[640px] w-full max-w-[640px] md:h-[660px] xl:h-[640px]", s.stage, s.stageIn)}
+      className={cn("relative mx-auto h-[640px] w-full max-w-[640px] md:h-[660px] xl:h-[640px]", s.stageIn)}
     >
       {/* web app behind (tablet and up) */}
       <div

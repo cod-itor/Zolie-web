@@ -1,10 +1,11 @@
 import Link from "next/link"
-import { ArrowRight, Check, Compass } from "lucide-react"
+import { ArrowRight, Compass } from "lucide-react"
 import { cn } from "@/lib/utils"
 
 import { lotusPattern } from "@/components/brand/lotus"
 import { Button } from "@/components/ui/button"
 
+import { DrawCheck } from "./craft"
 import s from "./landing.module.css"
 import { MotionToggle } from "./motion"
 import { HeroStage } from "./stage"
@@ -85,14 +86,24 @@ export function Hero() {
           </p>
           <div
             className={cn(
-              "mt-8 flex w-full flex-col items-stretch gap-3 sm:w-auto sm:flex-row sm:items-center",
+              "mt-8 flex w-full flex-col items-stretch gap-3 sm:w-auto sm:flex-row sm:flex-wrap sm:items-center sm:justify-center xl:justify-start",
               s.liftIn,
             )}
             style={css({ "--d": "460ms" })}
           >
             <Button size="lg" asChild className={cn("shadow-brand", s.shine, s.nudge)}>
               <Link href="/signup">
-                <T en="Create your free account" km="បង្កើតគណនីឥតគិតថ្លៃ" kmClassName="leading-none" /> <ArrowRight />
+                {/* the label swaps to a short promise and back; the second label is aria-hidden so the name
+                    stays "Create your free account", and both share one grid cell so the button never resizes */}
+                <span className={s.swap}>
+                  <span className={s.swapA}>
+                    <T en="Create your free account" km="បង្កើតគណនីឥតគិតថ្លៃ" kmClassName="leading-none" />
+                  </span>
+                  <span className={s.swapB} aria-hidden="true">
+                    <T en="Free · about a minute" km="ឥតគិតថ្លៃ · ប្រហែលមួយនាទី" kmClassName="leading-none" />
+                  </span>
+                </span>{" "}
+                <ArrowRight />
               </Link>
             </Button>
             <Button size="lg" variant="glass" asChild>
@@ -103,21 +114,28 @@ export function Hero() {
             <Link
               href="/guest"
               className={cn(
-                "inline-flex h-12 items-center justify-center gap-2 rounded-full px-4 text-label-l text-white/85 outline-none hover:text-white hover:underline focus-visible:shadow-focus",
-                s.nudge,
+                "inline-flex h-12 items-center justify-center gap-2 rounded-full px-4 text-label-l whitespace-nowrap text-white/85 outline-none hover:text-white focus-visible:shadow-focus",
               )}
             >
               <Compass className="size-5" />
-              <T en="Browse as a guest" km="មើលជាភ្ញៀវ" kmClassName="leading-none" />
+              <span className={s.uline}>
+                <T en="Browse as a guest" km="មើលជាភ្ញៀវ" kmClassName="leading-none" />
+              </span>
             </Link>
           </div>
           <ul
             className={cn("mt-7 flex flex-wrap justify-center gap-x-5 gap-y-2 xl:justify-start", s.liftIn)}
             style={css({ "--d": "560ms" })}
           >
-            {CHECKS.map((c) => (
+            {CHECKS.map((c, i) => (
               <li key={c.en} className="flex items-center gap-1.5 text-label-m text-white/70">
-                <Check className="size-4 text-gold-light" strokeWidth={2.5} />
+                {/* each check draws itself, one after another */}
+                <DrawCheck
+                  i={i}
+                  className="size-5"
+                  ringClassName="bg-white/10"
+                  iconClassName="size-3.5 text-gold-light"
+                />
                 <T en={c.en} km={c.km} kmClassName="text-km-small" />
               </li>
             ))}

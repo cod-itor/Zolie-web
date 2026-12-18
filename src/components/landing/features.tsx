@@ -18,6 +18,7 @@ import {
 import { cn } from "@/lib/utils"
 
 import { photo } from "./assets"
+import { AvatarFan } from "./craft"
 import s from "./landing.module.css"
 import { Avatar, ReactionBar, Wave } from "./stage"
 import { T } from "./t"
@@ -249,11 +250,14 @@ function ChatsVisual() {
   return (
     <div className="flex flex-col gap-2">
       <div className="mb-1 flex items-center gap-2">
-        <span className="flex -space-x-2">
-          {["sophea", "bopha", "nary"].map((n) => (
-            <Avatar key={n} name={n} size={28} className="ring-2 ring-surface" />
-          ))}
-        </span>
+        <AvatarFan
+          size={28}
+          people={[
+            { name: "sophea", en: "Sophea", km: "សុភា" },
+            { name: "bopha", en: "Bopha", km: "បុប្ផា" },
+            { name: "nary", en: "Nary", km: "ណារី" },
+          ]}
+        />
         <span className="text-title-s">
           <T en="Family 🏡" km="គ្រួសារ 🏡" kmClassName="text-km-small font-semibold" />
         </span>
@@ -326,11 +330,14 @@ function EventsVisual() {
           <T en="Sisowath Quay · Phnom Penh" km="មាត់ទន្លេស៊ីសុវត្ថិ · ភ្នំពេញ" kmClassName="leading-[1.5]" />
         </p>
         <div className="mt-3 flex items-center gap-2">
-          <span className="flex -space-x-1.5">
-            {["dara", "malis", "visal"].map((n) => (
-              <Avatar key={n} name={n} size={24} className="ring-2 ring-surface" />
-            ))}
-          </span>
+          <AvatarFan
+            size={24}
+            people={[
+              { name: "dara", en: "Dara", km: "ដារ៉ា" },
+              { name: "malis", en: "Malis", km: "ម៉ាលីស" },
+              { name: "visal", en: "Visal", km: "វិសាល" },
+            ]}
+          />
           <span className="text-caption text-muted-foreground">
             <T en="Friends are going" km="មិត្តភក្តិនឹងទៅ" kmClassName="leading-[1.5]" />
           </span>

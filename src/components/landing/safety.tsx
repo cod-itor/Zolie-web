@@ -1,6 +1,7 @@
 import { Ban, Flag, Globe, HeartHandshake, Lock, Shield, Users } from "lucide-react"
 import { cn } from "@/lib/utils"
 
+import { DrawCheck } from "./craft"
 import s from "./landing.module.css"
 import { T } from "./t"
 import { css, SectionHead } from "./ui"
@@ -70,7 +71,15 @@ function PrivateSwitch() {
       </span>
       <span className="relative h-6 w-11 overflow-hidden rounded-full bg-line-default">
         <span className={cn("absolute inset-0 bg-primary", s.switchOn)} />
-        <span className={cn("absolute top-0.5 left-0.5 size-5 rounded-full bg-white shadow", s.switchThumb)} />
+        <span
+          className={cn(
+            "absolute top-0.5 left-0.5 flex size-5 items-center justify-center rounded-full bg-white shadow",
+            s.switchThumb,
+          )}
+        >
+          {/* the check draws itself as the thumb arrives */}
+          <DrawCheck scroll iconClassName="size-3 text-primary" />
+        </span>
       </span>
     </div>
   )
