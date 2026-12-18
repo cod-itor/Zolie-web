@@ -34,29 +34,47 @@ import { PostCardSkeleton, PostCardSkeletonItem } from "./skeletons"
 
 const PAGE = 10
 
-// Back navigation to the feed lands where the person was: remember the scroll position when the person
-// clicks away and put it back after a history "back"/"forward" (popstate), once the cached posts are painted.
-const savedScroll: Partial<Record<"home" | "public", number>> = {}
+// Back navigation to the feed lands where the person was: remember which post was at the top of the screen
+// (and how far it was scrolled) when the person clicks away, and put that post back in place after a history
+// "back"/"forward" (popstate). Anchoring to the post, not a pixel offset, stays exact even though rows above it
+// are only estimated (content-visibility) until they're scrolled back into view.
+type Anchor = { y: number; id: string | null; top: number }
+const saved: Partial<Record<"home" | "public", Anchor>> = {}
 let lastPopState = 0
 if (typeof window !== "undefined") window.addEventListener("popstate", () => (lastPopState = Date.now()))
+const restoring = (mode: "home" | "public") => (Date.now() - lastPopState < 3000 ? (saved[mode] ?? null) : null)
 
 function useFeedScrollRestore(mode: "home" | "public", ready: boolean) {
   useEffect(() => {
     if (!ready) return
-    const y = savedScroll[mode]
-    if (y && Date.now() - lastPopState < 3000) {
+    const at = restoring(mode)
+    if (at && at.y) {
       let tries = 0
       const restore = () => {
+        const row = at.id ? document.querySelector<HTMLElement>(`[data-feed-row="${CSS.escape(at.id)}"]`) : null
+        const y = row ? row.getBoundingClientRect().top + window.scrollY - at.top : at.y
         const max = document.documentElement.scrollHeight - window.innerHeight
         window.scrollTo(0, Math.min(y, max))
-        // Content below may still be laying out (images reserve their boxes, so this settles fast)
+        // Content may still be settling (images reserve their boxes, so this converges fast)
         if (Math.abs(window.scrollY - y) > 4 && tries++ < 20) requestAnimationFrame(restore)
       }
       requestAnimationFrame(restore)
     }
     // Record the position when the person is about to leave (a click or Enter on a link), before the
-    // next page scrolls the window
-    const save = () => (savedScroll[mode] = window.scrollY)
+    // next page scrolls the window: the first row still visible below the header, and its offset
+    const save = () => {
+      let id: string | null = null
+      let top = 0
+      for (const el of document.querySelectorAll<HTMLElement>("[data-feed-row]")) {
+        const r = el.getBoundingClientRect()
+        if (r.bottom > 80) {
+          id = el.dataset.feedRow ?? null
+          top = r.top
+          break
+        }
+      }
+      saved[mode] = { y: window.scrollY, id, top }
+    }
     const onKey = (e: KeyboardEvent) => e.key === "Enter" && save()
     document.addEventListener("pointerdown", save, true)
     document.addEventListener("keydown", onKey, true)
@@ -270,6 +288,7 @@ const FeedItem = memo(function FeedItem({
     // content-visibility: off-screen cards skip layout + paint (long feeds stay smooth); the remembered intrinsic
     // size keeps the scroll height (and back-navigation restore) stable once a card has rendered
     <div
+      data-feed-row={post.id}
       style={staggerStyle(index, firstLoad)}
       className={cn(
         "[contain-intrinsic-size:auto_640px] [content-visibility:auto]",

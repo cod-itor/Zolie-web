@@ -10,6 +10,7 @@ import { usePathname } from "next/navigation"
 import {
   ContactsPanel,
   FooterLinks,
+  RailGate,
   SearchField,
   StoriesPanel,
   SuggestedPanel,
@@ -23,32 +24,37 @@ import { useLocale } from "@/lib/i18n/locale"
 export function RightRail({ stories = true }: { stories?: boolean }) {
   const { status } = useSession()
   const pathname = usePathname()
+  const onSearch = pathname.startsWith("/search")
+  // The panels below the search pill appear together once their data has settled (RailGate) — no jumps.
   if (status !== "ready") {
     return (
       <>
         <JoinCard />
-        <UpcomingEventsPanel />
-        <FooterLinks />
+        <RailGate ids={["events"]} className="flex flex-col gap-6">
+          <UpcomingEventsPanel />
+          <FooterLinks />
+        </RailGate>
       </>
     )
   }
+  const ids = [...(stories ? ["stories"] : []), ...(onSearch ? [] : ["suggested", "trending"]), "contacts", "events"]
   return (
     <>
-      {/* The search page has its own search box */}
-      {/* room on the right for the fixed notifications bell */}
-      {!pathname.startsWith("/search") && (
+      {/* The search page has its own search box; room on the right for the fixed notifications bell */}
+      {!onSearch && (
         <div className="pr-14">
           <SearchField />
         </div>
       )}
-      {stories && <StoriesPanel />}
-      {/* Search lists people in its own column */}
-      {!pathname.startsWith("/search") && <SuggestedPanel />}
-      <ContactsPanel />
-      {/* Search shows trending in its own column */}
-      {!pathname.startsWith("/search") && <TrendingPanel />}
-      <UpcomingEventsPanel />
-      <FooterLinks />
+      <RailGate key={ids.join(",")} ids={ids} className="flex flex-col gap-6">
+        {stories && <StoriesPanel />}
+        {/* Search lists people and trending tags in its own column */}
+        {!onSearch && <SuggestedPanel />}
+        <ContactsPanel />
+        {!onSearch && <TrendingPanel />}
+        <UpcomingEventsPanel />
+        <FooterLinks />
+      </RailGate>
     </>
   )
 }

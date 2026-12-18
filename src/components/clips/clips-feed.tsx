@@ -236,20 +236,53 @@ export function ClipsFeed() {
   }
 
   // ── which clip is on screen ──
+  // `active` (play / pause / mount the next video) is committed once the scroll has settled, from the
+  // snap position (clips are one viewport tall) — one layout read per settled scroll, never per frame,
+  // so no video starts or seeks inside a swipe frame.
+  const onScreen = useRef(0)
   useEffect(() => {
     const root = scroller.current
     if (!root) return
-    const io = new IntersectionObserver(
-      (entries) => {
-        for (const e of entries) {
-          if (e.isIntersecting) setActive(Number((e.target as HTMLElement).dataset.index))
-        }
-      },
-      { root, threshold: 0.6 },
-    )
-    root.querySelectorAll("[data-index]").forEach((el) => io.observe(el))
-    return () => io.disconnect()
-  }, [items.length, tab])
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const commit = () => {
+      clearTimeout(timer)
+      const h = root.clientHeight || 1
+      const i = Math.max(0, Math.round(root.scrollTop / h))
+      onScreen.current = i
+      setActive(i)
+    }
+    // scrollend where supported; otherwise 140 ms without scroll events
+    const onScroll = () => {
+      clearTimeout(timer)
+      timer = setTimeout(commit, 140)
+    }
+    root.addEventListener("scroll", onScroll, { passive: true })
+    root.addEventListener("scrollend", commit)
+    return () => {
+      clearTimeout(timer)
+      root.removeEventListener("scroll", onScroll)
+      root.removeEventListener("scrollend", commit)
+    }
+  }, [])
+
+  // Decode the next posters in idle time after a swipe settles, so the next swipe has nothing to decode
+  useEffect(() => {
+    const urls = [items[active + 1], items[active + 2]].map((r) => r?.thumbnailUrl).filter((u): u is string => !!u)
+    if (urls.length === 0) return
+    const run = () =>
+      urls.forEach((u) => {
+        const img = new Image()
+        img.src = u
+        void img.decode().catch(() => {})
+      })
+    const ric = (window as Window & { requestIdleCallback?: (cb: () => void) => number }).requestIdleCallback
+    if (ric) {
+      const id = ric(run)
+      return () => window.cancelIdleCallback?.(id)
+    }
+    const id = setTimeout(run, 200)
+    return () => clearTimeout(id)
+  }, [active, items])
 
   // Load the next page early (3 clips before the end)
   const { hasMore, loadMore } = list
@@ -262,6 +295,7 @@ export function ClipsFeed() {
       const root = scroller.current
       if (!root || items.length === 0) return
       const target = Math.min(items.length - 1, Math.max(0, i))
+      onScreen.current = target
       root
         .querySelector<HTMLElement>(`[data-index="${target}"]`)
         ?.scrollIntoView({ behavior: prefersReducedMotion() ? "auto" : "smooth", block: "start" })
@@ -278,20 +312,21 @@ export function ClipsFeed() {
       const dir = k === "arrowdown" || k === "j" ? 1 : k === "arrowup" || k === "k" ? -1 : 0
       if (dir) {
         e.preventDefault()
-        goTo(active + dir)
+        goTo(onScreen.current + dir)
       } else if (k === "m") {
         setMuted((m) => !m)
       }
     }
     window.addEventListener("keydown", onKey)
     return () => window.removeEventListener("keydown", onKey)
-  }, [goTo, active])
+  }, [goTo])
 
   function changeTab(next: Tab) {
     if (next === tab) return
     if (next === "following" && gate({ action: "follow" })) return
     setTab(next)
     setActive(0)
+    onScreen.current = 0
     scroller.current?.scrollTo({ top: 0 })
   }
 
@@ -378,7 +413,7 @@ export function ClipsFeed() {
               size="icon-lg"
               aria-label={t({ en: "Previous clip", km: "ក្លីបមុន" })}
               disabled={active === 0}
-              onClick={() => goTo(active - 1)}
+              onClick={() => goTo(onScreen.current - 1)}
               className="press border-0 bg-subtle"
             >
               <ChevronUp />
@@ -388,7 +423,7 @@ export function ClipsFeed() {
               size="icon-lg"
               aria-label={t({ en: "Next clip", km: "ក្លីបបន្ទាប់" })}
               disabled={active >= items.length - 1}
-              onClick={() => goTo(active + 1)}
+              onClick={() => goTo(onScreen.current + 1)}
               className="press border-0 bg-subtle"
             >
               <ChevronDown />

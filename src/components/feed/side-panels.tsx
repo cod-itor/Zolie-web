@@ -5,6 +5,7 @@
  * Each panel fetches on its own (in parallel), shows a matching skeleton, and hides itself
  * quietly on error or when empty — the rail must never break a page.
  */
+import { createContext, useCallback, useContext, useEffect, useState } from "react"
 import Link from "next/link"
 import { Check, ChevronRight, Flame, Hash, Search } from "lucide-react"
 
@@ -22,6 +23,56 @@ import { useLocale } from "@/lib/i18n/locale"
 import { suggestionReason } from "@/lib/suggestions"
 import { cn } from "@/lib/utils"
 import type { EventResponse } from "@/types/api"
+
+/*
+ * Rail reveal gate: the right rail shows its panels all at once, after each one has its data (or 2.5 s at
+ * most). Panels that end up empty hide themselves, so revealing them one by one made the footer and the
+ * later panels jump (layout shift); hidden content moving around doesn't count and nobody sees it.
+ */
+const RailGateContext = createContext<((id: string) => void) | null>(null)
+
+/** A rail panel reports once its first load has settled (data, empty or error). No-op outside the rail. */
+function useRailReady(id: string, ready: boolean) {
+  const report = useContext(RailGateContext)
+  useEffect(() => {
+    if (ready) report?.(id)
+  }, [report, id, ready])
+}
+
+export function RailGate({
+  ids,
+  className,
+  children,
+}: {
+  ids: string[]
+  className?: string
+  children: React.ReactNode
+}) {
+  const [pending, setPending] = useState(() => new Set(ids))
+  const [timedOut, setTimedOut] = useState(false)
+  const report = useCallback(
+    (id: string) =>
+      setPending((p) => {
+        if (!p.has(id)) return p
+        const n = new Set(p)
+        n.delete(id)
+        return n
+      }),
+    [],
+  )
+  useEffect(() => {
+    const t = window.setTimeout(() => setTimedOut(true), 2500)
+    return () => window.clearTimeout(t)
+  }, [])
+  const open = timedOut || pending.size === 0
+  return (
+    <RailGateContext value={report}>
+      <div className={cn(className, open ? "animate-fade-in" : "invisible")} aria-busy={!open}>
+        {children}
+      </div>
+    </RailGateContext>
+  )
+}
 
 /** Search pill used at the top of right columns. */
 export function SearchField({ placeholder, href = "/search" }: { placeholder?: string; href?: string }) {
@@ -108,6 +159,7 @@ export function StoriesPanel() {
   const { me } = useSession()
   const { t } = useLocale()
   const { data, isLoading, error } = useApi(keys.storyRings, () => api.stories.feed())
+  useRailReady("stories", !isLoading)
   if (isLoading) return <PanelSkeleton rows={1} round />
   if (error || !me) return null
   const rings = (data ?? []).filter((r) => r.user.id !== me.id)
@@ -168,6 +220,7 @@ export function SuggestedPanel() {
       }),
     { revalidateOnFocus: false, shouldRetryOnError: false },
   )
+  useRailReady("suggested", !isLoading)
   if (isLoading) return <PanelSkeleton rows={3} round />
   const people = (data?.items ?? []).filter((it) => it.user.followStatus !== "following").slice(0, 5)
   if (error || people.length === 0) return null
@@ -210,6 +263,7 @@ export function SuggestedPanel() {
 export function ContactsPanel() {
   const { t } = useLocale()
   const { data, isLoading, error } = useApi(["rail-contacts"], () => api.conversations.list("inbox", { limit: 12 }))
+  useRailReady("contacts", !isLoading)
   if (isLoading) return <PanelSkeleton rows={4} round />
   const people = (data?.items ?? [])
     .filter((c) => c.type !== "group" && c.otherUser)
@@ -258,6 +312,7 @@ export function ContactsPanel() {
 export function TrendingPanel({ limit = 4 }: { limit?: number }) {
   const { t } = useLocale()
   const { data, isLoading, error } = useApi(keys.trendingHashtags, () => api.hashtags.trending())
+  useRailReady("trending", !isLoading)
   if (isLoading) return <PanelSkeleton rows={limit} />
   if (error || !data?.length) return null
   return (
@@ -341,6 +396,7 @@ export function EventRow({ event }: { event: EventResponse }) {
 export function UpcomingEventsPanel() {
   const { t } = useLocale()
   const { data, isLoading, error } = useApi(keys.events("rail"), () => api.events.list({ limit: 3 }))
+  useRailReady("events", !isLoading)
   if (isLoading) return <PanelSkeleton rows={2} />
   if (error || !data?.items.length) return null
   return (

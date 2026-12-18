@@ -182,6 +182,7 @@ export const ClipStage = memo(function ClipStage({
       {/* every mounted clip (±2) keeps its poster ready, so nothing decodes mid-swipe */}
       {reel.thumbnailUrl && (
         <RemoteImage
+          loading={priority ? undefined : "eager"}
           src={reel.thumbnailUrl}
           alt=""
           fill
