@@ -89,13 +89,17 @@ export function ListFooter({
       </div>
     )
   }
+  // Nothing more to load and no end line: no box at all (no empty gap under a finished list)
+  if (!list.hasMore && !list.isLoadingMore && !(endLabel && list.items.length > 0)) {
+    return <div ref={ref} aria-hidden="true" />
+  }
   return (
     <div ref={ref} className={cn("flex min-h-12 items-center justify-center py-4", className)}>
       {list.hasMore || list.isLoadingMore ? (
         <Loader2 className="size-5 animate-spin text-faint" aria-label={t({ en: "Loading more", km: "កំពុងផ្ទុក" })} />
-      ) : endLabel && list.items.length > 0 ? (
+      ) : (
         <p className="text-body-s text-faint">{endLabel}</p>
-      ) : null}
+      )}
     </div>
   )
 }

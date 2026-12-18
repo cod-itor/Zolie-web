@@ -48,7 +48,7 @@ import { useLocale } from "@/lib/i18n/locale"
 import type { DataExportResponse, HiddenWordsResponse, UserSummaryResponse } from "@/types/api"
 
 import { ToggleRow } from "./settings-controls"
-import { SettingsCard, SettingsPage } from "./settings-ui"
+import { RowIcon, SettingsCard, SettingsPage } from "./settings-ui"
 
 // ── Muted / restricted lists ──────────────────────────────────────
 
@@ -396,9 +396,7 @@ export function LoginActivity() {
                 className="flex items-center gap-3 border-t border-line py-3 first:border-t-0"
                 lang={locale}
               >
-                <span className="flex size-10 shrink-0 items-center justify-center rounded-[12px] bg-subtle">
-                  <Icon className="size-5" aria-hidden="true" />
-                </span>
+                <RowIcon icon={<Icon aria-hidden="true" />} />
                 <span className="min-w-0 flex-1">
                   <span className="flex items-center gap-2 text-title-s">
                     <span className="truncate">{e.deviceName || t({ en: "Unknown device", km: "ឧបករណ៍មិនស្គាល់" })}</span>

@@ -24,6 +24,8 @@ import { useMaybeMe, useSession } from "@/lib/auth/session"
 import { useLocale, type Copy } from "@/lib/i18n/locale"
 import { cn } from "@/lib/utils"
 
+import { SETTINGS_NAV as SETTINGS_NAV_CLASS, SETTINGS_TITLE_ROW } from "./settings-shell"
+
 export const SETTINGS_NAV: { href: string; label: Copy; icon: LucideIcon; danger?: boolean }[] = [
   { href: "/settings/account", label: { en: "Account", km: "គណនី" }, icon: User },
   { href: "/settings/privacy", label: { en: "Privacy", km: "ឯកជនភាព" }, icon: Lock },
@@ -36,25 +38,58 @@ export const SETTINGS_NAV: { href: string; label: Copy; icon: LucideIcon; danger
   { href: "/settings/delete", label: { en: "Delete account", km: "លុបគណនី" }, icon: Trash2, danger: true },
 ]
 
-/** Settings navigation card (desktop) / list (phones, on /settings). */
+/**
+ * Settings menu. Desktop: a plain column with a divider on its right, next to the app sidebar (no card),
+ * its heading level with the page title. Phones (/settings only): profile card + one list card.
+ * Log out and Delete account sit at the end, below a divider; only Delete account is red.
+ */
 export function SettingsNav({ pathname }: { pathname: string }) {
   const { t, locale } = useLocale()
   const me = useMaybeMe()
   const { signOut } = useSession()
   const router = useRouter()
   const isIndex = pathname === "/settings"
+  const main = SETTINGS_NAV.filter((i) => !i.danger)
+  const danger = SETTINGS_NAV.filter((i) => i.danger)
+  const rowClass =
+    "flex min-h-12 w-full items-center gap-3 rounded-[12px] px-3 py-1.5 text-left text-body-m transition-colors duration-micro outline-none focus-visible:shadow-focus md:min-h-11 md:text-label-l md:font-medium"
+  const link = (item: (typeof SETTINGS_NAV)[number]) => {
+    const active =
+      pathname === item.href ||
+      pathname.startsWith(`${item.href}/`) ||
+      (pathname === "/settings/profile" && item.href === "/settings/account")
+    return (
+      <li key={item.href}>
+        <Link
+          href={item.href}
+          aria-current={active ? "page" : undefined}
+          className={cn(
+            rowClass,
+            active
+              ? "bg-brand-soft text-on-soft"
+              : item.danger
+                ? "text-danger hover:bg-danger-soft"
+                : "text-foreground hover:bg-subtle",
+          )}
+        >
+          <item.icon className={cn("size-5 shrink-0", !active && !item.danger && "text-muted-foreground")} />
+          <span className="flex-1">{t(item.label)}</span>
+          <ChevronRight className="size-4 text-muted-foreground md:hidden" />
+        </Link>
+      </li>
+    )
+  }
   return (
     <nav
       aria-label={t({ en: "Settings", km: "ការកំណត់" })}
       lang={locale}
-      className={cn(
-        "w-full shrink-0 md:sticky md:top-7 md:block md:w-[220px] md:self-start md:rounded-[24px] md:border md:border-line md:bg-surface md:p-2.5",
-        isIndex ? "block" : "hidden",
-      )}
+      className={cn(SETTINGS_NAV_CLASS, isIndex ? "block" : "hidden")}
     >
-      <h1 className="hidden px-2.5 pt-2 pb-3 text-h3 md:block">{t({ en: "Settings", km: "ការកំណត់" })}</h1>
+      <h1 className={cn(SETTINGS_TITLE_ROW, "mb-5 hidden px-3 text-h2 md:flex")}>
+        {t({ en: "Settings", km: "ការកំណត់" })}
+      </h1>
       {/* Phones: same "← Title" header as every settings sub-page */}
-      <header className="mb-4 flex items-center gap-2 md:hidden">
+      <header className={cn(SETTINGS_TITLE_ROW, "mb-4 md:hidden")}>
         <Link
           href={me ? `/u/${me.username}` : "/home"}
           aria-label={t({ en: "Back", km: "ត្រឡប់" })}
@@ -82,32 +117,8 @@ export function SettingsNav({ pathname }: { pathname: string }) {
         <Skeleton className="mb-4 h-[74px] rounded-[20px] md:hidden" />
       )}
       <ul className="flex flex-col gap-0.5 rounded-[20px] border border-line bg-surface p-1.5 md:border-0 md:bg-transparent md:p-0">
-        {SETTINGS_NAV.map((item) => {
-          const active =
-            pathname === item.href ||
-            pathname.startsWith(`${item.href}/`) ||
-            (pathname === "/settings/profile" && item.href === "/settings/account")
-          return (
-            <li key={item.href}>
-              <Link
-                href={item.href}
-                aria-current={active ? "page" : undefined}
-                className={cn(
-                  "flex min-h-12 items-center gap-3 rounded-[14px] px-3 py-1.5 text-body-m transition-colors duration-micro outline-none focus-visible:shadow-focus md:min-h-10 md:text-label-m md:font-medium",
-                  active
-                    ? "bg-brand-soft text-on-soft"
-                    : item.danger
-                      ? "text-danger hover:bg-danger-soft"
-                      : "text-foreground hover:bg-subtle",
-                )}
-              >
-                <item.icon className="size-[18px] shrink-0" />
-                <span className="flex-1">{t(item.label)}</span>
-                <ChevronRight className="size-4 text-muted-foreground md:hidden" />
-              </Link>
-            </li>
-          )
-        })}
+        {main.map(link)}
+        <li role="separator" aria-hidden="true" className="mx-3 my-2 border-t border-line" />
         <li>
           <button
             type="button"
@@ -115,12 +126,13 @@ export function SettingsNav({ pathname }: { pathname: string }) {
               await signOut()
               router.replace("/")
             }}
-            className="flex min-h-12 w-full items-center gap-3 rounded-[14px] px-3 py-1.5 text-left text-body-m text-danger transition-colors duration-micro outline-none hover:bg-danger-soft focus-visible:shadow-focus md:min-h-10 md:text-label-m md:font-medium"
+            className={cn(rowClass, "text-foreground hover:bg-subtle")}
           >
-            <LogOut className="size-[18px] shrink-0" />
+            <LogOut className="size-5 shrink-0 text-muted-foreground" />
             <span className="flex-1">{t({ en: "Log out", km: "ចាកចេញ" })}</span>
           </button>
         </li>
+        {danger.map(link)}
       </ul>
     </nav>
   )

@@ -14,6 +14,15 @@
  */
 import { ArrowLeft } from "lucide-react"
 
+import {
+  SETTINGS_CARD,
+  SETTINGS_COLUMN,
+  SETTINGS_LAYOUT,
+  SETTINGS_MAIN,
+  SETTINGS_NAV,
+  SETTINGS_ROW,
+  SETTINGS_TITLE_ROW,
+} from "@/components/settings/settings-shell"
 import { Skeleton } from "@/components/ui/skeleton"
 import { cn } from "@/lib/utils"
 
@@ -214,12 +223,12 @@ export function CollectionSkeleton() {
 /** A settings card with `rows` toggle/link rows (row = 40px icon + text, py-2.5). */
 export function SettingsCardSkeleton({ rows = 3, title = true }: { rows?: number; title?: boolean }) {
   return (
-    <div className="rounded-[24px] border border-line bg-surface p-5" aria-hidden="true">
+    <div className={SETTINGS_CARD} aria-hidden="true">
       {title && <Skeleton className="h-5 w-40 rounded-full" />}
-      <div className={cn("flex flex-col", title && "mt-3")}>
+      <div className={cn("flex flex-col", title && "mt-2")}>
         {Array.from({ length: rows }, (_, i) => (
-          <div key={i} className="flex items-center gap-3 py-2.5">
-            <Skeleton className="size-10 shrink-0 rounded-[12px]" />
+          <div key={i} className={SETTINGS_ROW}>
+            <Skeleton className="size-6 shrink-0 rounded-[8px]" />
             <div className="flex flex-1 flex-col gap-2">
               <Skeleton className="h-4 w-1/2 rounded-full" />
               <Skeleton className="h-3 w-2/3 rounded-full" />
@@ -235,14 +244,16 @@ export function SettingsCardSkeleton({ rows = 3, title = true }: { rows?: number
 /** Generic settings sub-page (title row + two cards) — the <main> of a /settings/* page. */
 export function SettingsPageSkeleton() {
   return (
-    <main className="min-w-0 flex-1" aria-busy="true">
-      <div className="mb-4 flex h-10 items-center gap-2">
-        <Skeleton className="size-10 rounded-full md:hidden" />
-        <Skeleton className="h-8 w-48 rounded-full" />
-      </div>
-      <div className="flex flex-col gap-4">
-        <SettingsCardSkeleton rows={3} />
-        <SettingsCardSkeleton rows={4} />
+    <main className={SETTINGS_MAIN} aria-busy="true">
+      <div className={SETTINGS_COLUMN}>
+        <div className={cn(SETTINGS_TITLE_ROW, "mb-5")}>
+          <Skeleton className="size-10 rounded-full md:hidden" />
+          <Skeleton className="h-8 w-48 rounded-full" />
+        </div>
+        <div className="flex flex-col gap-4">
+          <SettingsCardSkeleton rows={3} />
+          <SettingsCardSkeleton rows={4} />
+        </div>
       </div>
     </main>
   )
@@ -250,23 +261,19 @@ export function SettingsPageSkeleton() {
 
 function SettingsNavSkeleton({ index }: { index: boolean }) {
   return (
-    <div
-      aria-hidden="true"
-      className={cn(
-        "w-full shrink-0 md:sticky md:top-7 md:block md:w-[220px] md:self-start md:rounded-[24px] md:border md:border-line md:bg-surface md:p-2.5",
-        index ? "block" : "hidden",
-      )}
-    >
-      <Skeleton className="mx-2.5 mt-2 mb-3 hidden h-7 w-28 rounded-full md:block" />
-      <div className="mb-4 flex items-center gap-2 md:hidden">
+    <div aria-hidden="true" className={cn(SETTINGS_NAV, index ? "block" : "hidden")}>
+      <div className={cn(SETTINGS_TITLE_ROW, "mb-5 hidden px-3 md:flex")}>
+        <Skeleton className="h-8 w-32 rounded-full" />
+      </div>
+      <div className={cn(SETTINGS_TITLE_ROW, "mb-4 md:hidden")}>
         <Skeleton className="size-10 rounded-full" />
         <Skeleton className="h-8 w-32 rounded-full" />
       </div>
       <Skeleton className="mb-4 h-[74px] rounded-[20px] md:hidden" />
       <div className="flex flex-col gap-0.5 rounded-[20px] border border-line bg-surface p-1.5 md:border-0 md:bg-transparent md:p-0">
         {Array.from({ length: 10 }, (_, i) => (
-          <div key={i} className="flex min-h-12 items-center gap-3 px-3 py-1.5 md:min-h-10">
-            <Skeleton className="size-[18px] rounded-[6px]" />
+          <div key={i} className="flex min-h-12 items-center gap-3 px-3 py-1.5 md:min-h-11">
+            <Skeleton className="size-5 rounded-[6px]" />
             <Skeleton className="h-4 w-32 rounded-full" />
           </div>
         ))}
@@ -282,10 +289,7 @@ function SettingsNavSkeleton({ index }: { index: boolean }) {
 export function SettingsSkeleton({ variant = "page" }: { variant?: "index" | "page" }) {
   const index = variant === "index"
   return (
-    <div
-      className="mx-auto flex max-w-[1000px] flex-col gap-6 px-4 pt-4 pb-16 md:flex-row md:gap-6 md:px-6 md:pt-7 xl:gap-8"
-      aria-busy="true"
-    >
+    <div className={SETTINGS_LAYOUT} aria-busy="true">
       <SettingsNavSkeleton index={index} />
       {index ? (
         <div className="hidden min-w-0 flex-1 md:block">

@@ -6,6 +6,7 @@ import { Switch } from "@/components/ui/switch"
 import { useLocale } from "@/lib/i18n/locale"
 import { cn } from "@/lib/utils"
 
+import { SETTINGS_ROW } from "./settings-shell"
 import { RowIcon } from "./settings-ui"
 
 /** Row with a switch (controlled; the caller saves). */
@@ -34,7 +35,7 @@ export function ToggleRow({
     setLocal(checked)
   }
   return (
-    <div className="flex items-center gap-3 py-2.5" lang={locale}>
+    <div className={SETTINGS_ROW} lang={locale}>
       {icon && <RowIcon icon={icon} />}
       <label htmlFor={id} className="min-w-0 flex-1 cursor-pointer">
         <span className="block text-title-s">{title}</span>
